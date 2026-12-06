@@ -37,11 +37,11 @@ before=$(jq -r .title <<<"$pull") || ship_tooling "cannot read PR $pr"
 head=$(jq -r '.head_ref // ""' <<<"$pull") || ship_tooling "cannot read PR $pr"
 [[ $head =~ -([0-9]+)$ ]] && ship_require_grade "${BASH_REMATCH[1]}" "$title"
 if [ "$before" = "$title" ]; then
-  jq -n --argjson pr "$pr" --arg t "$title" '{pr: $pr, title: $t, changed: false}'
+  jq -cn --argjson pr "$pr" --arg t "$title" '{pr: $pr, title: $t, changed: false}'
   exit 0
 fi
 answer=$(host_pr_set_title "$pr" "$title") || ship_fail "PR title update failed" "$answer"
 # The write is proven by the read-back rather than by the host call's exit code.
 after=$(host_pr_get "$pr" | jq -r .title) || ship_tooling "cannot read PR $pr back"
 [ "$after" = "$title" ] || ship_fail "PR title read back as: $after"
-jq -n --argjson pr "$pr" --arg t "$title" '{pr: $pr, title: $t, changed: true}'
+jq -cn --argjson pr "$pr" --arg t "$title" '{pr: $pr, title: $t, changed: true}'

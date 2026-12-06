@@ -83,7 +83,7 @@ set -- "${paths[@]}"
 # so `--` keeps a word like `--test` or `-c` a word.
 verdict() {
   local red=$1; shift
-  jq -n --arg t "$test_path" --argjson r "$red" --arg f "$fix" --argjson c "$(jq -nc '$ARGS.positional' --args -- "${command[@]}")" \
+  jq -cn --arg t "$test_path" --argjson r "$red" --arg f "$fix" --argjson c "$(jq -nc '$ARGS.positional' --args -- "${command[@]}")" \
     '{test: $t, paths: $ARGS.positional, red: $r, command: $c} + (if $f == "" then {} else {fix: $f} end)' --args -- "$@"
 }
 

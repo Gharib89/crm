@@ -1,2 +1,5 @@
 [features]
 hooks = true
+
+[sandbox_workspace_write]
+writable_roots = ["~/.local/state/ship"]

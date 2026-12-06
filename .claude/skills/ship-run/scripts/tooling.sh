@@ -9,7 +9,9 @@
 #   tooling [--install]
 #
 # stdout: {host, missing[], installed, ok}
-#   missing lists the adapter's tooling reasons still true after any install;
+#   missing lists the adapter's tooling reasons still true after any install,
+#   then a git without `merge-tree --write-tree` (git 2.38 and later), which the
+#   clean gate's merge replay needs and no host install supplies;
 #   installed is true when this run installed the host CLI.
 # exit: 0 all present · 2 missing (host-unreachable) or usage
 set -uo pipefail
@@ -35,8 +37,13 @@ if [ -n "$missing" ] && [ "$install" = true ]; then
   rm -f "$log"
   missing=$(host_tooling_reasons)
 fi
+# `-h` exits 129, so the usage is captured before it is searched: a pipe would
+# carry that status through pipefail.
+if command -v git >/dev/null && ! grep -q -- '--write-tree' <<<"$(git merge-tree -h 2>&1)"; then
+  missing+="${missing:+$'\n'}git without merge-tree --write-tree (needs git 2.38 or later)"
+fi
 
 ok=true; [ -z "$missing" ] || ok=false
-printf '%s\n' "$missing" | jq -Rs --arg h "$SHIP_HOST" --argjson i "$installed" --argjson ok "$ok" \
+printf '%s\n' "$missing" | jq -cRs --arg h "$SHIP_HOST" --argjson i "$installed" --argjson ok "$ok" \
   '{host: $h, missing: (split("\n") | map(select(. != ""))), installed: $i, ok: $ok}'
 $ok || { printf 'host-unreachable: %s\n' "$(paste -sd';' <<<"$missing")" >&2; exit 2; }

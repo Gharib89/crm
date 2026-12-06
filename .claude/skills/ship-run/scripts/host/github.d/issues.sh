@@ -9,18 +9,24 @@ _norm_issue='{number, title, body: (.body // ""),
   created_at, url: .html_url}'
 
 host_issue_get()      { api "$R/issues/$1" --jq "$_norm_issue"; }
-# `writer` is the author's `push` on the repo, asked once per distinct author;
-# a failed call, or a comment with no author, is null. Not `author_association`:
-# an org MEMBER or an outside COLLABORATOR can hold read access only.
-host_issue_comments() {
+# _gh_writers: each row on stdin gains `writer`, its author's `push` on the
+# repo, asked once per distinct author; a failed call, or a row with no author,
+# is null. Not `author_association`: an org MEMBER or an outside COLLABORATOR
+# can hold read access only. Issue comments and review threads share it.
+_gh_writers() {
   local c login push perms='{}'
-  c=$(api "$R/issues/$1/comments" --paginate --jq '.[] | {author: .user.login, body, created_at}' | jq -s .) || return 1
+  c=$(cat)
   while IFS= read -r login; do
     # read-checked: a failed call leaves push empty, which the line below reads as writer null, the documented "host could not tell"
     push=$(api "$R/collaborators/$(jq -rn --arg l "$login" '$l | @uri')/permission" --jq '.user.permissions.push')
     perms=$(jq -c --arg l "$login" --arg p "$push" '. + {($l): $p}' <<<"$perms")
   done < <(jq -r '[.[].author | strings] | unique[]' <<<"$c")
   jq --argjson p "$perms" 'map(. + {writer: ({"true": true, "false": false}[$p[.author // ""] // ""])})' <<<"$c"
+}
+host_issue_comments() {
+  local c
+  c=$(api "$R/issues/$1/comments" --paginate --jq '.[] | {author: .user.login, body, created_at}' | jq -s .) || return 1
+  _gh_writers <<<"$c"
 }
 # GitHub has native issue dependencies, so a failed query is "unavailable" rather than empty.
 host_issue_blockers_open() {

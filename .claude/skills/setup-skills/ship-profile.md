@@ -14,8 +14,9 @@ Host: <github | ado>
 
 Carry: <comma-separated gitignored files copied one-way into the worktree, or None.>
 Bootstrap: <command run once after isolate in every lane, or None.>
+Disposable: <optional: comma-separated patterns for ignored output cleanup may discard with the worktree (`name/` a directory at any depth, any other pattern a basename glob), or None.>
 
-<!-- Only small dotfiles belong on Carry (.env, *.local); dependency install belongs to the local gate. -->
+<!-- Only small dotfiles belong on Carry (.env, *.local); dependency install belongs to the local gate. Dependency and cache output (node_modules/, __pycache__/) belongs on Disposable, never Carry. -->
 
 ## Local gate
 
@@ -34,8 +35,9 @@ Push policy: <e.g. one push per review round; minutes are metered, or Default.>
 ## Reviewers
 
 Self-review cap: <the most phase-4 self-review rounds a run spends, a whole number of 1 or more; 3 by default>
+<!-- Optional, beside the cap: `Subagent limit: <minutes>`, how long a subagent call runs before ship stops it and dispatches it once more, a whole number from 1 to 119; 30 where the line is absent. Write it only when the owner asks for another value. -->
 
-<!-- Below the `Self-review cap:` line, zero or more `### <name>` blocks, or the single line `None.` Trigger fixes how a round starts; brand decides nothing. -->
+<!-- Below the `Self-review cap:` line, zero or more `### <name>` blocks, or the single line `None.` A `<name>` is letters, digits, spaces, dots, underscores and hyphens, starting with a letter or digit: preflight refuses any other heading, since `close 7` reads the Run file's reviewer list name by name. Trigger fixes how a round starts; brand decides nothing. -->
 
 ### <reviewer name>
 
@@ -47,6 +49,7 @@ Cap: <on-request: max rounds, required, no default; on-push: max rounds, or None
 Resolve: <on-push and on-request: how a dispositioned thread is resolved, else None.>
 Gating: <yes | no>
 Fallback-for: <the reviewer this one stands in for, driven only when that reviewer exits not reviewed, is capped with findings (its Cap: spent, the last round's fixes changing the tree) or stops not landed (a later round did not land after a fix changed the tree); on-request only, else None.>
+Quota-check: <optional, on-request only: a command ship runs from the checkout's top before each request, the PR number its last argument; exit 0 requests, 1 skips the round as `not reviewed: quota` and drives the fallback, any other exit requests anyway; else None.>
 Instructions: <path of the file this reviewer reads, or None.>
 
 ## Coding standards
@@ -80,7 +83,7 @@ Subject constraints: <reserved prefixes or formats for the squash subject, or No
 
 Template: <path; fill it through its own headings rather than a raw body that bypasses it> | None.
 
-<!-- Optional: `Merge: on-clean-gate` or `Merge: Default.`, and `Body-check: <path>` for the repo's own body checker, per profile-schema.md's Optional lines. -->
+<!-- Optional: `Merge: on-clean-gate` or `Merge: Default.`, `Body-check: <path>` for the repo's own body checker, and `Merge-gate ruler: owner|super-agent`, per profile-schema.md's Optional lines. -->
 
 <!-- `Closes #<issue>` and the seven sections `## Why the change`, `## Change outline`, `## Special things to note`, `## Needs attention`, `## Verification`, `## Review` and `## Attribution` are core in every repo, in that order. The closing reference sits above the first `## ` heading, where a section rewrite cannot reach it. -->
 

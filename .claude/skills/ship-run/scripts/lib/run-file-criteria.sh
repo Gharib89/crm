@@ -39,7 +39,10 @@ issue_criteria() { # issue_criteria <n>
 }
 
 # Whether the unfenced Run file text records a `## Criteria` section, empty or not.
-criteria_recorded() { grep -q '^## Criteria[[:space:]]*$' <<<"$1"; }
+criteria_recorded() {
+  awk "$SHIP_AWK_FENCE$SHIP_AWK_HEADING"'{ t = ship_heading($0) } !_inert && /^## / && t == "Criteria" { f = 1 }
+    END { exit !f }' <<<"$1"
+}
 
 # The clean gate's hold for criteria an issue states and the Run file never
 # recorded, criteria nobody judged (#933), as a JSON array of at most one reason.

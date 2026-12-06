@@ -41,11 +41,12 @@ ship_mark_file() {
 # cannot load, so a broken install still emits the contract, not "command not found".
 # The message is also written to stderr, as ship_fail does: a caller piping stdout
 # through `jq -r .field` reads a malformed call as `null` and exit 0.
-ship_tooling() { jq -n --arg e "$1" '{error: $e}'; printf '%s\n' "$1" >&2; exit 2; }
+ship_tooling() { jq -cn --arg e "$1" '{error: $e}'; printf '%s\n' "$1" >&2; exit 2; }
 # ship_fail <msg> [<adapter-answer>]: the exit-1 shape. SHIP_BY_HAND, set by
-# ship_reach_repo, rides every exit-1 answer as `command`. The message is also
-# written to stderr: a caller piping stdout through `jq -r .field` reads a
-# refusal as `null` and exit 0, and stderr is what still shows it.
+# ship_reach_repo, rides every exit-1 answer as `command`, and SHIP_REMEDY, set
+# by ship_refuse, as `remedy`. The message is also written to stderr: a caller
+# piping stdout through `jq -r .field` reads a refusal as `null` and exit 0, and
+# stderr is what still shows it.
 #
 # A second argument, even an empty one, marks a host call that failed (a write,
 # or a read whose answer named a reason), and adds the HTTP status of its last
@@ -53,8 +54,8 @@ ship_tooling() { jq -n --arg e "$1" '{error: $e}'; printf '%s\n' "$1" >&2; exit 
 # down and a payload the host refuses produce the identical verdict, and the run
 # has no way to tell them apart: PR #170 spent four minutes bisecting a valid
 # body against a burst of 500s. <adapter-answer> is whatever the adapter printed
-# on its failure path; an adapter that reports no status, as `az` does, leaves it
-# empty and the status is null. A guessed status is worse than none, so anything
+# on its failure path; an adapter that got no answer leaves it empty and the
+# status is null. A guessed status is worse than none, so anything
 # that is not a number reads as null. One argument is a refusal the host never
 # saw, which carries no `status` key.
 ship_fail() {
@@ -63,12 +64,17 @@ ship_fail() {
     s=$(jq -r 'if (.status | type) == "number" then .status else "null" end' <<<"$2" 2>/dev/null) || s=null
     [ -n "$s" ] || s=null
   fi
-  jq -n --arg e "$1" --arg s "$s" --arg c "${SHIP_BY_HAND:-}" \
+  jq -cn --arg e "$1" --arg s "$s" --arg c "${SHIP_BY_HAND:-}" --arg r "${SHIP_REMEDY:-}" \
     '{error: $e} + (if $s == "" then {} else {status: ($s | fromjson)} end)
-     + if $c == "" then {} else {command: $c} end'
+     + (if $c == "" then {} else {command: $c} end)
+     + if $r == "" then {} else {remedy: $r} end'
   printf '%s\n' "$1" >&2
+  [ -z "${SHIP_REMEDY:-}" ] || printf '%s\n' "$SHIP_REMEDY" >&2
   exit 1
 }
+# ship_refuse <msg> <remedy>: ship_fail for a refusal the host never saw, whose
+# `remedy` says how the run gets past it, so the prose need not list each one.
+ship_refuse() { SHIP_REMEDY=$2 ship_fail "$1"; }
 
 # ship_recorded_grade <issue>: the grade the issue's Run file records, `patch`,
 # `minor` or `breaking`, from the `Grade: <word>` line (an optional `- ` before
@@ -83,8 +89,7 @@ ship_recorded_grade() { # <issue>
   root=$(ship_record_root) || return 2
   file=$root/ship-$1/run.md
   [ -f "$file" ] || return 0
-  awk '/^## /{ f = ($0 ~ /^## Grade[ \t\r]*$/) }
-    f && /^(- )?Grade: (patch|minor|breaking)[ \t\r]*$/ { sub(/^(- )?Grade: /, ""); sub(/[ \t\r]+$/, ""); print; exit }' "$file"
+  ship_section Grade "$file" | awk '!done && /^(- )?Grade: (patch|minor|breaking)[ \t\r]*$/ { sub(/^(- )?Grade: /, ""); sub(/[ \t\r]+$/, ""); print; done = 1 }'
 }
 
 # ship_title_grade <title>: the grade a Conventional-Commit title implies, the

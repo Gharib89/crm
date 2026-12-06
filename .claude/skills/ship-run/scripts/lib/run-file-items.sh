@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run-file mechanic: the checklist, the item and line helpers, and the recorded results. Sourced by ../run-file.sh, never run.
+# Run-file mechanic: the checklist and the item and line helpers. Sourced by ../run-file.sh, never run.
 # shellcheck disable=SC2154,SC2034 # shares the globals of run-file.sh (file, head, verb, usage)
 
 # The recovery both refusals of a missing record carry, rather than prose a
@@ -26,7 +26,9 @@ ITEMS
 # One phase, one line: the first line carrying that number, so a flip and
 # `timing` always mean the same line even where the design and plan below the
 # checklist carry a line of the same shape.
-phase_row()  { grep -n "^- \[.\] $1 · " "$file" | head -1; }
+phase_row()  { # phase_row <n> [<text>]: reads the Run file, or <text> where given
+  { if [ $# -gt 1 ]; then printf '%s\n' "$2"; else cat "$file"; fi; } | grep -n "^- \[.\] $1 · " | head -1
+}
 # The item text: the line without its marker and without the suffixes a flip
 # owns. Ranges stay, because a re-open appends its own after them.
 item()       { printf '%s' "$1" | sed 's/^- \[.\] //; s/ in_progress ([0-9][0-9]:[0-9][0-9]→)$//; s/ skipped (.*)$//'; }
@@ -118,18 +120,6 @@ phase_arg() { # phase_arg <value>: the phase number; a flag here is a usage erro
   case ${1:-} in -*) ship_tooling "$usage" ;; esac
   case ${1:-} in '' | *[!0-9]*) ship_tooling "$usage" ;; esac
 }
-# The record root: the --scratchpad named, else `ship_record_root`. Sets `root`
-# in this shell, because a refusal inside a `$( )` would exit only the
-# substitution.
-resolve_root() {
-  if [ -n "$scratchpad" ]; then root=${scratchpad%/}; return; fi
-  root=$(ship_record_root)
-  case $? in
-    0) ;;
-    2) ship_tooling "cksum failed: pass --scratchpad <dir>" ;;
-    *) ship_tooling "not inside a git checkout: pass --scratchpad <dir>" ;;
-  esac
-}
 parse_file() { # parse_file "$@": where every flip and timing reads the record
   file="" issue="" scratchpad="" results="" head=""
   while [ $# -gt 0 ]; do
@@ -143,7 +133,7 @@ parse_file() { # parse_file "$@": where every flip and timing reads the record
     esac
   done
   [ -n "$file" ] || [ -n "$issue" ] || ship_tooling "$usage"
-  [ -n "$file" ] || { resolve_root; file="$root/ship-$issue/run.md"; }
+  [ -n "$file" ] || { ship_run_root "$scratchpad"; file="$root/ship-$issue/run.md"; }
   # The resolved path, not the flags it came from: a run that brought the wrong
   # scratchpad reads which record the mechanic went looking for, and one whose
   # record a subagent removed reads the same recovery as an overwritten one.
@@ -167,9 +157,26 @@ take_row() { # take_row <n>: sets line and lineno
   lineno=${row%%:*}
   line=${row#*:}
 }
+# The reference a run re-reads for phase <n> after a context summary, relative to
+# the skill directory: a flip that opens a phase prints it as `read`, so the
+# file to re-read is in the flip's own output. Each is the file SKILL.md's step
+# for that phase cites, which tests/run-file-read.test.sh holds it to.
+phase_read() { # phase_read <n>
+  case $1 in
+    0) echo reference/isolate.md ;;
+    1 | 2) echo reference/implement.md ;;
+    3 | 5 | 8) echo reference/verify.md ;;
+    4) echo reference/self-review.md ;;
+    6) echo reference/pr-body.md ;;
+    7) echo reference/review-loop.md ;;
+    9) echo reference/merge-gate.md ;;
+  esac
+}
 flip_json() { # flip_json <state> <line> <mirror> [<reason>]
-  jq -n --arg f "$file" --argjson n "$n" --arg s "$1" --arg l "$2" --arg m "$3" --arg r "${4:-}" \
+  jq -cn --arg f "$file" --argjson n "$n" --arg s "$1" --arg l "$2" --arg m "$3" --arg r "${4:-}" \
+    --arg rd "$(phase_read "$n")" \
     '{run_file: $f, phase: $n, state: $s, line: $l, mirror: $m}
+     | if $s == "open" then .read = $rd else . end
      | if $r == "" then . else .reason = $r end'
 }
 
@@ -188,10 +195,12 @@ closed_line() { # closed_line <open line>: that line, closed at the clock
 }
 # Insert a line at the end of a `## ` section, creating the section at the end
 # of the file when the run has none. The end of the section is its last
-# non-blank line, so a section the run wrote below it is not run into.
+# non-blank line, so a section the run wrote below it is not run into. The
+# heading is found by the rule ship_section reads it with.
 append_to_section() { # append_to_section <heading> <line>
   local last
-  last=$(awk -v h="$1" '{ t = $0; sub(/[ \t\r]+$/, "", t) } t == h { f = 1; last = NR; next } /^## / { f = 0 } f && NF { last = NR } END { print last + 0 }' "$file")
+  last=$(awk -v h="${1#"## "}" "$SHIP_AWK_FENCE$SHIP_AWK_HEADING"'{ t = ship_heading($0) }
+    !_inert && /^## / { f = (t == h); if (f) last = NR; next } f && NF { last = NR } END { print last + 0 }' "$file")
   if [ "$last" -gt 0 ]; then
     repl=$2 awk -v ln="$last" '{ print } NR == ln { print ENVIRON["repl"] }' "$file" > "$file.t.$$" \
       && mv "$file.t.$$" "$file" || { rm -f "$file.t.$$"; ship_tooling "cannot write $file"; }
@@ -199,141 +208,6 @@ append_to_section() { # append_to_section <heading> <line>
     printf '\n%s\n\n%s\n' "$1" "$2" >> "$file" || ship_tooling "cannot write $file"
   fi
 }
-
-# --- Phase 3's verifications ---------------------------------------------------
-# The names a comma list names, one per line; nothing for `None.`, `None
-# applicable` or prose that is not a list of names, so a free-text slot still
-# works and simply has no results section to settle.
-verif_names() { # verif_names <verifications>
-  local names n
-  case $1 in "" | "None applicable" | "None." | None | none) return 0 ;; esac
-  names=$(printf '%s\n' "$1" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-  while IFS= read -r n; do
-    [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 0
-  done <<EONAMES
-$names
-EONAMES
-  printf '%s\n' "$names"
-}
-result_words='pass|fail|deferred-to-ci|unavailable|unexercised|n/a'
-# A recorded word, `close 3` stamping it with the head it was recorded on.
-result_re="($result_words)( at [0-9a-f]+)?"
-# The section's entries, `- <name>: <what>` each. A note after the word may
-# itself end in `: pending`, so pending is matched on the whole line.
-results_lines() { awk '/^## /{ f = ($0 == "## Verification results") } f && /^- [^:]+: /' "$file"; }
-# A name may hold a colon, so an entry is pending when the line ends `: pending`
-# with no result word as a field before it (`- name: pass: waiting: pending` is a
-# result whose note ends so), not when a colon-free name precedes it.
-pending_verifs() {
-  results_lines | w="$result_re" awk '
-    $0 ~ /: pending$/ && $0 !~ ("^- .*: (" ENVIRON["w"] ")(:|$)") { sub(/^- /, ""); sub(/: pending$/, ""); print }'
-}
-# An awk test for the results entry of ENVIRON["nm"]: a profile name may hold a
-# colon, so the entry is its prefix followed by `pending` or a result word
-# (ENVIRON["w"]), which keeps `lint` off `- lint: strict: pending`.
-entry_of='index($0, "- " ENVIRON["nm"] ": ") == 1 && substr($0, length(ENVIRON["nm"]) + 5) ~ ("^(pending|" ENVIRON["w"] ")(: |$)")'
-# One `--result <name>=<word>[: <note>]`, checked against the names `init`
-# recorded, then the checkout profile's Verification headings; sets rname,
-# rword, rnote and radd, true for a name only the profile holds.
-parse_result() { # parse_result <arg>
-  local rest path
-  case $1 in *=*) ;; *) ship_tooling "--result takes <name>=<word>[: <note>], word one of ${result_words//|/, }" ;; esac
-  rname=${1%%=*}; rest=${1#*=}; rword=${rest%%:*}
-  case $rest in *:*) rnote=${rest#*:}; rnote=${rnote# } ;; *) rnote="" ;; esac
-  case $rword in
-    pass | fail | deferred-to-ci | unavailable | unexercised | n/a) ;;
-    *) ship_tooling "--result word '$rword' is not one of ${result_words//|/, }" ;;
-  esac
-  [ "${rnote%%$'\n'*}" = "$rnote" ] || ship_tooling "a result note is one line"
-  radd=false
-  results_lines | nm=$rname w="$result_re" awk "$entry_of { f = 1 } END { exit !f }" && return 0
-  # `gate clean` judges the profile's headings, not init's list, so a heading
-  # the PR adds after init owes a result that only this fallback can record
-  # (#621).
-  if path=$(ship_profile_path) && [ -r "$path" ] &&
-    profile_headings Verification "$(cat "$path")" | nm=$rname awk '$0 == ENVIRON["nm"] { f = 1 } END { exit !f }'; then
-    refuse_bad_headings "$rname"; radd=true; return 0
-  fi
-  ship_tooling "--result names '$rname', which neither the Run file's Verification results nor the profile's Verification headings name"
-}
-# Every result is checked before any is written, so a bad one leaves the record
-# as it was.
-check_results() {
-  local r
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    parse_result "$r"
-  done <<EORESULTS
-$results
-EORESULTS
-}
-record_results() {
-  local r text at ran
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    parse_result "$r"
-    # The head the verification ran at, where `ran` marked it, outranks the head
-    # the record is written on; a `--head` is the caller's own word and outranks
-    # both (#933).
-    at=$head
-    if [ -z "$head_given" ]; then
-      ran=$(rests "Ran: $rname at " | tail -n 1)
-      [[ $ran =~ ^[0-9a-f]{7,64}$ ]] && at=$ran
-    fi
-    text="$rword at $at"; [ -z "$rnote" ] || text="$text: $rnote"
-    if [ "$radd" = true ]; then
-      # After the section's last line, or a new section at the end when init
-      # named no Verification and so wrote none.
-      nm=$rname tx=$text awk 'NR == FNR { if (/^## /) f = ($0 == "## Verification results"); if (f && (/^## / || /^- /)) last = FNR; next }
-        { print } FNR == last { print "- " ENVIRON["nm"] ": " ENVIRON["tx"] }
-        END { if (!last) printf "\n## Verification results\n\n- %s: %s\n", ENVIRON["nm"], ENVIRON["tx"] }' \
-        "$file" "$file" > "$file.t.$$"
-    else
-      nm=$rname tx=$text w="$result_re" awk '/^## /{ f = ($0 == "## Verification results") }
-        f && '"$entry_of"' { print "- " ENVIRON["nm"] ": " ENVIRON["tx"]; next } { print }' \
-        "$file" > "$file.t.$$"
-    fi && mv "$file.t.$$" "$file" || { rm -f "$file.t.$$"; ship_tooling "cannot write $file"; }
-  done <<EORECORD
-$results
-EORECORD
-}
-# A skipped phase 3 has no close to take a result, so the skip settles each
-# verification still pending as n/a with its reason. The entry is matched as the
-# whole `- <name>: pending` line, not by prefix, so a name that begins another
-# (`lint` beside `lint: strict`) settles only its own entry.
-settle_skipped() { # settle_skipped <reason>
-  local pend
-  pend=$(pending_verifs) || ship_tooling "cannot read the verification results in $file"
-  [ -n "$pend" ] || return 0
-  ps=$pend tx="n/a: $1" awk '
-    BEGIN { n = split(ENVIRON["ps"], p, "\n"); for (i = 1; i <= n; i++) want["- " p[i] ": pending"] = p[i] }
-    /^## /{ f = ($0 == "## Verification results") }
-    f && ($0 in want) { print "- " want[$0] ": " ENVIRON["tx"]; next } { print }' \
-    "$file" > "$file.t.$$" && mv "$file.t.$$" "$file" || { rm -f "$file.t.$$"; ship_tooling "cannot write $file"; }
-}
-# Phase 3 closes only once every named verification has a result.
-refuse_pending() {
-  local pend
-  pend=$(pending_verifs | tr '\n' ',' | sed 's/,$//; s/,/, /g')
-  [ -z "$pend" ] || ship_fail "phase 3 cannot close with verifications pending: $pend; record each with \`run-file close 3 --result <name>=<$result_words>\`"
-}
-# Every `###` heading under one `## ` section of a profile, one per line.
-profile_headings() { # profile_headings <section> <profile-body>
-  awk -v s="## $1" '/^## / { f = ($0 == s || $0 == s "\r") ; next }
-    f && /^### / { h = substr($0, 5); sub(/[ \t\r]+$/, "", h); print h }' <<<"$2"
-}
-# A heading is a name whatever it holds, so profile names skip the name-shape
-# test a hand-passed list gets; `=` is the one character `--result` cannot take
-# in one, and a result word as a later field is the one shape the pending test
-# reads as settled (`- Build: pass: pending`).
-refuse_bad_headings() { # refuse_bad_headings <names, one per line>
-  local bad
-  case $1 in *=*) ship_tooling "a Verification heading cannot carry '=': --result splits the name from the word on it" ;; esac
-  bad=$(w="$result_re" awk '$0 ~ (": (" ENVIRON["w"] ")(:|$)") { print; exit }' <<<"$1") ||
-    ship_tooling "could not read the Verification headings for result words"
-  [ -z "$bad" ] || ship_tooling "a Verification heading cannot carry a result word as a later field: '$bad' would read as a settled result while pending; rename it"
-}
-join_names() { awk '{ out = out (NR > 1 ? ", " : "") $0 } END { print out }'; }
 
 # --- The self-review and review-loop gates -------------------------------------
 # A gate line is a line of the Run file, an optional leading `- ` accepted,

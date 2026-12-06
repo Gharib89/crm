@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ship phase 0: a fresh branch off origin's default, in a worktree under
-# the main checkout's .claude/worktrees/ (attended) or in the current
+# the main checkout's worktree container, ship_worktree_dir (attended) or in the current
 # checkout (unattended, --in-place).
 #
 #   isolate <issue|none> <type> <slug> [--carry <file>...] [--in-place]
@@ -19,8 +19,8 @@
 # as it found them. Carried files are gitignored
 # files copied IN one way; nothing is ever copied back.
 #
-# Run from a linked worktree a host made (not the main checkout, not one under
-# .claude/worktrees/) on a `<type>/<slug>-<n>` branch, whatever its slug, isolate
+# Run from a linked worktree a host made (not the main checkout, not one in
+# the worktree container) on a `<type>/<slug>-<n>` branch, whatever its slug, isolate
 # adopts it rather than refuse `existing branch`: it fast-forwards the branch to
 # origin/HEAD and prints that worktree and branch with `reused: true`, with or
 # without --in-place. --carry copies in as for a new worktree, since the host's
@@ -105,7 +105,7 @@ else
     esac
     git merge -q --ff-only "$base" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git merge --ff-only failed"; }
     carry_into "$here"
-    jq -n --arg w "$here" --arg b "$launched" --arg base "$base" --argjson ip "$in_place" --argjson c "$carried" --argjson m "$missing" \
+    jq -cn --arg w "$here" --arg b "$launched" --arg base "$base" --argjson ip "$in_place" --argjson c "$carried" --argjson m "$missing" \
       '{worktree: $w, branch: $b, base: $base, in_place: $ip, reused: true, carried: $c, missing: $m}'
     exit 0
   fi
@@ -118,7 +118,7 @@ if $in_place; then
   here=$(git rev-parse --show-toplevel) || ship_tooling "not inside a git checkout"
   [ -z "$(git -C "$here" status --porcelain)" ] || ship_fail "working tree dirty: in-place isolation needs a clean clone"
   git -C "$here" switch -c "$branch" "$base" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git switch -c failed"; }
-  jq -n --arg w "$here" --arg b "$branch" --arg base "$base" \
+  jq -cn --arg w "$here" --arg b "$branch" --arg base "$base" \
     '{worktree: $w, branch: $b, base: $base, in_place: true, reused: false, carried: [], missing: []}'
   exit 0
 fi
@@ -126,10 +126,11 @@ fi
 container=$(ship_worktree_container)
 wt="$container/$slug-$n"
 for existing in "$container"/*-"$n"/; do
+  [ "$n" != none ] || [ "$existing" = "$wt/" ] || continue
   [ -d "$existing" ] || continue
   existing=${existing%/}
   if $rework && ship_worktree_at "$existing" "$branch" "$base"; then
-    jq -n --arg w "$existing" --arg b "$branch" --arg base "$base" \
+    jq -cn --arg w "$existing" --arg b "$branch" --arg base "$base" \
       '{worktree: $w, branch: $b, base: $base, in_place: false, reused: true, carried: [], missing: []}'
     exit 0
   fi
@@ -142,9 +143,9 @@ mkdir -p "$container"
 # A last line with no newline gets one first, or the entry would join it.
 common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || ship_tooling "cannot resolve the git common dir"
 exclude=$common/info/exclude
-if ! grep -qxF '.claude/worktrees/' "$exclude" 2>/dev/null; then
+if ! grep -qxF "$(ship_worktree_dir)/" "$exclude" 2>/dev/null; then
   mkdir -p "$common/info" \
-    && { [ ! -s "$exclude" ] || [ -z "$(tail -c1 "$exclude")" ] || printf '\n'; printf '.claude/worktrees/\n'; } >>"$exclude" \
+    && { [ ! -s "$exclude" ] || [ -z "$(tail -c1 "$exclude")" ] || printf '\n'; printf '%s/\n' "$(ship_worktree_dir)"; } >>"$exclude" \
     || ship_tooling "cannot write $exclude"
 fi
 if ! $rework; then
@@ -164,5 +165,5 @@ fi
 git -C "$root" worktree add "$wt" "${add[@]}" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git worktree add failed"; }
 
 carry_into "$wt"
-jq -n --arg w "$wt" --arg b "$branch" --arg base "$base" --argjson c "$carried" --argjson m "$missing" \
+jq -cn --arg w "$wt" --arg b "$branch" --arg base "$base" --argjson c "$carried" --argjson m "$missing" \
   '{worktree: $w, branch: $b, base: $base, in_place: false, reused: false, carried: $c, missing: $m}'

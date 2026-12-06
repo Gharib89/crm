@@ -26,15 +26,15 @@ while IFS= read -r c; do
   [ -n "$c" ] || continue
   n=$(jq -r .number <<<"$c")
   blockers=$(host_issue_blockers_open "$n") || {
-    jq -n --argjson n "$n" '{selected: null, reason: "blockers-unavailable", candidate: $n}'; exit 1; }
+    jq -cn --argjson n "$n" '{selected: null, reason: "blockers-unavailable", candidate: $n}'; exit 1; }
   [ "$(jq length <<<"$blockers")" -eq 0 ] || continue
   children=$(host_issue_subissues_open "$n") || {
-    jq -n --argjson n "$n" '{selected: null, reason: "blockers-unavailable", candidate: $n}'; exit 1; }
+    jq -cn --argjson n "$n" '{selected: null, reason: "blockers-unavailable", candidate: $n}'; exit 1; }
   [ "$(jq length <<<"$children")" -eq 0 ] || continue
   issue=$(host_issue_get "$n") || continue
   # The list query already excluded assignees; re-read once so a claim landing
   # between the two calls is not double-picked.
   [ "$(jq '.assignees | length' <<<"$issue")" -eq 0 ] || continue
-  jq -n --argjson n "$n" --argjson i "$issue" '{selected: $n, title: $i.title, url: $i.url}'; exit 0
+  jq -cn --argjson n "$n" --argjson i "$issue" '{selected: $n, title: $i.title, url: $i.url}'; exit 0
 done < <(jq -c '.[]' <<<"$candidates")
-jq -n '{selected: null, reason: "nothing-ready"}'; exit 1
+jq -cn '{selected: null, reason: "nothing-ready"}'; exit 1

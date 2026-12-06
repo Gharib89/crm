@@ -1,4 +1,4 @@
-# Phase 3: verify where it failed
+# Phases 3, 5 and 8: verify, the local gate and CI
 
 You judged each `## Verification` entry's `Applies when:` at classification;
 here you run the applicable entries. Skip the phase (`run-file skip 3`) only
@@ -23,7 +23,9 @@ when none applies, whatever the class.
   --help` says how a clean base merge or untouched `Paths:` keep that cover). A
   later change that breaks the cover, a fix after phase 3 or one the human asked
   for at the merge gate, re-runs the Verification and records it again with
-  `close 3 --result`.
+  `close 3 --result`. Phase 4 may open while phase 3 is still open, both
+  stamped; a phase-4 fix that touches a path a Verification already ran on
+  re-runs that Verification scoped to the fix before phase 3 closes.
 - **Prerequisite missing** (`Needs:` fails its detection): the disposition is
   the entry's `Without it:` line, one of:
   - `hand-off`: attended, print the exact command and setup, wait for the human
@@ -34,9 +36,10 @@ when none applies, whatever the class.
     disposition.
   - `blocked`: cannot be verified anywhere without the prerequisite. Stop
     `blocked-verification`.
+- **A scratch issue** a verification created is closed with `manage-issue
+  <issue> close` before the phase closes.
 - **Every applicable verification gets a result** here, by running it or by
-  taking its `Without it:` line: `close 3` refuses one pending, listing the
-  result words.
+  taking its `Without it:` line.
 - **`unexercised`** is the verification whose `Needs:` were satisfied and whose
   every applicable path lacked a **subject** another actor creates (a
   reviewer's thread on this run's PR), as opposed to one ship could have
@@ -45,3 +48,25 @@ when none applies, whatever the class.
   detection (`Without it:` owns that), a path the run **skipped** (an unrun
   verification), and a verification where **at least one applicable path ran**:
   the paths that ran give the result and `<what ran>` names the unexercised one.
+
+## Phase 5: the local gate
+
+Run `base-fresh` first: CI tests the merge ref, so a branch that predates a
+merge goes green while every "does this exist?" answer taken from the worktree
+was pre-merge; behind, follow its advice and re-run. Run `carry-check` on the
+`Carry:` files: one `differs` or `missing` is `carried file modified`. Then run
+the gate at the profile's `Location:` from the worktree, inline, and `run-file
+gate record` its JSON, unparseable output or a missing `gates.secrets` reading
+as `unavailable`. Verdict `fail`: fix loop. Gate `deferred-to-ci`: proceed,
+the merge summary naming each deferred gate. `unavailable`: stop `local gate
+unavailable`, the PR unopened.
+
+## Phase 8: CI
+
+CI runs from PR-open and overlaps phase 7; `ci-wait <pr> --save <issue|slug>`
+covers it, reading the profile's `Legs:`. On `conflict`, its stderr carries the
+recovery. A red leg
+named on a verification's `Also proven by CI:` line is that verification
+failing: back to phase 2. Red after the reviewers exited: fix, push, proceed on
+green. Honour `Push policy:`: a push spends CI minutes and review quota, so push
+when the tree changed.

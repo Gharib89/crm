@@ -14,7 +14,7 @@
 SHIP_PROFILE_REL=docs/agents/ship.md
 ship_profile_path() {
   local here
-  here=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  here=$(ship_project_root) || return 1
   printf '%s/%s' "$here" "$SHIP_PROFILE_REL"
 }
 
@@ -29,8 +29,8 @@ ship_body_check_path() {
   local profile text
   profile=$(ship_profile_path) && [ -f "$profile" ] || return 0
   text=$(cat "$profile") || return 1
-  ship_unfenced "$text" | awk '/^## /{f = ($0 ~ /^## PR[ \t\r]*$/)}
-    f && /^Body-check:/ { sub(/^Body-check:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); if ($0 != "None.") print; exit }'
+  text=$(ship_profile_line PR Body-check <<<"$text")
+  [ -z "$text" ] || [ "$text" = None. ] || printf '%s\n' "$text"
 }
 
 # ship_no_checks_expected <profile-body>: true when the profile's `## CI` block
@@ -49,7 +49,7 @@ ship_body_check_path() {
 # a second spelling starts.
 ship_no_checks_expected() { # <profile-body>
   local ci
-  ci=$(awk '/^## /{f = ($0 ~ /^## CI[ \t\r]*$/)} f' <<<"$1")
+  ci=$(ship_section CI <<<"$1")
   grep -Eq '^Legs:[[:space:]]*None\.[[:space:]]*$' <<<"$ci" || return 1
   ship_no_checks_legal "$1"
 }
@@ -57,7 +57,7 @@ ship_no_checks_expected() { # <profile-body>
 # `No-checks legal: yes`, read in that section only like every profile fact.
 ship_no_checks_legal() { # <profile-body>
   local ci
-  ci=$(awk '/^## /{f = ($0 ~ /^## CI[ \t\r]*$/)} f' <<<"$1")
+  ci=$(ship_section CI <<<"$1")
   grep -Eq '^No-checks legal:[[:space:]]*yes([^[:alnum:]]|$)' <<<"$ci"
 }
 
@@ -70,14 +70,12 @@ ship_no_checks_legal() { # <profile-body>
 # the same way: printed as nothing it would read as `Legs: None.`, and a red
 # check no leg names would then pass as no-checks.
 ship_profile_legs() { # <profile-body>
-  awk 'function emit(  n) { sub(/^[ \t]+/, ""); n = index($0, ":"); if (n > 1) print substr($0, 1, n - 1); else bad = 1 }
-    /^## / { f = ($0 ~ /^## CI[ \t\r]*$/); on = 0; next }
-    !f { next }
+  ship_section CI <<<"$1" | awk 'function emit(  n) { sub(/^[ \t]+/, ""); n = index($0, ":"); if (n > 1) print substr($0, 1, n - 1); else bad = 1 }
     /^Legs:/ { seen = 1; on = 1; sub(/^Legs:[ \t]*/, ""); sub(/[ \t\r]+$/, "")
                if ($0 != "" && $0 != "None.") emit(); next }
     on && (/^[ \t\r]*$/ || /^(No-checks legal|Push policy):/) { on = 0; next }
     on { sub(/[ \t\r]+$/, ""); emit() }
-    END { exit (!seen || bad) }' <<<"$1"
+    END { exit (!seen || bad) }'
 }
 
 # ship_sandbox_merge <profile-body>: the `Sandbox merge:` value under `## Cloud
@@ -85,31 +83,46 @@ ship_profile_legs() { # <profile-body>
 # line. `merge` reads `yes` as the profile saying a cloud sandbox may merge;
 # absent or any other word is no.
 ship_sandbox_merge() { # <profile-body>
-  ship_unfenced "$1" | awk '/^## /{f = ($0 ~ /^## Cloud lane[ \t\r]*$/)}
-    f && /^Sandbox merge:/ { sub(/^Sandbox merge:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print; exit }'
+  ship_profile_line "Cloud lane" "Sandbox merge" <<<"$1"
+}
+
+# ship_legs_json <profile-body>: the legs the profile names as a JSON array, or
+# `null` where it names none to read (no profile, or no `Legs:` line), which
+# leaves every check a leg.
+ship_legs_json() { # <profile-body>
+  local names
+  if [ -n "$1" ] && names=$(ship_profile_legs "$1"); then jq -Rn '[inputs | select(. != "")]' <<<"$names"
+  else printf 'null\n'; fi
 }
 
 # ship_unsettled_checks <checks-json> <profile-body>: why the head's checks do
-# not admit a merge, one `<check>: <state>` line each, nothing when they do. It
-# reads the checks as `ci-wait` does: only the profile's `Legs:` grade (a check
-# is a leg's when its name is the leg's or starts `<leg> (`), a leg with no
-# check is `missing` unless `No-checks legal: yes`, and a profile with no legs
-# to read grades every check. A check that is not `success` is its own state:
-# `pending` is queued or running, `failure` includes a cancelled run no newer
-# run of that check replaced (the adapter's `host_pr_checks` decides that).
+# not admit a merge, one `<check>: <state>` line each, nothing when they do:
+# SHIP_LEGS's `unsettled`, a leg with no check `missing` unless `No-checks
+# legal: yes`, and a profile with no legs to read grading every check. A check
+# that is not `success` is its own state: `pending` is queued or running,
+# `failure` includes a cancelled run no newer run of that check replaced (the
+# adapter's `host_pr_checks` decides that).
 ship_unsettled_checks() { # <checks-json> <profile-body>
-  local legs=null legal=false names
-  if [ -n "$2" ]; then
-    if names=$(ship_profile_legs "$2"); then legs=$(jq -Rn '[inputs | select(. != "")]' <<<"$names"); fi
-    ship_no_checks_legal "$2" && legal=true
-  fi
-  jq -r --argjson legs "$legs" --argjson legal "$legal" '
-    def named($l): .name == $l or (.name | startswith($l + " ("));
-    . as $c
-    | ($c | map(select($legs == null or (. as $k | any($legs[]; . as $l | $k | named($l))))) ) as $graded
-    | ($graded[] | select(.status != "success") | .name + ": " + .status),
-      (if $legs == null then (if ($c | length) == 0 and ($legal | not) then "no checks: missing" else empty end)
-       elif $legal then empty
-       else $legs[] | . as $l | select(any($c[]; named($l)) | not) | . + ": missing" end)' <<<"$1" \
-    | awk '!seen[$0]++' # a name failing in two rows (a check run and a status) is one line
+  local legs legal=false
+  legs=$(ship_legs_json "$2") || return 2
+  [ -n "$2" ] && ship_no_checks_legal "$2" && legal=true
+  jq -r --argjson legs "$legs" --argjson legal "$legal" "$SHIP_LEGS"'unsettled($legs; $legal)[]' <<<"$1"
+}
+
+# ship_ci_answer <checks-json> <profile-body> <head>: the checks read just now,
+# in the shape `ci-wait` answers and `run-file gate clean` grades: `status`
+# `pending` while a leg check runs or a leg has no check the profile does not
+# excuse, `checks-failed` for a red leg, `green` with a leg check and all of
+# them passing, else `no-checks`. `merge` grades a clean admission with it.
+ship_ci_answer() { # <checks-json> <profile-body> <head>
+  local legs legal=false
+  legs=$(ship_legs_json "$2") || return 2
+  [ -n "$2" ] && ship_no_checks_legal "$2" && legal=true
+  jq -c --argjson legs "$legs" --argjson legal "$legal" --arg h "$3" "$SHIP_LEGS"'
+    . as $c | [$c[] | select(isleg($legs))] as $lc
+    | (if $legal then [] else $c | missing($legs) end) as $missing
+    | {status: (if any($lc[]; .status == "pending") or $missing != [] then "pending"
+                elif any($lc[]; .status != "success") then "checks-failed"
+                elif $lc != [] then "green" else "no-checks" end),
+       head_sha: $h, checks: $c}' <<<"$1"
 }

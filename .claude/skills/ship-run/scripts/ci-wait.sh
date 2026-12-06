@@ -15,7 +15,16 @@
 #
 #   ci-wait <pr> [--sha <sha>] [--timeout <s>, at least the no-checks grace the
 #           profile leaves standing] [--interval <s>] [--rerun-failed]
-#           [--cursor <c>, not with --timeout]
+#           [--cursor <c>, not with --timeout] [--save <issue|slug>]
+#           [--scratchpad <dir>]
+#
+# --save writes each settled answer (any but `pending`) as `ci-wait.json` beside
+# the run's Run file, `<record root>/ship-<issue|slug>/run.md`, the root the
+# `--scratchpad` names as `run-file` takes it, the file `run-file gate summary`
+# reads; a pending answer's cursor carries the save and its root, so the
+# resumed call saves without the flags. No Run file there is refused before
+# any host read: a save with nowhere to land would leave the gate reading an
+# older answer.
 #
 # The expected head is `--sha`, else the local HEAD of a checkout of the PR's head
 # branch, read afresh on every pass so a push made while the wait runs moves it:
@@ -48,11 +57,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot so
 # SHIP_CI_WAIT_GRACE replaces the constant for the test suite, which proves the
 # grace's start in seconds rather than minutes; no run sets it.
 grace=${SHIP_CI_WAIT_GRACE:-120}
-usage="usage: ci-wait <pr> [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is timeout] [--timeout <s>, at least the no-checks grace (${grace}s, 0 where the profile has Legs: None. and No-checks legal: yes)] [--interval <s>] [--rerun-failed, re-run each failing leg check once] [--cursor <c>, the cursor a pending answer carried, to resume that window; not with --timeout]"
+usage="usage: ci-wait <pr> [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is timeout] [--timeout <s>, at least the no-checks grace (${grace}s, 0 where the profile has Legs: None. and No-checks legal: yes)] [--interval <s>] [--rerun-failed, re-run each failing leg check once] [--cursor <c>, the cursor a pending answer carried, to resume that window; not with --timeout] [--save <issue|slug>, write each settled answer as ci-wait.json beside the Run file of that issue or slug] [--scratchpad <dir>, the record root run-file init took, with --save]"
 ship_help "$usage" "$@"
 ship_args "$usage" pr "$@"
 pr=$1; shift
-timeout=1800; interval=30; want=""; cursor=""; rerun=0; timeout_set=0
+timeout=1800; interval=30; want=""; cursor=""; rerun=0; timeout_set=0; save_id=""; save_root=""
 while [ $# -gt 0 ]; do
   case $1 in
     --timeout) ship_flag_value "$usage" "${2:-}"; timeout=$2; timeout_set=1; shift 2 ;;
@@ -60,6 +69,8 @@ while [ $# -gt 0 ]; do
     --sha) case ${2:-} in ''|-*) ship_tooling "$usage" ;; esac; want=$2; shift 2 ;;
     --cursor) ship_flag_value "$usage" "${2:-}"; cursor=$2; shift 2 ;;
     --rerun-failed) rerun=1; shift ;;
+    --save) ship_flag_value "$usage" "${2:-}"; save_id=$2; shift 2 ;;
+    --scratchpad) ship_flag_value "$usage" "${2:-}"; save_root=$2; shift 2 ;;
     *) ship_tooling "unknown flag: $1" ;;
   esac
 done
@@ -77,11 +88,8 @@ if [ -n "$body" ] && ship_no_checks_expected "$body"; then grace=0; fi
 # (no profile, or no Legs: line), which leaves every check a leg. A missing leg
 # stops holding the wait only where the profile calls an empty list legal, so a
 # path-filtered leg cannot stall a PR the filter skips.
-legs_json=null; legal_yes=0
-if [ -n "$body" ]; then
-  if names=$(ship_profile_legs "$body"); then legs_json=$(jq -Rn '[inputs | select(. != "")]' <<<"$names"); fi
-  ship_no_checks_legal "$body" && legal_yes=1
-fi
+legs_json=$(ship_legs_json "$body"); legal_yes=0
+[ -n "$body" ] && ship_no_checks_legal "$body" && legal_yes=1
 if [ -n "$cursor" ]; then
   # The cursor holds the window's own deadline, so a flag that sets another
   # window beside it has no answer to give.
@@ -92,10 +100,22 @@ if [ -n "$cursor" ]; then
   deadline=$(jq -r .deadline <<<"$cur"); start=$(jq -r .start <<<"$cur")
   head_at=$(jq -r '.head_at // ""' <<<"$cur"); head_seen=$(jq -r '.head_sha // ""' <<<"$cur")
   [ -n "$want" ] || want=$(jq -r '.want // ""' <<<"$cur")
+  [ -n "$save_id" ] || save_id=$(jq -r '.save // ""' <<<"$cur")
+  [ -n "$save_root" ] || save_root=$(jq -r '.save_root // ""' <<<"$cur")
 else
   [ "$timeout" -ge "$grace" ] || ship_tooling \
     "--timeout below the ${grace}s no-checks grace: a shorter window reports timeout where this mechanic answers no-checks"
   start=$(date +%s); deadline=$((start + timeout)); head_at=""; head_seen=""
+fi
+save_to=""
+if [ -n "$save_id" ]; then
+  case $save_id in .*|*[!A-Za-z0-9._-]*) ship_tooling "--save takes the run's issue number or slug, not $save_id" ;; esac
+  ship_run_root "$save_root"
+  [ -f "$root/ship-$save_id/run.md" ] \
+    || ship_tooling "--save: no Run file at $root/ship-$save_id/run.md: run \`run-file init $save_id\` first"
+  save_to=$root/ship-$save_id/ci-wait.json
+elif [ -n "$save_root" ]; then
+  ship_tooling "--scratchpad names the record root of a --save"
 fi
 ship_load_host
 
@@ -104,28 +124,36 @@ ship_load_host
 # connection: poll again). The status file is per run, so one call's refusal
 # cannot read as the next call's.
 SHIP_HTTP_STATUS_FILE=$(mktemp); prf=$(mktemp); ckf=$(mktemp)
-trap 'rm -f "$SHIP_HTTP_STATUS_FILE" "$prf" "$ckf"' EXIT
+save_tmp=""
+trap 'rm -f "$SHIP_HTTP_STATUS_FILE" "$prf" "$ckf" ${save_tmp:+"$save_tmp"}' EXIT
 sha=""; checks='[]'; waited=0; fails=0; rerun_json=""
 
 # view: the legs' reading of $checks, in $view.
 view() {
-  view=$(jq -nc --argjson c "$checks" --argjson legs "$legs_json" '
-    def named($l): .name == $l or (.name | startswith($l + " ("));
-    def isleg: if $legs == null then true else . as $c | any($legs[]; . as $l | $c | named($l)) end;
-    ($c | map(select(isleg))) as $lc | ($c | map(select(isleg | not))) as $nl
+  view=$(jq -nc --argjson c "$checks" --argjson legs "$legs_json" "$SHIP_LEGS"'
+    ($c | map(select(isleg($legs)))) as $lc | ($c | map(select(isleg($legs) | not))) as $nl
     | {checks: $c, legs: $legs,
-       missing_legs: (if $legs == null then []
-         else [$legs[] | . as $l | select(any($c[]; named($l)) | not)] end),
+       missing_legs: ($c | missing($legs)),
        failing: ([$lc[] | select(.status == "failure") | .name] | unique),
        non_leg_failing: ([$nl[] | select(.status == "failure") | .name] | unique),
        unlisted: ([$nl[].name] | unique),
        leg_n: ($lc | length), leg_pending: ([$lc[] | select(.status == "pending")] | length)}')
 }
 emit() { # <status> [<cursor>]
-  jq -n --arg s "$1" --arg sha "$sha" --argjson v "$view" --argjson w "$waited" --arg cur "${2:-}" --arg rr "$rerun_json" '
+  local out
+  out=$(jq -cn --arg s "$1" --arg sha "$sha" --argjson v "$view" --argjson w "$waited" --arg cur "${2:-}" --arg rr "$rerun_json" '
     {status: $s, head_sha: $sha} + ($v | del(.leg_n, .leg_pending)) + {waited_s: $w}
     + (if $cur != "" then {cursor: $cur} else {} end)
-    + (if $rr != "" then {rerun: ($rr | fromjson)} else {} end)'
+    + (if $rr != "" then {rerun: ($rr | fromjson)} else {} end)')
+  # A temp file of its own beside the target, so two waits on one run never
+  # share it, renamed into place last; the EXIT trap removes one a failed
+  # write or an interrupt leaves.
+  if [ -n "$save_to" ] && [ "$1" != pending ]; then
+    save_tmp=$(mktemp "$save_to.XXXXXX") && printf '%s\n' "$out" > "$save_tmp" \
+      && mv "$save_tmp" "$save_to" || ship_tooling "--save: cannot write $save_to"
+    save_tmp=""
+  fi
+  printf '%s\n' "$out"
 }
 # The window's deadline has passed: the answer is `timeout`, and the call ends.
 # Also stamps $waited, which the answers carry.
@@ -137,7 +165,8 @@ window_closed() {
 pend() {
   view
   emit pending "$(ship_cursor_make "$(jq -cn --argjson d "$deadline" --argjson s "$start" --arg h "$head_at" --arg hs "$head_seen" --arg w "$want" \
-    '{deadline: $d, start: $s, head_at: (if $h == "" then null else ($h | tonumber) end), head_sha: $hs, want: $w}')")"
+    --arg sv "$save_id" --arg sr "$save_root" \
+    '{deadline: $d, start: $s, head_at: (if $h == "" then null else ($h | tonumber) end), head_sha: $hs, want: $w, save: $sv, save_root: $sr}')")"
   exit 1
 }
 # The window is open and nothing is final. Sleep, unless the sleep would pass

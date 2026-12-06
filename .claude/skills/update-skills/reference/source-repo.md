@@ -47,9 +47,14 @@ follows `docs/contributing/standards/release.md`'s composes bullet and its
 `## The PR title and commits`: a pin moved on ship's `composes` line breaks
 ship, so while ship is 0.x the title is `feat(ship-run): move <skill> to <short
 sha>`, with no `!` in the title or any commit (`bump-guard` reads commits), no
-`BREAKING CHANGE:` footer and no `major` label. A pin moved on setup-skills'
-line or on a printed line alone is not breaking, since preflight refuses nothing
-on it, and takes no `!` either. State
+`BREAKING CHANGE:` footer and no `major` label. A pin moved on setup-project's
+own `composes` line breaks setup-project the same way, since setup-status reads
+it and a consumer on the old ref gets `re-run audit`, on which setup-project's
+own step 5 stops:
+while setup-project is 0.x the title is `feat(setup-project): move <skill> to
+<short sha>`, again with no `!`. A pin moved on setup-skills' line or on a
+printed line alone is not breaking, since nothing refuses or stops on it, and
+takes no `!` either. State
 the break in plain words in the commit body and under
 `## Special things to note`.
 
@@ -64,8 +69,10 @@ mode moves every `others` row.
 
 1. `<old>`: `git rev-parse HEAD` in the worktree, before the first edit.
 2. Step 2's source-repo refresh line, from the source repo's CLAUDE.md.
-3. Step 3, with its source-repo token. A `heads` exit 1 is retried once, then
-   stops the run `red-after-retry: heads`.
+3. Step 3, with its source-repo token and `heads`' `--skip-source
+   heygen-com/hyperframes`, as the daily check runs it: those pins move only
+   on a hand refresh. A `heads` exit 1 is retried once, then stops the run
+   `red-after-retry: heads`.
 4. Step 4: the composed install lines at their pins, then its preflight.
 5. Step 6, its `/setup-skills` re-run replaced by the record in the table
    below; the source repo has no retired terms to sweep.

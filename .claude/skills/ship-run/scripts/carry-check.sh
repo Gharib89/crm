@@ -2,7 +2,7 @@
 # Do the worktree's `Carry:` files still match the main checkout's copies? Phase 5
 # owes that check because ship never edits untracked secrets. It is a script, not
 # an inline `cmp .env <main>/.env`, because a consumer that denies `Read(.env)`
-# makes Claude Code refuse an inline Bash command naming that path, while the
+# makes Claude Code refuse an inline shell command naming that path, while the
 # same comparison inside a script passes (measured, Claude Code 2.1.327). Pure
 # git and `cmp -s`, host-neutral, no host call, and it never prints a file's
 # contents, a diff or a hash: only names.
@@ -53,7 +53,7 @@ for f in "$@"; do
 done
 ok=true
 [ "$differs$missing" = '[][]' ] || ok=false
-jq -n --argjson ok "$ok" --argjson match "$match" --argjson differs "$differs" --argjson missing "$missing" \
+jq -cn --argjson ok "$ok" --argjson match "$match" --argjson differs "$differs" --argjson missing "$missing" \
   '{ok: $ok, match: $match, differs: $differs, missing: $missing}'
 $ok || jq -rn --argjson d "$differs" --argjson m "$missing" \
   '"carried files differ or are missing: " + (($d + $m) | join(", "))' >&2

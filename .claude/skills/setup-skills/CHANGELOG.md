@@ -7,6 +7,95 @@ released version. See
 
 <!-- version list -->
 
+## v0.41.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: A run admits the super agent's merge-gate ruling where its profile names it
+  ([#1564](https://github.com/Gharib89/skills/pull/1564),
+  [`9d8f7d0`](https://github.com/Gharib89/skills/commit/9d8f7d0f8380bd7e6833a7529c88c198c6b6236d))
+
+
+## v0.40.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: A Codex run's record root is writable under the sandbox, and preflight refuses when
+  it is not ([#1560](https://github.com/Gharib89/skills/pull/1560),
+  [`7b2a61a`](https://github.com/Gharib89/skills/commit/7b2a61a2645b8fca3506d7bd7084af9d90454288))
+
+
+## v0.39.0 (2026-12-04)
+
+### Features
+
+- **setup-skills**: Consumer repos install ship for Codex and get its merge-form guard hook
+  ([#1551](https://github.com/Gharib89/skills/pull/1551),
+  [`8f8461f`](https://github.com/Gharib89/skills/commit/8f8461ff1b553d886f90f26fa80f7a02a3dbad17))
+
+
+## v0.38.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: Move code-review to 58af1d7 and setup-matt-pocock-skills to the same head
+  ([#1546](https://github.com/Gharib89/skills/pull/1546),
+  [`15a01bd`](https://github.com/Gharib89/skills/commit/15a01bd5e3656549b5bd862ab98afcc69f989835))
+
+
+## v0.37.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: A review round covers only the commit it reviewed, inside the call cap, under one
+  stop grammar ([#1531](https://github.com/Gharib89/skills/pull/1531),
+  [`4f1739c`](https://github.com/Gharib89/skills/commit/4f1739ccd265b83eb4f112f306bf673c41a53378))
+
+
+## v0.36.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: Stop and retry once a subagent call past its time limit
+  ([#1517](https://github.com/Gharib89/skills/pull/1517),
+  [`785eb4f`](https://github.com/Gharib89/skills/commit/785eb4fa3aed885aa7ee446cba0a85a46de75b68))
+
+
+## v0.35.0 (2026-12-02)
+
+### Features
+
+- **ship-run**: Preserve unsaved work during cleanup
+  ([#1501](https://github.com/Gharib89/skills/pull/1501),
+  [`e205fa6`](https://github.com/Gharib89/skills/commit/e205fa638a836944a4b2f352ffa4a176bccfa2eb))
+
+
+## v0.34.0 (2026-11-29)
+
+### Features
+
+- **super-agent**: A quota check decides each Codex review request, with per-instance quota floors
+  ([#1441](https://github.com/Gharib89/skills/pull/1441),
+  [`b87d988`](https://github.com/Gharib89/skills/commit/b87d9881688b2c83bd7d6e2fc79eabd1338e6702))
+
+
+## v0.33.1 (2026-11-26)
+
+### Bug Fixes
+
+- **ship-run**: Refuse a merge call in any form but the bare one
+  ([#1426](https://github.com/Gharib89/skills/pull/1426),
+  [`190b375`](https://github.com/Gharib89/skills/commit/190b3756a5eea63a837cfa94e3ea3e0fb5294589))
+
+
+## v0.33.0 (2026-11-24)
+
+### Features
+
+- **ship-run**: Move find-docs to 9169e8b ([#1407](https://github.com/Gharib89/skills/pull/1407),
+  [`6510e22`](https://github.com/Gharib89/skills/commit/6510e22c0f295ca74c31c6639fcb947290f1c0b3))
+
+
 ## v0.32.0 (2026-11-24)
 
 ### Features

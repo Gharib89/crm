@@ -25,7 +25,7 @@ pr=$1
 ship_load_host
 
 base=$(host_pr_get "$pr" | jq -er '.base_ref // empty') || ship_tooling "cannot read PR $pr"
-host_branch_protections "$base" | jq -e '
+host_branch_protections "$base" | jq -ce '
   def list: if type == "array" then (if length == 0 then "none" else join(", ") end) else tostring end;
   . + {line: ("Host protections on \(.branch): protected \(.protected)"
     + (if .protected == "no" then " (Ship'"'"'s own controls are the only merge controls)"

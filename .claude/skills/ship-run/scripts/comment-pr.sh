@@ -14,6 +14,8 @@ ship_help "$usage" "$@"
 ship_args "$usage" pr "$@"
 pr=$1; shift
 [ "${1:-}" = --body-file ] && [ $# -eq 2 ] || ship_tooling "$usage"
+[ -r "$2" ] || ship_tooling "cannot read $2"
+ship_require_no_trigger "$2"
 ship_load_host
 f=$(mktemp) || ship_tooling "cannot write the comment"
 trap 'rm -f "$f"' EXIT

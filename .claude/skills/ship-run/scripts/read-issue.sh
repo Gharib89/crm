@@ -25,5 +25,5 @@ ship_load_host
 issue=$(host_issue_get "$n") || ship_tooling "cannot read issue #$n"
 comments=$(host_issue_comments "$n") || comments='[]'
 blockers=$(host_issue_blockers_open "$n") || blockers='"unavailable"'
-jq -n --argjson i "$issue" --argjson c "$comments" --argjson b "$blockers" --arg m "$SHIP_COMMENT_MARKER" \
+jq -cn --argjson i "$issue" --argjson c "$comments" --argjson b "$blockers" --arg m "$SHIP_COMMENT_MARKER" \
   '$i + {comments: ($c | map(. + {ship: (.body | contains($m))})), blockers: $b}'

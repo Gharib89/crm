@@ -8,8 +8,9 @@
 # `cleanup`, run after this.
 #
 #   merge <pr> <issue|none> <head> [--worktree <path>, the feature checkout to
-#     run the main-checkout lookup and the base freshness check from, default
-#     the current directory; teardown is cleanup, run after this] [--run
+#     run the main-checkout lookup and the base freshness check from, and whose
+#     claim nonce a release removes, default the current directory; teardown
+#     is cleanup, run after this] [--run
 #     <issue|slug>, the run whose Run file holds the admission record; default
 #     the issue, required for `none`]
 #
@@ -38,8 +39,10 @@
 # Then three more, each from the merge call's own reading, since a host's merge
 # endpoint admits a token that bypasses the repo's required checks and a body edit
 # after `ci-wait` re-fires a workflow on the same head (#1204). The sandbox
-# marker `CLAUDE_CODE_REMOTE=true` with no `Sandbox merge: yes` under the
-# profile's `## Cloud lane` is `cloud-sandbox`; every profile line here is read
+# marker (ship_cloud_sandbox) with no `Sandbox merge: yes` under the
+# profile's `## Cloud lane` is `cloud-sandbox`, and a Codex run
+# (ship_runtime_merges) is `codex-runtime`, both handing the ready PR to whoever
+# merges (#1510); every profile line here is read
 # from the main checkout, not the feature branch under the gate. A head with no admission record
 # in the Run file (`run-file gate admit`: `clean` when the clean gate read that
 # head, `human` when the human said "merge", `waiver` with the ruling text when
@@ -50,8 +53,12 @@
 # compared the ship profile against the default branch, the base `open-pr` gives
 # every PR (#1338), so a PR retargeted since is one that gate never judged. A head whose
 # checks, read just now through the host seam, are not all settled and passing
-# within the profile's `Legs:` and `No-checks legal:` is `checks-unsettled`.
-# Each is exit 1 with nothing merged, closed or deleted. An already-merged PR
+# within the profile's `Legs:` and `No-checks legal:` is `checks-unsettled`, for a
+# `human` or `waiver` record. A `clean` record is graded instead by `run-file
+# gate clean` over those checks, the evaluator that admitted it, so a covering
+# check turned red, the merge policy or a record that no longer reads clean is
+# `clean-gate-held: <holds>` (#1484). Each is exit 1 with nothing merged,
+# closed or deleted. An already-merged PR
 # skips all of them.
 #
 # The remote branch is deleted under a lease on the PR's head, so a branch
@@ -68,15 +75,17 @@
 #       head moved (`{"error": "head-moved: <current> != <gated>"}`), the base
 #       moved
 #       (`{"error": "stale-base: behind <n> on <base>"}`), or a #1204 refusal
-#       (`cloud-sandbox: ...`, `no-gate-record: ...`, `base-retargeted: ...`,
-#       `checks-unsettled: ...`);
-#       none merges anything
+#       (`cloud-sandbox: ...`, `codex-runtime: ...`, `no-gate-record: ...`,
+#       `base-retargeted: ...`,
+#       `checks-unsettled: ...`, `clean-gate-held: ...`);
+#       none merges anything, and each carries `remedy`, how the run comes back
+#       to the merge gate
 #       · 2 usage or tooling, a failed fetch of the PR's base included
 set -uo pipefail
 # No `set -e`: the steps below use explicit `|| flag=false`, and
 # `git ls-remote --exit-code` returning non-zero is a SUCCESS signal.
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
-usage='usage: merge <pr> <issue|none> <head> [--worktree <path>, the feature checkout to run the main-checkout lookup and the base freshness check from, default the current directory; teardown is cleanup, run after this] [--run <issue|slug>, the run whose Run file holds the admission record, default the issue, required for none]'
+usage='usage: merge <pr> <issue|none> <head> [--worktree <path>, the feature checkout to run the main-checkout lookup and the base freshness check from, and whose claim nonce a release removes, default the current directory; teardown is cleanup, run after this] [--run <issue|slug>, the run whose Run file holds the admission record, default the issue, required for none]'
 ship_help "$usage" "$@"
 ship_args "$usage" "pr issue|none head" "$@"
 pr=$1; issue=$2; gated=$3; shift 3
@@ -90,6 +99,9 @@ while [ $# -gt 0 ]; do
 done
 # The Run file the admission record lives in: the run's own issue or slug.
 [ -n "$run_id" ] || run_id=$issue
+# A task-spec run has no issue to name the Run file, so `none` must say its slug,
+# checked before any refusal whose remedy names the run.
+[ "$run_id" != none ] || ship_tooling "merge none needs --run <slug>, the Run file holding the admission record"
 ship_load_host
 main=$(cd "${wt:-.}" && ship_main_checkout) || ship_tooling "not inside a git checkout"
 
@@ -98,7 +110,7 @@ merged=false; issue_closed=false; remote_deleted=false; base_updated=false; rele
 # the exit test below reads only the steps that ran, and `finish` drops them.
 [ "$issue" != none ] || { issue_closed=true; released=true; rfa_removed=true; }
 finish() {
-  jq -n --argjson m "$merged" --argjson i "$issue_closed" --argjson r "$remote_deleted" \
+  jq -cn --argjson m "$merged" --argjson i "$issue_closed" --argjson r "$remote_deleted" \
     --argjson b "$base_updated" --argjson c "$released" --argjson l "$rfa_removed" --arg n "$issue" \
     '{merged: $m, issue_closed: $i, remote_branch_deleted: $r, base_updated: $b, claim_released: $c, ready_for_agent_removed: $l}
      | if $n == "none" then del(.issue_closed, .claim_released, .ready_for_agent_removed) else . end'
@@ -112,7 +124,7 @@ state=$(jq -r '.state // ""' <<<"$prj")
 # freshness check because a closed PR's branch has nothing to be fresh against,
 # and a stale-base refusal there would name the wrong reason.
 closed=$(ship_pr_state_reason "$state")
-[ -z "$closed" ] || ship_fail "$closed"
+[ -z "$closed" ] || ship_refuse "$closed" "report it at the merge gate and ask the human; the run reopens no PR"
 # The title, branch, base and head decide what is merged, under which subject,
 # and what is deleted, so a missing one is a tooling error, never `null`.
 title=$(jq -er '.title // empty' <<<"$prj") || ship_tooling "PR $pr has no title"
@@ -124,7 +136,7 @@ head=$(jq -er '.head_sha // empty' <<<"$prj") || ship_tooling "PR $pr has no hea
 # 1. Merge, then verify: the read-back is what says the call took.
 if [ "$state" = merged ]; then merged=true
 else
-  [ "$head" = "$gated" ] || ship_fail "head-moved: $head != $gated"
+  [ "$head" = "$gated" ] || ship_refuse "head-moved: $head != $gated" "the approval covered the old head only: read-pr, read the new commits, cite or re-run the local gate for the new head, ci-wait $pr --sha $head --save $run_id, then gate summary and ask again (opted in: decide on it)"
   # The freshness check, in the checkout that holds the run's branch, before
   # anything is squashed: attended, merge the base in, re-run the local gate and
   # come back to the merge gate; unattended, hand back. A PR that is already
@@ -140,25 +152,21 @@ else
     || ship_tooling "cannot compare $gated with origin/$base"
   fresh=$(jq -n --argjson n "$behind" --arg b "origin/$base" '{fresh: ($n == 0), behind: $n, base: $b}')
   stale=$(ship_stale_base_reason "$fresh")
-  [ -z "$stale" ] || ship_fail "$stale"
+  [ -z "$stale" ] || ship_refuse "$stale" "merge the base in, re-run the local gate and ci-wait $pr --save $run_id on the new head, then come back to the merge gate for gate summary"
   # The #1204 refusals, after every cheaper one and just before the host call.
   # The profile is the main checkout's, never the feature branch's: the PR under the
   # gate must not grant its own sandbox merge or drop a leg from `Legs:`.
   profile=""; [ -f "$main/docs/agents/ship.md" ] && profile=$(cat "$main/docs/agents/ship.md")
-  if [ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ "$(ship_sandbox_merge "$profile")" != yes ]; then
-    ship_fail "cloud-sandbox: CLAUDE_CODE_REMOTE=true and the profile's Cloud lane has no 'Sandbox merge: yes'; this lane does not merge, a human merges"
+  if ship_cloud_sandbox && [ "$(ship_sandbox_merge "$profile")" != yes ]; then
+    ship_refuse "cloud-sandbox: $SHIP_CLOUD_SANDBOX_MARKER and the profile's Cloud lane has no 'Sandbox merge: yes'; this lane does not merge" "post the summary and stop: a human merges"
   fi
-  # A task-spec run has no issue to name the Run file, so `none` must say its slug.
-  [ "$run_id" != none ] || ship_tooling "merge none needs --run <slug>, the Run file holding the admission record"
+  ship_runtime_merges || ship_refuse "codex-runtime: a Codex run stops at the merge gate; the PR is ready to merge" "post the summary and stop: a human, or a Claude Code session the owner hands the PR to, merges"
   root=$(cd "${wt:-.}" && ship_record_root) || ship_tooling "cannot locate the Run file root"
-  # A fenced example in the Run file is not a record, so fenced lines come out first.
-  record=$(ship_unfenced "$(cat "$root/ship-$run_id/run.md" 2>/dev/null)" | awk -v h="$gated" '/^## /{f = ($0 ~ /^## Merge admission[ \t\r]*$/)}
-    f && (/^- [0-9][0-9]:[0-9][0-9] [0-9a-f]+ (clean|human)[ \t\r]*$/ || /^- [0-9][0-9]:[0-9][0-9] [0-9a-f]+ waiver [^ \t\r]/) { s = $3; if (index(s, h) == 1 || index(h, s) == 1) hit = $4 }
-    END { print hit }')
-  [ -n "$record" ] || ship_fail "no-gate-record: no clean gate verdict, merge word or waiver recorded for $gated in $root/ship-$run_id/run.md"
+  record=$(ship_admission_kind "$root/ship-$run_id/run.md" "$gated")
+  [ -n "$record" ] || ship_refuse "no-gate-record: no clean gate verdict, merge word or waiver recorded for $gated in $root/ship-$run_id/run.md" "record what admits this head with run-file gate admit, then merge again"
   if [ "$record" = clean ]; then
     dflt=$(cd "${wt:-.}" && ship_base_ref) || ship_tooling "cannot resolve origin/HEAD"
-    [ "$base" = "${dflt#origin/}" ] || ship_fail "base-retargeted: PR $pr targets $base, but the clean gate compared the ship profile against ${dflt#origin/}"
+    [ "$base" = "${dflt#origin/}" ] || ship_refuse "base-retargeted: PR $pr targets $base, but the clean gate compared the ship profile against ${dflt#origin/}" "post the summary with the reply line, wait for the human's merge, record it with gate admit human, then merge again"
   fi
   # A PR body or title edit re-fires `edited` workflows, and GitHub registered the new
   # run about 3.5s after the edit returned (measured, #1204), so a read straight after
@@ -166,9 +174,22 @@ else
   sleep "${SHIP_MERGE_CHECKS_GRACE:-6}"
   cks=$(host_pr_checks "$pr" "$gated" 2>/dev/null) && ship_checks_valid "$cks" \
     || ship_tooling "cannot read the checks on $gated"
-  unsettled=$(ship_unsettled_checks "$cks" "$profile") || ship_tooling "cannot grade the checks on $gated"
-  unsettled=$(paste -sd, - <<<"$unsettled" | sed 's/,/, /g')
-  [ -z "$unsettled" ] || ship_fail "checks-unsettled: $unsettled"
+  if [ "$record" = clean ]; then
+    # A clean admission is the clean gate's verdict, so it is re-read over the
+    # checks read just now: a check that turned red after the admission, or a
+    # policy or record that no longer admits it, holds the merge.
+    answer=$(ship_ci_answer "$cks" "$profile" "$gated") || ship_tooling "cannot grade the checks on $gated"
+    held=$(cd "${wt:-.}" && bash "$SHIP_SCRIPTS/run-file.sh" gate clean - --head "$gated" --file "$root/ship-$run_id/run.md" <<<"$answer" 2>/dev/null)
+    case $? in
+      0) ;;
+      1) ship_refuse "clean-gate-held: $(jq -r '.held_by | join("; ")' <<<"$held")" "settle each hold, re-run ci-wait $pr --sha $gated --save $run_id and gate admit clean, then merge again; under a Default merge policy the human's merge is recorded with gate admit human" ;;
+      *) ship_tooling "cannot evaluate the clean gate on $gated: $(jq -r '.error // empty' <<<"$held" 2>/dev/null)" ;;
+    esac
+  else
+    unsettled=$(ship_unsettled_checks "$cks" "$profile") || ship_tooling "cannot grade the checks on $gated"
+    unsettled=$(paste -sd, - <<<"$unsettled" | sed 's/,/, /g')
+    [ -z "$unsettled" ] || ship_refuse "checks-unsettled: $unsettled" "re-run ci-wait $pr --sha $gated --save $run_id and merge again once it settles green; a red check goes back to the fix loop, never to a waiver"
+  fi
   host_pr_merge "$pr" "$title (#$pr)" "$gated" >/dev/null 2>&1 || echo "merge call failed; verifying state anyway" >&2
   # Azure DevOps completes asynchronously: the completion PATCH returns the
   # still-active PR and the merge lands a few seconds later, so poll for it.
@@ -178,6 +199,10 @@ else
   done
 fi
 [ "$merged" = true ] || { echo "PR $pr did not reach merged; stopping before any cleanup" >&2; finish 1; }
+# Remote deletion removes its tracking ref too. Keep the host-confirmed head so
+# cleanup can still distinguish merged commits from later local-only work.
+git -C "$main" update-ref "refs/ship/merged/$branch" "$head" \
+  || { echo "cannot retain merged head for cleanup; remote branch kept" >&2; finish 1; }
 
 # 2. The linked issue: give the host's automation a beat, then close explicitly.
 if [ "$issue" != none ]; then
@@ -230,10 +255,14 @@ fi
 if [ "$issue" != none ]; then
   me=$(host_identity) || me=""
   if [ -n "$me" ]; then
-    if host_issue_get "$issue" | jq -e --arg m "$me" '.assignees | index($m)' >/dev/null; then
+    # Through `norm`: `az` and the tracker can spell one Entra login in different case.
+    if host_issue_get "$issue" | jq -e --arg m "$me" "$SHIP_HOLDS"'holds($m)' >/dev/null; then
       host_issue_unassign "$issue" "$me" >/dev/null 2>&1
     fi
-    host_issue_get "$issue" | jq -e --arg m "$me" '.assignees | index($m) | not' >/dev/null && released=true
+    host_issue_get "$issue" | jq -e --arg m "$me" "$SHIP_HOLDS"'holds($m) | not' >/dev/null && released=true
+    # The claim's nonce (manage-issue) goes with it, so a stale one cannot
+    # release a later claim of this identity from this checkout.
+    if [ "$released" = true ] && nf=$(ship_claim_nonce_file "$issue" "${wt:-.}"); then rm -f "$nf"; fi
   fi
   rfa=$(ship_triage_label ready-for-agent)
   host_issue_remove_label "$issue" "$rfa" >/dev/null 2>&1

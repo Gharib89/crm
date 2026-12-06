@@ -61,7 +61,7 @@ _gh() {
   # too, on the way in; this one covers `_gh_create`, which reaches `_gh`
   # without passing through `api`.
   SHIP_HTTP_STATUS=
-  err=$(mktemp) || return 2
+  err=$(mktemp) || return 2 # mktemp-checked: under api's RETURN trap; the rm -f below is its one exit
   raw=$(gh api -i "$@" 2>"$err"); rc=$?
   SHIP_HTTP_STATUS=$(printf '%s\n' "$raw" | awk -v want=status "$_GH_AWK_SPLIT")
   # A poll loop's read cannot see this variable from inside a `$( )`, so the

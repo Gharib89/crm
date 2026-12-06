@@ -2,9 +2,9 @@
 # ship phase 6: push the branch and prepare a NON-DRAFT PR linked so the merge
 # closes the issue (drafts may not trigger a reviewer). The mechanic does not
 # create the PR: it prints the host's create command, which the agent runs as
-# its own Bash call, then `--verify` reads the PR back. Claude Code counts a PR
-# in `claude_code.pull_request.count` only when the create command is the Bash
-# command text itself; a create run inside this script counted 0 (#1239).
+# its own shell call, then `--verify` reads the PR back. Claude Code counts a PR
+# as opened only when the create command is the shell call's whole text (the
+# runtime map); a create run inside this script counted 0 (#1239).
 #
 #   open-pr <issue|none> --title "<conventional-commit subject>" --body-file <path>
 #   open-pr <issue|none> --verify
@@ -17,7 +17,7 @@
 # pushes, and writes the body the PR opens with, the host's closing link added
 # where the body lacks one aimed at this issue, to `<body-file minus .md>.create.md`
 # beside the given file. It prints `{create, body_file, branch, base}`: `create`
-# is the one command line the agent runs as given, as its own Bash call, never
+# is the one command line the agent runs as given, as its own shell call, never
 # wrapped in a script. Where an open PR is already on the branch (a re-run after
 # a flake, or after the create ran but the verify did not), it prints that PR as
 # `{number, url, created_at, branch, base}` instead, with no `create`, and the
@@ -104,6 +104,7 @@ if [ "$mode" = create ]; then
   [ "$n" = none ] || ship_require_grade "$n" "$title"
   lacks=$(ship_template_missing "$(cat "$file")") || ship_tooling "cannot read $lacks"
   [ "$lacks" = '[]' ] || ship_fail "body lacks the template headings: $(jq -r 'join(", ")' <<<"$lacks")"
+  ship_require_no_trigger "$file"
   ship_require_body_check "$file"
 fi
 
@@ -143,11 +144,11 @@ if [ -n "$num" ]; then
   exit 0
 fi
 
-# Absolute, since the agent's Bash call runs the command from wherever it stands.
+# Absolute, since the agent's shell call runs the command from wherever it stands.
 out=$(CDPATH='' cd -- "$(dirname -- "$file")" && pwd)/$(basename "${file%.md}").create.md
 host_pr_create_body "$file" "$issue_arg" | jq -jer '.body + "\n"' > "$out" \
   || ship_tooling "cannot write the create body to $out"
 cmd=$(host_pr_create_cmd "$branch" "$base" "$title" "$out" "$issue_arg" | jq -er '.command | select(. != "")') \
   || ship_tooling "the host built no create command"
-jq -n --arg c "$cmd" --arg f "$out" --arg b "$branch" --arg base "$base" \
+jq -cn --arg c "$cmd" --arg f "$out" --arg b "$branch" --arg base "$base" \
   '{create: $c, body_file: $f, branch: $b, base: $base}'

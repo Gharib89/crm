@@ -12,4 +12,4 @@ ship_help "$usage" "$@"
 [ "${1:-}" = --open ] && [ $# -eq 1 ] || ship_tooling "$usage"
 ship_load_host
 prs=$(host_prs_open) || ship_tooling "cannot list pull requests"
-jq -n --argjson p "$prs" '{count: ($p | length), prs: $p}'
+jq -cn --argjson p "$prs" '{count: ($p | length), prs: $p}'
