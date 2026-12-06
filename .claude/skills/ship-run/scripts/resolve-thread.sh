@@ -17,5 +17,5 @@ ship_load_host
 # thread"), in the same {error} shape a bare failure answers with.
 out=$(host_pr_resolve_thread "$pr" "$thread") \
   || ship_fail "$(jq -r '.detail // empty' <<<"$out" 2>/dev/null | grep . || echo "resolve call failed")"
-jq --argjson pr "$pr" --arg t "$thread" '{pr: $pr, thread: $t} + .' <<<"$out"
+jq -c --argjson pr "$pr" --arg t "$thread" '{pr: $pr, thread: $t} + .' <<<"$out"
 [ "$(jq -r .resolved <<<"$out")" = true ]

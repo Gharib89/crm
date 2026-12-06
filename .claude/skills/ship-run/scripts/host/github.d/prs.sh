@@ -35,8 +35,8 @@ host_pr_create_body() { # <body-file> <issue>
 
 # The create is REST, `gh api -X POST .../pulls --input <payload>`, not
 # `gh pr create`: that one goes through GraphQL, which the cloud sandbox's proxy
-# refuses, and the REST form counted in claude_code.pull_request.count when run
-# as the Bash command (#1239, session B). The payload is written beside the
+# refuses, and the REST form counted as an opened PR when run as the shell
+# command (#1239, session B). The payload is written beside the
 # body file, so the command line stays one short word per field.
 host_pr_create_cmd() { # <head> <base> <title> <body-file> <issue>
   local payload=${4%.md}.json c
@@ -139,7 +139,7 @@ host_check_rerun() { _gh_write -X POST "$R/actions/jobs/$1/rerun"; } # <job_id>
 _gh_reviews_projection="$SHIP_REVIEW_CLIP"'
     def row: . as $r | {id: (.id | tostring), login: .user.login,
       state: (if .state == "APPROVED" then "approved" elif .state == "CHANGES_REQUESTED" then "changes" else "comment" end),
-      submitted_at, body: ((.body // "") | clip($r.id))};
+      commit_id: (.commit_id // null), submitted_at, body: ((.body // "") | clip($r.id))};
     {on_head: [.[] | select(.commit_id == $sha) | row], all: [.[] | row], total: length}'
 host_pr_reviews() { # <pr> <head_sha> [<full-ids-json>]
   api "$R/pulls/$1/reviews" --paginate --jq '.[]' \
@@ -153,7 +153,7 @@ _threads_query='query($o:String!,$r:String!,$n:Int!,$after:String){
       nodes{ id isResolved isOutdated path
         comments(first:1){ nodes{ databaseId author{login} body url } }
         mine: comments(last:100){ nodes{ viewerDidAuthor } }
-        latest: comments(last:1){ nodes{ body } } } } } } }'
+        latest: comments(last:1){ nodes{ body viewerDidAuthor } } } } } } }'
 # A thread's id, on both paths, is its root review comment's REST id as a
 # string: the id the reply route posts to and the `ccr` routes key on; REST
 # routes take it, where they cannot take GraphQL's node id. On this path a
@@ -173,8 +173,8 @@ _gh_threads_gql() { # <pr>
       | {id: (.comments.nodes[0].databaseId | tostring), comment_id: .comments.nodes[0].databaseId,
       resolved: .isResolved, outdated: .isOutdated, path,
       replied: ([.mine.nodes[] | select(.viewerDidAuthor)] | length > 0),
-      ship_last: (.latest.nodes[0].body // "" | contains($m)),
-      author: .comments.nodes[0].author.login, body: .comments.nodes[0].body, url: .comments.nodes[0].url,
+      ship_last: ((.latest.nodes[0] // {}) | .viewerDidAuthor == true and (.body // "" | contains($m))),
+      author: .comments.nodes[0].author.login, writer: null, body: .comments.nodes[0].body, url: .comments.nodes[0].url,
       node: .id}]' <<<"$out")
     [ "$(jq -r .pageInfo.hasNextPage <<<"$page")" = true ] || break
     after=$(jq -r .pageInfo.endCursor <<<"$page")
@@ -196,17 +196,18 @@ _gh_threads_ccr() { # <pr>
     | [$t[] | select((.comment_ids | length) > 0) | ($by[.comment_ids[0] | tostring] // {}) as $root
        | {id: (.comment_ids[0] | tostring), comment_id: .comment_ids[0], resolved, outdated, path,
           replied: any(.comment_ids[]; $by[tostring].login == $me),
-          ship_last: ($by[.comment_ids | max | tostring].body // "" | contains($m)),
-          author: $root.login, body: $root.body, url: $root.url}]'
+          ship_last: ($by[.comment_ids | max | tostring] // {} | .login == $me and (.body // "" | contains($m))),
+          author: $root.login, writer: null, body: $root.body, url: $root.url}]'
 }
 host_pr_threads() {
   local out rc
   out=$(_gh_threads_gql "$1"); rc=$?
   case $rc in
-    0) jq 'map(del(.node))' <<<"$out" ;;
-    3) _gh_threads_ccr "$1" ;;
+    0) out=$(jq 'map(del(.node))' <<<"$out") ;;
+    3) out=$(_gh_threads_ccr "$1") || return 1 ;;
     *) return 1 ;;
   esac
+  _gh_writers <<<"$out"
 }
 
 # The awaited login's own account of a round it has not delivered. A reviewer

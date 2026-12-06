@@ -3,7 +3,9 @@
 # ONE JSON summary. No call holds the tool past SHIP_CALL_CAP seconds (540, under
 # the harness's 600 s limit on one tool call): a window still open at the cap
 # answers the snapshot it has with `status: "pending"` and a `cursor`, exit 1,
-# and the caller resumes the SAME window by passing the cursor back.
+# and the caller resumes the SAME window by passing the cursor back. Each host
+# read is cut off at what is left of the call's cap, and a cut read answers
+# pending with the cursor the same way.
 #
 #   poll-pr <pr> [--reviewer <name> [--since <iso>]] [--brief, or --brief --full <id>[,<id>]|open]
 #           [--sha <sha>] [--timeout <s>] [--interval <s>] [--cursor <c>]
@@ -158,9 +160,12 @@
 # single fetch, down to what a review loop acts on: head, mergeable,
 # `landed_by`, `done` with the `pending_checks` and `stale` that explain a false
 # one beside a landed round, one row per reviewer round
-# (id, submitted_at, substantive, and the body cut to its lead line, its
+# (id, commit_id, submitted_at, substantive, and the body cut to its lead line, its
 # `Findings:` line and its finding items, HTML comments and tags gone, the items
-# of a `<details>` block lifted) and one
+# of a `<details>` block lifted; `commit_id` is the commit the host says the round
+# reviewed, null where it names none: the stamp a stop takes is
+# that commit, not the head the request went to, since the since rule lands a
+# round reviewed on any head) and one
 # row per OPEN thread (id, path, lead, resolved, replied). `--full` names the
 # rows that come back whole, so `--brief --full <id>` is the summary with that
 # one round verbatim, or that one thread's first comment whole as its `lead`.

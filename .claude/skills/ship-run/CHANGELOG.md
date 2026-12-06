@@ -7,6 +7,320 @@ released version. See
 
 <!-- version list -->
 
+## v0.95.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: A run admits the super agent's merge-gate ruling where its profile names it
+  ([#1564](https://github.com/Gharib89/skills/pull/1564),
+  [`9d8f7d0`](https://github.com/Gharib89/skills/commit/9d8f7d0f8380bd7e6833a7529c88c198c6b6236d))
+
+
+## v0.94.1 (2026-12-05)
+
+### Bug Fixes
+
+- **ship-run**: A run-file call after a compaction waits for the Run file and reference re-reads
+  ([#1563](https://github.com/Gharib89/skills/pull/1563),
+  [`97a2ea0`](https://github.com/Gharib89/skills/commit/97a2ea0b25683c6576ff8cd404ff770de5e38e25))
+
+
+## v0.94.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: A Codex run's record root is writable under the sandbox, and preflight refuses when
+  it is not ([#1560](https://github.com/Gharib89/skills/pull/1560),
+  [`7b2a61a`](https://github.com/Gharib89/skills/commit/7b2a61a2645b8fca3506d7bd7084af9d90454288))
+
+
+## v0.93.3 (2026-12-05)
+
+### Bug Fixes
+
+- **ship-run**: A Codex run waits on its subagents with wait_agent inside the turn
+  ([#1561](https://github.com/Gharib89/skills/pull/1561),
+  [`d020645`](https://github.com/Gharib89/skills/commit/d020645c251a5eeb2f689ac4df64a1e20fd88bb9))
+
+
+## v0.93.2 (2026-12-05)
+
+### Bug Fixes
+
+- **ship-run**: Azure DevOps comment creates read back after a failed post instead of reporting it
+  lost ([#1556](https://github.com/Gharib89/skills/pull/1556),
+  [`eceaea3`](https://github.com/Gharib89/skills/commit/eceaea3b4c022b6c33d2461fd044400fa3331714))
+
+
+## v0.93.1 (2026-12-05)
+
+### Chores
+
+- **standards**: A gate ties each mktemp under skills/ to its trap, and the shell standards state
+  the Git floor ([#1557](https://github.com/Gharib89/skills/pull/1557),
+  [`e964763`](https://github.com/Gharib89/skills/commit/e964763ea037bd91a32b09e590b5e3744e54b58c))
+
+
+## v0.93.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: The review loop re-reads the PR body after each push and reads the host head through
+  poll-pr --sha ([#1558](https://github.com/Gharib89/skills/pull/1558),
+  [`7f9ceb6`](https://github.com/Gharib89/skills/commit/7f9ceb66f7756056945e5d8d4e43d55bc1ef2a09))
+
+
+## v0.92.2 (2026-12-05)
+
+### Chores
+
+- **live-run**: Ship-live-run proves Claude Code and Codex reach the same gates
+  ([#1554](https://github.com/Gharib89/skills/pull/1554),
+  [`e04de77`](https://github.com/Gharib89/skills/commit/e04de77805e096b7a63a27d91b7953ecc833962c))
+
+
+## v0.92.1 (2026-12-04)
+
+### Bug Fixes
+
+- **ship-run**: Preflight's skill repair line links .agents/skills and installs for both agents
+  ([#1555](https://github.com/Gharib89/skills/pull/1555),
+  [`0779ce7`](https://github.com/Gharib89/skills/commit/0779ce79f2567bb7f4d2f5e5dd1dc521bb64e6fe))
+
+
+## v0.92.0 (2026-12-04)
+
+### Features
+
+- **setup-skills**: Consumer repos install ship for Codex and get its merge-form guard hook
+  ([#1551](https://github.com/Gharib89/skills/pull/1551),
+  [`8f8461f`](https://github.com/Gharib89/skills/commit/8f8461ff1b553d886f90f26fa80f7a02a3dbad17))
+
+
+## v0.91.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: A resumed run re-enters through /ship-run <n> --resume
+  ([#1547](https://github.com/Gharib89/skills/pull/1547),
+  [`eecb03f`](https://github.com/Gharib89/skills/commit/eecb03f9725b07f968c5c451282b0ac6fdeafd35))
+
+
+## v0.90.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: Move code-review to 58af1d7 and setup-matt-pocock-skills to the same head
+  ([#1546](https://github.com/Gharib89/skills/pull/1546),
+  [`15a01bd`](https://github.com/Gharib89/skills/commit/15a01bd5e3656549b5bd862ab98afcc69f989835))
+
+
+## v0.89.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: A Codex run stops at the merge gate and checks its sandbox first
+  ([#1544](https://github.com/Gharib89/skills/pull/1544),
+  [`9cc9d7f`](https://github.com/Gharib89/skills/commit/9cc9d7f4f80aeb85f4aa007c3fb2fb2f51d47f9c))
+
+
+## v0.88.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: Ship-run prose names tools by role, enforced by the runtime map test
+  ([#1543](https://github.com/Gharib89/skills/pull/1543),
+  [`9570080`](https://github.com/Gharib89/skills/commit/9570080e2eb6d83f08751b009c20edd0c47c99d2))
+
+
+## v0.87.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: Ship-run installs for Codex and its merge-form guard runs there
+  ([#1542](https://github.com/Gharib89/skills/pull/1542),
+  [`1a913d0`](https://github.com/Gharib89/skills/commit/1a913d0e495cdfc1fd28dc3fee2f2000eb3b8276))
+
+
+## v0.86.0 (2026-12-04)
+
+### Features
+
+- **ship-run**: Merge refusals carry their remedy, and the always-read prose keeps one copy per rule
+  ([#1539](https://github.com/Gharib89/skills/pull/1539),
+  [`03f2761`](https://github.com/Gharib89/skills/commit/03f2761bc7cdd5d32b5f6a9090240c6cf1e90130))
+
+
+## v0.85.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: Runtime map and runtime detection in ship-run's scripts
+  ([#1535](https://github.com/Gharib89/skills/pull/1535),
+  [`644fe56`](https://github.com/Gharib89/skills/commit/644fe56554ca6e9c28a552ac2f50356ccea2d713))
+
+
+## v0.84.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: A review round covers only the commit it reviewed, inside the call cap, under one
+  stop grammar ([#1531](https://github.com/Gharib89/skills/pull/1531),
+  [`4f1739c`](https://github.com/Gharib89/skills/commit/4f1739ccd265b83eb4f112f306bf673c41a53378))
+
+
+## v0.83.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: One clean-gate predicate decides every merge
+  ([#1521](https://github.com/Gharib89/skills/pull/1521),
+  [`f153ecf`](https://github.com/Gharib89/skills/commit/f153ecfcd2f12755f1b082ac25432c5dc3461c25))
+
+
+## v0.82.0 (2026-12-03)
+
+### Features
+
+- **ship-run**: Stop and retry once a subagent call past its time limit
+  ([#1517](https://github.com/Gharib89/skills/pull/1517),
+  [`785eb4f`](https://github.com/Gharib89/skills/commit/785eb4fa3aed885aa7ee446cba0a85a46de75b68))
+
+
+## v0.81.2 (2026-12-03)
+
+### Bug Fixes
+
+- **ship-run**: Grade PR threads and claims by author, not a pasted marker
+  ([#1516](https://github.com/Gharib89/skills/pull/1516),
+  [`64b5abf`](https://github.com/Gharib89/skills/commit/64b5abfc3c817d75185f536c7144f664f195054d))
+
+
+## v0.81.1 (2026-12-03)
+
+### Documentation
+
+- **ship-run**: Run a test subset through the parallel runner, and correct the runner's CPU claim
+  ([#1515](https://github.com/Gharib89/skills/pull/1515),
+  [`b672cb9`](https://github.com/Gharib89/skills/commit/b672cb91c643a285a0d7211cc685d88b19b1e340))
+
+
+## v0.81.0 (2026-12-02)
+
+### Features
+
+- **ship-run**: First prose cut, and each phase flip names the reference to re-read
+  ([#1512](https://github.com/Gharib89/skills/pull/1512),
+  [`10385bb`](https://github.com/Gharib89/skills/commit/10385bb354e03a181ab6a938a88718e716b34ae9))
+
+
+## v0.80.0 (2026-12-02)
+
+### Features
+
+- **ship-run**: Preserve unsaved work during cleanup
+  ([#1501](https://github.com/Gharib89/skills/pull/1501),
+  [`e205fa6`](https://github.com/Gharib89/skills/commit/e205fa638a836944a4b2f352ffa4a176bccfa2eb))
+
+
+## v0.79.0 (2026-12-02)
+
+### Features
+
+- **ship-run**: Ci-wait saves its answer, the unattended hand-back carries the gate summary, and
+  writers refuse stray trigger phrases ([#1502](https://github.com/Gharib89/skills/pull/1502),
+  [`fbdd78c`](https://github.com/Gharib89/skills/commit/fbdd78cc37bf1b29022829decb68c78e831f86bc))
+
+
+## v0.78.2 (2026-12-02)
+
+### Bug Fixes
+
+- **ship-run**: Azure DevOps PR writes go through a file and report their HTTP status
+  ([#1498](https://github.com/Gharib89/skills/pull/1498),
+  [`e64765b`](https://github.com/Gharib89/skills/commit/e64765ba7a0c2dfae250327641d3587bbc7c83cb))
+
+
+## v0.78.1 (2026-12-02)
+
+### Documentation
+
+- **ship-run**: Read a failing file from the full rung's last lines and rerun only it
+  ([#1495](https://github.com/Gharib89/skills/pull/1495),
+  [`abdbe27`](https://github.com/Gharib89/skills/commit/abdbe275ae018b05f2b394683787d396c291ddf2))
+
+
+## v0.78.0 (2026-12-01)
+
+### Features
+
+- **ship-run**: Read every section through one helper, refuse a git without merge-tree --write-tree
+  ([#1491](https://github.com/Gharib89/skills/pull/1491),
+  [`d327517`](https://github.com/Gharib89/skills/commit/d32751707bbb301877f43d3390fe1a81300e4d90))
+
+
+## v0.77.0 (2026-11-29)
+
+### Features
+
+- **super-agent**: A quota check decides each Codex review request, with per-instance quota floors
+  ([#1441](https://github.com/Gharib89/skills/pull/1441),
+  [`b87d988`](https://github.com/Gharib89/skills/commit/b87d9881688b2c83bd7d6e2fc79eabd1338e6702))
+
+
+## v0.76.0 (2026-11-28)
+
+### Features
+
+- **super-agent**: A thread waiting on its own background work counts as running, timed by
+  --wait-window ([#1440](https://github.com/Gharib89/skills/pull/1440),
+  [`9cfa336`](https://github.com/Gharib89/skills/commit/9cfa336826be2224c377b5bf50bfdff325da467f))
+
+
+## v0.75.4 (2026-11-27)
+
+### Bug Fixes
+
+- **ship-run**: Preflight reads a merged closing PR and a bare claim as stale state
+  ([#1429](https://github.com/Gharib89/skills/pull/1429),
+  [`56632c4`](https://github.com/Gharib89/skills/commit/56632c47136241d0536c6387aaa720ffe414537d))
+
+
+## v0.75.3 (2026-11-26)
+
+### Bug Fixes
+
+- **ship-run**: Refuse a merge call in any form but the bare one
+  ([#1426](https://github.com/Gharib89/skills/pull/1426),
+  [`190b375`](https://github.com/Gharib89/skills/commit/190b3756a5eea63a837cfa94e3ea3e0fb5294589))
+
+
+## v0.75.2 (2026-11-24)
+
+### Bug Fixes
+
+- **ship-run**: A read cut at its limit is never graded as answered
+  ([#1411](https://github.com/Gharib89/skills/pull/1411),
+  [`e64ef9b`](https://github.com/Gharib89/skills/commit/e64ef9b5a060ce07154847f809fc16c79b3ab6b0))
+
+
+## v0.75.1 (2026-11-24)
+
+### Bug Fixes
+
+- **ship-run**: Context-discipline names the cleanup none branch
+  ([#1410](https://github.com/Gharib89/skills/pull/1410),
+  [`46a6137`](https://github.com/Gharib89/skills/commit/46a6137cfca73b67210344003f6e38e54c733eb1))
+
+
+## v0.75.0 (2026-11-24)
+
+### Features
+
+- **ship-run**: Move find-docs to 9169e8b ([#1407](https://github.com/Gharib89/skills/pull/1407),
+  [`6510e22`](https://github.com/Gharib89/skills/commit/6510e22c0f295ca74c31c6639fcb947290f1c0b3))
+
+
 ## v0.74.1 (2026-11-24)
 
 ### Bug Fixes

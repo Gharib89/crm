@@ -86,23 +86,31 @@ _utc='(sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z"))'
 # no text at all, hence "".
 # `id` is the thread's own id, which is also what `poll-pr --full` names to
 # read this round whole; a vote has no thread, hence null there.
+# A thread is on the latest iteration when it compares against it, or, with no
+# iteration context (a PR-level thread), was published at or after it. An
+# iteration read that failed (id 0) puts no thread there: a failed read is never
+# a verdict, and an empty `created` would place every PR-level thread on head.
+_on_latest='($it.id > 0
+             and ((.pullRequestThreadContext.iterationContext.secondComparingIteration == $it.id)
+                  or (.pullRequestThreadContext == null
+                      and (.publishedDate | '"$_utc"') >= ($it.created | '"$_utc"'))))'
+# `commit_id` is the head the caller passed for a thread on the latest iteration,
+# the one commit the API ties a round to; any other thread names none.
 _review_row='(. as $r | {id: (.id | tostring), login: '"$_author_login"', state: "comment",
+              commit_id: (if '"$_on_latest"' then $sha else null end),
               submitted_at: (.publishedDate | '"$_utc"'),
               body: ((.comments[0].content // "") | clip($r.id))})'
 host_pr_reviews() { # <pr> <head_sha> [<full-ids-json>]
   local votes it raw rows
   votes=$(azx repos pr reviewer list "${ORG[@]}" --id "$1" | jq '[.[] | select(.vote != 0)
-      | {id: null, login: .uniqueName, state: (if .vote > 0 then "approved" else "changes" end), submitted_at: null, body: ""}]') || return 1
+      | {id: null, login: .uniqueName, state: (if .vote > 0 then "approved" else "changes" end), commit_id: null, submitted_at: null, body: ""}]') || return 1
   it=$(_latest_iteration "$1") || it='{"id":0,"created":""}'
   raw=$(_threads_raw "$1") || raw='{"value":[]}'
   # `all` is not deduped by login: --since asks whether ANY round landed after a
   # time, so collapsing a reviewer's rounds could keep only the stale one.
-  rows=$(jq --argjson it "$it" --argjson full "${3:-[]}" "$SHIP_REVIEW_CLIP"'[.value[] | select(.isDeleted != true)
+  rows=$(jq --argjson it "$it" --arg sha "$2" --argjson full "${3:-[]}" "$SHIP_REVIEW_CLIP"'[.value[] | select(.isDeleted != true)
       | select(.comments[0].commentType != "system")]
-    | {on_head: [.[] | select((.pullRequestThreadContext.iterationContext.secondComparingIteration == $it.id)
-                              or (.pullRequestThreadContext == null
-                                  and (.publishedDate | '"$_utc"') >= ($it.created | '"$_utc"')))
-                 | '"$_review_row"'] | unique_by(.login),
+    | {on_head: [.[] | select('"$_on_latest"') | '"$_review_row"'] | unique_by(.login),
        all: [.[] | '"$_review_row"']}' <<<"$raw") || rows='{"on_head":[],"all":[]}'
   jq -n --argjson v "$votes" --argjson r "$rows" \
     '{on_head: ($v + $r.on_head), all: ($v + $r.all), total: ($v + $r.on_head | length)}'
@@ -110,11 +118,14 @@ host_pr_reviews() { # <pr> <head_sha> [<full-ids-json>]
 host_pr_threads() {
   local me
   me=$(host_identity) || return 1
-  _threads_raw "$1" | jq --arg me "$me" --arg m "$SHIP_COMMENT_MARKER" '[.value[] | select(.isDeleted != true) | select(.comments[0].commentType != "system")
+  # Logins compare through `norm`: `az` and the tracker can spell one Entra
+  # login in different case.
+  _threads_raw "$1" | jq --arg me "$me" --arg m "$SHIP_COMMENT_MARKER" "$SHIP_LOGIN_NORM"'($me | norm) as $me | [.value[] | select(.isDeleted != true) | select(.comments[0].commentType != "system")
     | {id: (.id | tostring), resolved: (.status | IN("fixed","closed","wontFix","byDesign")),
-       replied: ([.comments[] | select('"$_comment_login"' == $me)] | length > 0),
-       ship_last: ([.comments[] | select(.commentType != "system" and .isDeleted != true)] | last | .content // "" | contains($m)),
-       author: '"$_author_login"', path: .threadContext.filePath, body: .comments[0].content}]'
+       replied: ([.comments[] | select(('"$_comment_login"' // "" | norm) == $me)] | length > 0),
+       ship_last: ([.comments[] | select(.commentType != "system" and .isDeleted != true)] | last // {}
+         | ('"$_comment_login"' // "" | norm) == $me and (.content // "" | contains($m))),
+       author: '"$_author_login"', writer: null, path: .threadContext.filePath, body: .comments[0].content}]'
 }
 # A PR comment is a PR-level thread here, one with no file context, so its
 # first comment is the comment. `writer` is null for the reason host_issue_comments gives.
@@ -147,18 +158,38 @@ host_pr_request_review() { # <pr> <login>
 host_pr_requested_at() { return 1; }
 # A closed thread: visible, and a comment-resolution policy reads it as settled.
 host_pr_comment() { # <pr> <body-file>
-  local f out; f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
-  jq -n --rawfile b "$2" '{comments: [{parentCommentId: 0, content: $b, commentType: 1}], status: "closed"}' > "$f"
-  out=$(invoke POST git pullRequestThreads 7.1 --route-parameters project="$SHIP_PROJECT" repositoryId="$SHIP_REPO" pullRequestId="$1" --in-file "$f")
-  local rc=$?; rm -f "$f"; [ $rc -eq 0 ] || return 1
+  local pr=$1 file=$2 f out start; f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
+  start=$(( $(date -u +%s) - SKEW ))
+  jq -n --rawfile b "$file" '{comments: [{parentCommentId: 0, content: $b, commentType: 1}], status: "closed"}' > "$f"
+  _comment_post() { AZW_TRIES=1 invokew POST git pullRequestThreads 7.1 --route-parameters project="$SHIP_PROJECT" repositoryId="$SHIP_REPO" pullRequestId="$pr" --in-file "$f"; }
+  # A closed thread this identity opened with this body since the attempt began,
+  # less SKEW: the host stamps publishedDate, so a local clock running ahead
+  # would drop a comment that landed and the retry would post it twice.
+  _comment_find() {
+    local me raw; me=$(host_identity) || return 1
+    raw=$(_threads_raw "$pr") || return 1
+    jq -e '.value | type == "array"' <<<"$raw" >/dev/null || return 1  # a read that answered nothing is no verdict
+    jq --arg me "$me" --rawfile b "$file" --argjson s "$start" "$SHIP_LOGIN_NORM"'
+      [.value[] | select(.comments[0].content == $b and ((.comments[0].publishedDate // empty) | '"$_utc"' | fromdateiso8601) >= $s
+        and ('"$_author_login"' // "" | norm) == ($me | norm))] | last | select(. != null)' <<<"$raw"
+  }
+  out=$(_ado_create_verify _comment_post _comment_find) || { printf '%s\n' "$out"; return 1; }
   # The comment's time comes off the POST response, so the window `poll-pr
   # --since` opens is bounded by the host's clock: a local clock running ahead
   # would strand the round. The thread's own publishedDate is the fallback.
-  jq --arg u "$(_pr_url "$1")" '{id: .id, url: ($u + "?discussionId=" + (.id | tostring)),
+  jq --arg u "$(_pr_url "$pr")" '{id: .id, url: ($u + "?discussionId=" + (.id | tostring)),
       created_at: ((.comments[0].publishedDate // .publishedDate) | if . then '"$_utc"' else null end)}' <<<"$out"
 }
-host_pr_set_body() { azx repos pr update "${ORG[@]}" --id "$1" --description "$(cat "$2")" >/dev/null; }
-host_pr_set_title() { azx repos pr update "${ORG[@]}" --id "$1" --title "$2" >/dev/null; }
+host_pr_set_body() { # <pr> <body-file>
+  local f; f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
+  jq -n --rawfile d "$2" '{description: $d}' > "$f"
+  _pr_patch azw "$1" "$f"
+}
+host_pr_set_title() { # <pr> <title>
+  local f; f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
+  jq -n --arg t "$2" '{title: $t}' > "$f"
+  _pr_patch azw "$1" "$f"
+}
 
 # What Azure DevOps branch policy enforces on <branch>, read-only. An empty
 # policy list is the unprotected answer (there is no 404 here); a failed read is

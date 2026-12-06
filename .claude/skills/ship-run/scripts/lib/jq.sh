@@ -76,6 +76,9 @@ readonly SHIP_SUBSTANTIVE="$SHIP_BLOCKED_NOTICE"'
 # `Copilot` and `copilot[bot]` are one reviewer wherever a login is compared.
 # Prepend it to a jq program that calls `norm`.
 readonly SHIP_LOGIN_NORM='def norm: ascii_downcase | sub("\\[bot\\]$"; "");'
+# `holds($m)`: an issue row's assignees include login $m, through `norm`.
+# shellcheck disable=SC2034  # read by manage-issue, merge and preflight
+readonly SHIP_HOLDS="$SHIP_LOGIN_NORM"'def holds($m): (.assignees | map(norm) | index($m | norm)) != null;'
 
 # poll-pr's two row rules over a `host_pr_reviews` projection: `round_by(<row
 # predicate>)`, invoked with `--arg l <login>` and `--arg s <since|"">`, both
@@ -142,7 +145,11 @@ readonly SHIP_REVIEWER_RUN='
 # `<!-- codex-review-receipt:v1 -->`. Answers {run, rounds, notice}:
 #   rounds  each clean delivery at or after <since> as a REVIEW row, so the
 #           landing rule lands a clean round like any other; the 👍 counts only
-#           where no clean comment does.
+#           where no clean comment does. Each names the commit it read as
+#           `commit_id` (#1487): a clean comment's own `Reviewed commit:` sha,
+#           else the status row's, but only a Completed row this request
+#           touched, since an in-progress or older row names another round's;
+#           null where neither names one.
 #   notice  {line, at} for the first comment by the login at or after <since>
 #           that is neither the status comment nor a clean one: a refusal of a
 #           shape not yet observed (quota, access, a missing environment), whose
@@ -173,10 +180,12 @@ readonly SHIP_NATIVE_CODEX="$SHIP_LOGIN_NORM"'
   | (($st.body // "") | [splits("\n") | select(test("\\*\\*Code Review\\*\\*"))] | first // "") as $row
   | (($row | capture("`(?<sha>[0-9a-f]{7,40})`").sha) // null) as $sha
   | ($st != null and ($st.updated_at | utc) >= $s) as $touched
+  | (if $touched and ($row | test("Completed")) then $sha else null end) as $done
   | [$c[] | select(is_clean and (.created_at | utc) >= $s)
-     | {id: (.id | tostring), login, state: "comment", submitted_at: .created_at, body}] as $clean
+     | {id: (.id | tostring), login, state: "comment", submitted_at: .created_at, body,
+        commit_id: (((.body // "") | capture("Reviewed commit:\\*\\* *`(?<sha>[0-9a-f]{7,40})`").sha) // $done)}] as $clean
   | [.pr_reactions[] | select(mine and .content == "+1" and (.created_at | utc) >= $s)
-     | {id: null, login, state: "comment", submitted_at: .created_at,
+     | {id: null, login, state: "comment", commit_id: $done, submitted_at: .created_at,
         body: "Codex Review: reacted 👍 to the PR, posting no findings."}] as $thumbs
   | (if $clean != [] then $clean else $thumbs end) as $rounds
   | ([$c[] | select((is_status | not) and (is_clean | not) and (.created_at | utc) >= $s)] | first) as $reply
@@ -192,3 +201,24 @@ readonly SHIP_NATIVE_CODEX="$SHIP_LOGIN_NORM"'
        elif $touched and ($h | startswith($sha)) then {status: "completed", conclusion: "success"}
        elif $touched then {status: "completed", conclusion: "stale-head"}
        else {status: "none", conclusion: null, url: null} end end)}'
+
+# The one reading of the profile's `Legs:` over a host's check rows, which
+# `ci-wait`, `merge`'s check grading and the clean gate share. A check is a
+# leg's when its name is the leg's or starts `<leg> (`, a matrix job; `$legs`
+# null (a profile with no `Legs:` to read) makes every check a leg.
+# `missing($legs)`, over the rows: each leg no check matches, `[]` where
+# `$legs` is null.
+# `unsettled($legs; $legal)`, over the rows: why they do not admit a merge, one
+# `<check>: <state>` or `<leg>: missing` string each, de-duplicated in order
+# (a check run and a commit status of one name are two rows), `[]` when they
+# do; `$legal` (`No-checks legal: yes`) excuses a missing leg.
+# shellcheck disable=SC2034  # read by the mechanics that source this library
+readonly SHIP_LEGS='def named($l): .name == $l or (.name | startswith($l + " ("));
+def isleg($legs): $legs == null or (. as $c | any($legs[]; . as $l | $c | named($l)));
+def missing($legs): . as $c | if $legs == null then [] else [$legs[] | . as $l | select(any($c[]; named($l)) | not)] end;
+def unsettled($legs; $legal): . as $c
+  | [($c[] | select(isleg($legs)) | select(.status != "success") | .name + ": " + .status),
+     (if $legs == null then (if ($c | length) == 0 and ($legal | not) then "no checks: missing" else empty end)
+      elif $legal then empty
+      else $c | missing($legs)[] | . + ": missing" end)]
+  | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);'

@@ -17,9 +17,9 @@ different pipeline: the same ten phases, with three things fixed by the flag.
    [below](#the-merge-gate-post-to-the-pr-then-return) carries it.
 
 Before any of it, **`prepare --unattended`**, which in this lane runs whether
-or not the run is in a cloud sandbox, so a local `ship --unattended` still
-reproduces a fire. Its first step is `tooling --install`, its second the
-profile's `## Cloud lane` `Bootstrap:`. Read the token through preflight's
+or not the run is in a cloud sandbox, so a local `/ship-run --unattended` still
+reproduces a fire ([Preparation](../SKILL.md#argument-and-flags) has its
+steps). Read the token through preflight's
 `user` and repo reads, which are the proof; `gh auth status` reports the working
 token as invalid behind the sandbox proxy.
 
@@ -28,7 +28,7 @@ that is no failure: the GitHub adapter switches to REST routes on that refusal,
 so the thread mechanics work as they do outside the sandbox, and `threads:
 "unavailable"` means the read failed on both paths.
 
-## The lane with no issue: `ship --unattended`
+## The lane with no issue: `/ship-run --unattended`
 
 With no `<issue>`, ship runs the whole unattended lane before phase 0. It
 writes nothing to the tracker until the claim in phase 1; the stops below
@@ -45,8 +45,8 @@ leave no trace on any issue.
    shipped as one PR). No candidate: stop `nothing-ready`, the one clean no-op.
    The host's blocker or sub-issue query exists and failed: stop
    `blockers-unavailable`.
-4. **Run** phases 0 to 9 on the selected issue as `ship <issue> --unattended`,
-   skipping `prepare`, which is done.
+4. **Run** phases 0 to 9 on the selected issue as
+   `/ship-run <issue> --unattended`, skipping `prepare`, which is done.
 5. **Report**: the PR link and the merge summary's location, or the stop
    reason verbatim.
 
@@ -60,14 +60,18 @@ First the final head's gate, as the attended lane runs it: `run-file gate read
 [merge-gate.md](merge-gate.md#attended-post-then-wait), so the `Local gate`
 item describes the head a human merges. A `fail` there takes phase 5's fix
 loop; `unavailable` hands back
-`local gate unavailable: <gates>` with the PR left open. Then `comment-pr <pr>
---body-file` with the summary, `run-file close 9` with the task set to the
-returned `mirror`, then **return** with the PR link. Do not wait, poll, or
-merge; the claim stays on the issue, which carries the open PR, so later fires
-skip it until a human merges. The last line becomes "Ready to merge: a human
-merges from the PR.", and with an unmet criterion it adds "Waive each unmet
-criterion, or take its action, before merging." A Ship defect's draft is never
-filed from here, and the comment drops the "file defects" line: it carries each
-draft verbatim under the command a human runs from a file they save it to,
-`.claude/skills/ship-run/scripts/file-issue.sh --repo Gharib89/skills --title
-"<title>" --body-file <file> --label needs-triage`.
+`local gate unavailable: <gates>` with the PR left open. Then `run-file gate
+summary <pr> --issue <issue>`: its `Unmet criteria` and `Clean gate held by`
+lines go into the summary, which ends
+on its `closing_line`, the ready line only on a clean gate or one held by the
+merge policy alone, which a human merges. An exit 2 still
+answers `closing_line`; the summary carries the `error` above it. Then
+`comment-pr <pr> --body-file` with the summary, `run-file close 9` with the task
+set to the returned `mirror`, then **return** with the PR link and that closing
+line. Do not wait, poll, or merge; the claim stays on the issue, which carries
+the open PR, so later fires skip it until a human merges. A Ship defect's
+draft is never filed from here, and the comment drops the "file defects" line:
+it carries each draft verbatim under the command a human runs from a file they
+save it to, `<skill folder>/ship-run/scripts/file-issue.sh --repo
+Gharib89/skills --title "<title>" --body-file <file> --label needs-triage`,
+`<skill folder>` the project skill folder.

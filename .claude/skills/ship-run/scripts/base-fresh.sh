@@ -48,6 +48,6 @@ if ! $fresh; then
   # mechanics cap their stderr evidence at. `behind` in the JSON stays the full count.
   { echo "branch has not seen these commits on $base; $advice"; git log --oneline -39 "HEAD..$base"; } >&2
 fi
-jq -n --argjson f "$fresh" --arg b "$base" --argjson behind "$behind" --argjson ahead "$ahead" --argjson fe "$fetched" --arg br "$branch" \
+jq -cn --argjson f "$fresh" --arg b "$base" --argjson behind "$behind" --argjson ahead "$ahead" --argjson fe "$fetched" --arg br "$branch" \
   '{fresh: $f, base: $b, behind: $behind, ahead: $ahead, fetched: $fe, branch: (if $br == "" then null else $br end)}'
 $fresh

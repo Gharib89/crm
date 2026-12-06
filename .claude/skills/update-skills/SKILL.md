@@ -3,7 +3,7 @@ name: update-skills
 description: "Refresh this repo's skills in one PR: Gharib89/skills skills, their composed skills at pinned refs, and other repo-scoped skills the owner picks; report upstream drift to the source repo and summarise the changes. In the source repo, move drifted pins instead. Attended only."
 disable-model-invocation: true
 metadata:
-  version: 0.14.0
+  version: 0.18.0
 ---
 
 # update-skills
@@ -38,9 +38,9 @@ replaces it.
 From the main checkout, `$S/isolate.sh none chore update-skills-<YYYYMMDD>`,
 the run's date as `date +%Y%m%d` prints it, then work from the path it prints.
 Isolation refuses when this date's branch already exists, and refuses
-`worktree exists` while any worktree folder ending `-none` stands beside the one
-isolate would make, an earlier day's included. Either refusal: hand the owner
-what it names and stop, deleting nothing. Note `git rev-parse HEAD` there as
+`worktree exists` when a worktree already stands at the exact path it would
+make. Either refusal: hand the owner what it names and stop, deleting
+nothing. Note `git rev-parse HEAD` there as
 `<old>`: the tree before the refresh, which the plan reads as the old side. Note
 isolate's `worktree` and `branch` too, for step 8's cleanup line: the ship copy
 present after the merge may keep its worktrees elsewhere than this one did.
@@ -52,10 +52,16 @@ skill the lock records from `Gharib89/skills`, in any case: one left out keeps
 its old version, and step 3 then reads it as unmoved.
 
 ```sh
-flags=$(jq -er '[.skills | to_entries[] | select(.value.source | ascii_downcase == "gharib89/skills") | .key | select(. != "ship")] + ["ship-run", "cloud-ship", "setup-skills", "update-skills"] | unique | map("--skill " + @sh) | join(" ")' skills-lock.json) && eval "npx skills@1.8.1 add Gharib89/skills $flags --agent claude-code -y" \
-  && { ! jq -e '.skills.ship' skills-lock.json >/dev/null || npx skills@1.8.1 remove --skill ship --agent claude-code -y; }
+mkdir -p .claude/skills .agents && { [ -e .agents/skills ] || ln -s ../.claude/skills .agents/skills; } && [ "$(readlink .agents/skills)" = ../.claude/skills ] \
+  && flags=$(jq -er '[.skills | to_entries[] | select(.value.source | ascii_downcase == "gharib89/skills") | .key | select(. != "ship")] + ["ship-run", "cloud-ship", "setup-skills", "update-skills"] | unique | map("--skill " + @sh) | join(" ")' skills-lock.json) && eval "npx skills@1.8.1 add Gharib89/skills $flags --agent claude-code codex -y" \
+  && { ! jq -e '.skills.ship' skills-lock.json >/dev/null || npx skills@1.8.1 remove --skill ship --agent claude-code codex -y; }
 ```
 
+The first line links `.agents/skills`, Codex's skill folder, to
+`.claude/skills`, so the install for both agents writes the one tree the repo
+commits; without the link the skills CLI moves every copy into `.agents/skills`.
+The line fails on a real `.agents/skills` folder: report it and install nothing
+until the owner moves its skills into `.claude/skills` and removes it.
 The last clause removes a pre-rename `ship` copy and its lock entry, since
 `ship-run` replaces it and the CLI ignores a `--skill` the source no longer has.
 When it removed one, rewrite each `.claude/skills/ship/` path in an allow rule
@@ -133,6 +139,8 @@ and writes land on confirm as setup-skills says.
 | `local-gate-harness` | **Local gate over the harness** |
 | `coding-standards` | **Coding standards** |
 | `dimension-labels` | **Triage labels on the host** and **The `## Dimension labels` section** |
+| `codex-hook` | **Codex hook** |
+| `codex-config` | **Codex config** |
 | `ado-tracker-doc` | step 1.1's Azure DevOps tracker doc |
 | `ship-block` | **The `### Ship` sub-block** |
 | `cloud-bootstrap` | **Cloud bootstrap** |

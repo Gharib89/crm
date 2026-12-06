@@ -3,7 +3,7 @@ name: setup-skills
 description: "Configure this repo for the Gharib89/skills engineering skills: draft its ship profile, local gate, PR template, coding-standards doc and reviewer scaffolding, and check the host tooling. Run once after /setup-matt-pocock-skills, before the first /ship-run."
 disable-model-invocation: true
 metadata:
-  version: 0.32.0
+  version: 0.41.0
   composes: mattpocock/skills#d81f3a183412e71a5b1e84ca21bc1a35eea03a60:triage
 ---
 
@@ -23,18 +23,23 @@ Check all three before exploring. On any failure print the exact command, then "
 2. **Composed skills as derived copies.** `.claude/skills/` holds `code-review`, `tdd`, `codebase-design`, `writing-for-agents`, `triage`, `find-docs` and `show-me`, each recorded in the repo's `skills-lock.json` (the skills CLI writes it at install) with the `ref` its line below pins, the upstream commit the source repo tested. A copy the lock records at another `ref`, or none, is off its pin: print its line. A copy present but absent from the lock is hand-maintained: report it as "will be replaced by the derived copy", confirm, then refresh it with the same line. A global copy under `~/.claude/skills` leaves this check unmet: a personal skill silently shadows a repo's, so ship's composed skills must live in the repo. Else print:
 
    ```sh
-   npx skills@1.8.1 add mattpocock/skills#a496f5513d4a4cf889bc48e189e579f4b0bdf6aa --skill code-review --skill codebase-design --agent claude-code -y
-   npx skills@1.8.1 add mattpocock/skills#f3fc5632f401156837ee3872f14fe33ccf1024ea --skill tdd --agent claude-code -y
-   npx skills@1.8.1 add mattpocock/skills#c55ee46073ed923f86ce59a5eb3b6d895095d1b7 --skill writing-for-agents --agent claude-code -y
-   npx skills@1.8.1 add mattpocock/skills#d81f3a183412e71a5b1e84ca21bc1a35eea03a60 --skill triage --agent claude-code -y
-   npx skills@1.8.1 add upstash/context7#681554c5d3a688c67879d02d4f01d79ffd15df13 --skill find-docs --agent claude-code -y
-   npx skills@1.8.1 add humanlayer/skills#ca7c8088db69e315a8b2deea43820270457f8f3c --skill show-me --agent claude-code -y
+   mkdir -p .claude/skills .agents && { [ -e .agents/skills ] || ln -s ../.claude/skills .agents/skills; } && [ "$(readlink .agents/skills)" = ../.claude/skills ]
+   npx skills@1.8.1 add mattpocock/skills#58af1d77d729302e277e034758973e42561a63f8 --skill code-review --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#a496f5513d4a4cf889bc48e189e579f4b0bdf6aa --skill codebase-design --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#f3fc5632f401156837ee3872f14fe33ccf1024ea --skill tdd --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#c55ee46073ed923f86ce59a5eb3b6d895095d1b7 --skill writing-for-agents --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#d81f3a183412e71a5b1e84ca21bc1a35eea03a60 --skill triage --agent claude-code codex -y
+   npx skills@1.8.1 add upstash/context7#9169e8b29fd744758e1fe2d3a2e826177b61b7a9 --skill find-docs --agent claude-code codex -y
+   npx skills@1.8.1 add humanlayer/skills#ca7c8088db69e315a8b2deea43820270457f8f3c --skill show-me --agent claude-code codex -y
    ```
 
-3. **`ship-run`, `cloud-ship` and `setup-skills`.** `.claude/skills/ship-run`, `.claude/skills/cloud-ship` and `.claude/skills/setup-skills` exist and are in the lock. A `ship-run` folder with no `metadata.version` in its frontmatter is a hand-maintained copy: report "will be replaced by the derived copy", confirm, refresh. `setup-skills` gets step 1.2's treatment; the copy running this check is not evidence, so read `skills-lock.json`. Else print:
+   Each line installs for Claude Code and Codex, whose skill folder is `.agents/skills`. The first line links that folder to `.claude/skills`, so the repo commits one tree plus the link; without it the skills CLI moves every copy into `.agents/skills`. That line fails on a real `.agents/skills` folder: report it and install nothing until the owner moves its skills into `.claude/skills` and removes it. Every install line this skill prints starts with the link line.
+
+3. **`ship-run`, `cloud-ship` and `setup-skills`.** `.claude/skills/ship-run`, `.claude/skills/cloud-ship` and `.claude/skills/setup-skills` exist and are in the lock, and `.agents/skills` is a link to `.claude/skills`. A `ship-run` folder with no `metadata.version` in its frontmatter is a hand-maintained copy: report "will be replaced by the derived copy", confirm, refresh. `setup-skills` gets step 1.2's treatment; the copy running this check is not evidence, so read `skills-lock.json`. Else print:
 
    ```sh
-   npx skills@1.8.1 add Gharib89/skills --skill ship-run --skill cloud-ship --skill setup-skills --skill update-skills --agent claude-code -y
+   mkdir -p .claude/skills .agents && { [ -e .agents/skills ] || ln -s ../.claude/skills .agents/skills; } && [ "$(readlink .agents/skills)" = ../.claude/skills ]
+   npx skills@1.8.1 add Gharib89/skills --skill ship-run --skill cloud-ship --skill setup-skills --skill update-skills --agent claude-code codex -y
    ```
 
    `update-skills` is no precondition: nothing refuses without it. When it is absent from the lock, report that, print the same line, which installs it, and go on.
@@ -64,7 +69,7 @@ Read the repo once, every section, before saying anything. The right-hand column
 | Section | Read | Settled by exploration? |
 |---|---|---|
 | Host | step 2 | yes |
-| Worktree | `Carry:` from `git status --ignored --short`, kept to small dotfiles (`.env*`, `*.local`); `Bootstrap:` `None.` unless a setup script exists that the local gate cannot own | yes, confirm the list |
+| Worktree | `Carry:` from `git status --ignored --short`, kept to small dotfiles (`.env*`, `*.local`); `Bootstrap:` `None.` unless a setup script exists that the local gate cannot own; optional `Disposable:` from the dependency and cache directories `git status --ignored --short` shows (`node_modules/`, `__pycache__/`) | yes, confirm the list |
 | Local gate | with a harness, the gate step 5 writes over the harness profile's `Location:`; otherwise `scripts/local-gate.sh`, else `.claude/skills/ship-run/scripts/local-gate.sh`, else `scripts/ship/local-gate.sh`; the lockfile fixes the runner (`package-lock.json` npm, `pnpm-lock.yaml` pnpm, `uv.lock` `uv run pytest`, `pyproject.toml` alone `pytest`); `Small node:` syntax follows the runner, and a docs-class line giving the path of the changed document | location yes; node syntax walked |
 | CI | `Legs:` every job of every workflow with a `pull_request` trigger (`.github/workflows/*.yml`; on ADO the pipelines named by build-validation policies); other workflows named in prose as non-PR; `No-checks legal: yes` iff any PR workflow carries a `paths:` filter, or there is no PR workflow at all, which with `Legs: None.` is the pair that drops `ci-wait`'s no-checks grace to zero; `Push policy:` | legs yes; push policy walked |
 | Reviewers | one list per reviewer kind, [### Reviewers](#reviewers) below | walked |
@@ -94,11 +99,11 @@ Present the whole exploration once: what each section will read, one line each. 
 
 Walk order and the recommendation to lead with:
 
-- **No harness**, asked first and only where step 3 found no harness profile: "no harness found: run `/setup-harness` first (recommended), or continue without". The first ends the run with nothing written, printing "run `/setup-harness`, then rerun `/setup-skills`", with its install line `npx skills@1.8.1 add Gharib89/skills --skill setup-harness --agent claude-code -y` for a repo that lacks it. Continuing takes the **Self-contained local gate** item and skips **Cloud bootstrap**, so the bootstrap stays as step 3 found it. The answer is recorded nowhere, so every run asks it again.
+- **No harness**, asked first and only where step 3 found no harness profile: "no harness found: run `/setup-harness` first (recommended), or continue without". The first ends the run with nothing written, printing "run `/setup-harness`, then rerun `/setup-skills`", and, for a repo that lacks it, two install lines: step 1.2's link line, then `npx skills@1.8.1 add Gharib89/skills --skill setup-harness --agent claude-code codex -y`. Continuing takes the **Self-contained local gate** item and skips **Cloud bootstrap**, so the bootstrap stays as step 3 found it. The answer is recorded nowhere, so every run asks it again.
 - **Local gate, small node**: the runner's own node syntax with one example from the repo's tests, and the docs-class value, the path of the changed document, with one example.
 - **CI, push policy**: `one push per review round` on metered minutes (private repos, ADO parallel jobs); `Default.` otherwise.
 - **Reviewers**: walk as [reference/reviewers.md](./reference/reviewers.md#walk) says, which ends on `Self-review cap:` (recommend 3).
-- **PR**: `Body-check:`, the repo's own PR body checker, an executable path that takes the body file and exits 0 to pass or 1 to refuse. Offer it where a script under `scripts/` or the PR template names one; default `None.`, which publishes unchecked. `Merge:` is not offered: it stays absent unless the human asks for it ([profile-schema.md](./profile-schema.md)).
+- **PR**: `Body-check:`, the repo's own PR body checker, an executable path that takes the body file and exits 0 to pass or 1 to refuse. Offer it where a script under `scripts/` or the PR template names one; default `None.`, which publishes unchecked. `Merge:` and `Merge-gate ruler:` are not offered: each stays absent unless the human asks for it ([profile-schema.md](./profile-schema.md)).
 - **Verification**: one block per seed, or `None.` when nothing in the repo talks to a real system. Per block, offer `Timebox: <n> minutes` to bound a run that can hang (default: absent, no bound) and `Paths: <glob>[, <glob>...]`, the files its result depends on (default: absent, so a later head stays proven only through conflict-free merges of the base).
 - **Versioning**: what exploration found, then `In-PR requirement:`, the one line that changes what ship does.
 - **Public surface**: `Default.` unless the repo publishes more than an API (gate rules, palettes, bundle inputs).
@@ -108,7 +113,7 @@ Walk order and the recommendation to lead with:
 
 Show the full draft of everything below, then let the user edit before writing. Field-level validation happens here, the one moment a human is present to fix it, except the reviewer shapes, which step 6's preflight proves. Every reviewer block carries every `Label:` line the template lists, `Cap:` included, and reviewer shapes are proven by ship's preflight in step 6 ([reference/reviewers.md](./reference/reviewers.md#validate)).
 
-Then: `Self-review cap:` is a whole number of 1 or more; every `Also proven by CI:` names a leg defined in `## CI`; `defer-to-ci` appears only with such a leg; `Host:` matches step 2; fourteen headings in order; the `Schema:` line equals ship's `metadata.profile-schema`.
+Then: `Self-review cap:` is a whole number of 1 or more, and `Subagent limit:`, where written, one from 1 to 119; every `Also proven by CI:` names a leg defined in `## CI`; `defer-to-ci` appears only with such a leg; `Host:` matches step 2; fourteen headings in order; the `Schema:` line equals ship's `metadata.profile-schema`.
 
 **`docs/agents/ship.md`** from [ship-profile.md](./ship-profile.md): all fourteen headings, `None.` or `Default.` where an axis is defaulted, template comments removed.
 
@@ -133,6 +138,8 @@ Whichever local gate item ran, or the existing gate a non-conforming probe left 
 
 **Reviewer scaffolding**, for each reviewer the user named that is not installed, and in a setup section re-run that names `reviewer-scaffolding`: follow [reference/reviewers.md](./reference/reviewers.md#scaffold).
 
+**Codex hook** and **Codex config**: write `.codex/hooks.json`, which runs ship-run's merge-form guard on Codex shell calls, and `.codex/config.toml`, which makes ship's record root writable under Codex's sandbox, each as [reference/codex.md](./reference/codex.md) says.
+
 **Superseded ship scripts** (migrating repos): list what step 3 recorded, propose deletion, delete on confirm. Leave `local-gate.sh`, `live-e2e`, `copilot-pr-review-loop` and `cloud-ship-bootstrap.sh` (which is `## Cloud lane`'s `Bootstrap:`) in place.
 
 ### 6. Write, then prove
@@ -145,11 +152,11 @@ Write every confirmed file. Then run ship's preflight against the new profile:
 
 Report its `reasons`; a `profile invalid:` reason on a reviewer block is shown to the human as a proposed edit and rewritten once they confirm. The issueless call raises none of its own, so the list should be empty; any `profile missing`, `profile invalid`, `skill missing`, `skill off pin`, `skills lock unreadable` or `composes pin invalid` reason is yours to fix before finishing, the last by re-running the refresh line, since it means the installed `ship-run` copy is malformed. A `skill missing` or `skill off pin` reason names a composed skill step 1 left uninstalled or off its pin and carries the line that installs it: run that line. A `skills lock unreadable` reason comes before any install line: the skills CLI rewrites a lock it cannot parse holding only the new entry, so repair its JSON first.
 
-Ship calls `merge` by the relative path an allow rule matches, so tell them to add `Bash(.claude/skills/ship-run/scripts/merge.sh:*)` under `permissions.allow` in the repo's `.claude/settings.local.json`; without the rule auto mode may refuse the merge.
+Ship calls `merge` and `gate admit` by the relative path an allow rule matches, so tell them to add `Bash(.claude/skills/ship-run/scripts/merge.sh:*)` and `Bash(.claude/skills/ship-run/scripts/run-file.sh gate admit:*)` under `permissions.allow` in the repo's `.claude/settings.local.json`; without the rules auto mode may refuse the merge, and ship's preflight warns.
 
 ### 7. Done
 
-Tell the user: the profile is at `docs/agents/ship.md`, the first `/ship-run <issue>` can run, and `cloud-ship` is installed: a cloud routine on this repo fires it with the one-line prompt `Run the cloud-ship skill.` (it selects its own issue; the prompt names no repo). The routine itself is one operator's schedule and not written here. They can edit `docs/agents/ship.md` directly later.
+Tell the user: the profile is at `docs/agents/ship.md`, the first `/ship-run <issue>` can run, and `cloud-ship` is installed: a cloud routine on this repo fires it with the one-line prompt `Run the cloud-ship skill.` (it selects its own issue; the prompt names no repo). The routine itself is one operator's schedule and not written here. They can edit `docs/agents/ship.md` directly later. Codex runs `.codex/hooks.json` only once trusted: before the first ship run on Codex, they trust it at Codex's session-start "Hooks need review" prompt or with `/hooks`. Untrusted, the run's canary stops it with `guard not live`. Codex reads `.codex/config.toml` only in a project they trusted, at Codex's trust prompt; untrusted, preflight stops `record root not writable`.
 
 ## Re-run
 

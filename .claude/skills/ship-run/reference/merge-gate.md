@@ -5,22 +5,18 @@
 - [The summary](#the-summary)
 - [Attended: post, then wait](#attended-post-then-wait)
 
-The human stop by default; an attended profile can opt into merging on a
-clean gate. Lay out everything the human would want to check in either case.
-
-**Write it uncompressed.** A session-wide output style or personal brevity rule
-does **not** apply to this summary. It is the evidence a human approves an
-irreversible squash-merge on, and it carries that evidence itself: in a cloud
-fire, the Run file lives in the sandbox clone and does not outlive it.
-Keep organization identifiers, credentials and live-system names out of it; the
-repo may be public.
+**Write the summary uncompressed.** A session-wide output style or personal
+brevity rule does **not** apply to this summary. It is the evidence a human
+approves an irreversible squash-merge on, and it carries that evidence itself:
+in a cloud fire, the Run file lives in the sandbox clone and does not outlive
+it. Keep organization identifiers, credentials and live-system names out of it;
+the repo may be public.
 
 ## The summary
 
-Lay it out for the case in front of you: no layout is fixed. Head it with the
-issue number, its title and `ship <version>`. What it carries is fixed, because
-the human approves an irreversible merge on it; the names below are what other
-references call each item, not a layout:
+No layout is fixed: head it with the issue number, its title and `ship
+<version>`. What it carries is fixed; the names below are what other references
+call each item:
 
 - **PR and lane**: the PR URL with its branch and base, what was asked in a
   line, and the lane, with any revocation and why.
@@ -28,11 +24,10 @@ references call each item, not a layout:
   tripwire that fired.
 - **Deviations from plan**: the phase-2 deviations log verbatim, or that the
   plan held.
-- **Unmet criteria**: each criterion not met, from `gate summary`'s
-  `unmet_criteria_line` (a run with no `## Criteria` lists them from the issue),
-  with its reason (the action a human must take, for a host action), or
-  `no line` where the run recorded none. With any listed, read [Unmet
-  criteria](merge-gate-branches.md#unmet-criteria) before merging.
+- **Unmet criteria**: `gate summary`'s `unmet_criteria_line` (a run with no
+  `## Criteria` lists them from the issue), each with its reason; with any
+  listed, read [Unmet criteria](merge-gate-branches.md#unmet-criteria) before
+  merging.
 - **Verification**: each applicable verification's phase-3 result and what
   ran, or the reason the PR body gives for none applying.
 - **Self-review**: its rounds and stop, each phase-4 report with its path, and
@@ -55,19 +50,15 @@ references call each item, not a layout:
   and path (or its number, filed here), **Ship notes** and **Direct calls**,
   below.
 - **Timing**: `run-file timing`'s `row`, verbatim.
-- **Host protections**: `protections <pr>`'s `line`, verbatim: what the host
-  itself enforces on the base branch (protection, required checks and reviews,
-  admin bypass), read-only. Its reader is the human who answers the merge word:
-  no script reads it, so `unknown` or `no`
-  adds no stop and no prompt, and a repo that opts into unattended merge has
-  already chosen its policy (ADR 0011).
+- **Host protections**: `protections <pr>`'s `line`, verbatim, for the human
+  alone: `unknown` or `no` adds no stop and no prompt.
 - **Clean gate held by**: `gate summary`'s `clean_gate_held_by_line`, `none`
   on a clean gate.
 
 It ends with the reply the human gives: "merge" to squash-merge, close the
-issue and clean up; with an unmet criterion, "merge" with an explicit waiver of
-each one; with a Ship defect draft, "file defects" to file the drafts at
-Gharib89/skills.
+issue and clean up ([with a waiver](merge-gate-branches.md#unmet-criteria) where
+a criterion is unmet); with a Ship defect draft, "file defects" to file the
+drafts at Gharib89/skills.
 
 On a clean gate the summary ends with exactly the line below in place of the
 reply lines, written once `merge` answers `merged: true`:
@@ -76,16 +67,13 @@ reply lines, written once `merge` answers `merged: true`:
 Merged on a clean gate: <PR url>
 ```
 
-A posted message cannot be edited, so the run posts the summary with no reply
-line, runs the merge sequence, then posts that line
-last. In an opted-in run the reply lines
-appear only on `clean: false` or when `merge` refuses, the refusal named under
-them. A step after the merge that fails (a tracker write, cleanup) is reported
-beneath the merged line; report a completed merge only after the mechanic
-confirms it.
+A posted message cannot be edited, so that line is posted last, after the
+merge. In an opted-in run the reply lines appear only on `clean: false` or a
+`merge` refusal, the refusal named under them. A step after the merge that
+fails (a tracker write, cleanup) is reported beneath the merged line; report a
+completed merge only after the mechanic confirms it.
 
-**Every item is grounded in a result from this run**: `Local gate` is the gate's
-`gates` object from the verdict the Run file recorded, `CI` is `ci-wait`'s
+**Every item is grounded in a result from this run**: `CI` is `ci-wait`'s
 output, `Issues filed` is this run's `file-issue` return values (filed numbers
 on one side, the candidates it answered with instead on the other), and
 `Verification` and the tests are the phase-3 and phase-2 results. On an
@@ -95,8 +83,9 @@ than a command. A value you cannot point to a tool result for is written
 answer behind it is one. A **tally of the run's own work** has no tool to
 re-run, so it is **written to the Run file at the moment it happens** and read
 back from there, which is what survives a compaction: a `file-issue` result
-when the call answers, a Ship defect, Ship note or `Noted:` find when it is
-met, and a reviewer's round when it is dispositioned
+when the call answers, a Ship defect (`Ship-defect: <detail>`, even one fixed
+or filed during the run), Ship note or `Noted:` find when it is met, and a
+reviewer's round when it is dispositioned
 ([review-loop.md](review-loop.md)).
 `Ship defects` lists every gap in Ship that broke or misled the run: a gating
 call no mechanic performs, or a mechanic or prose whose wrong answer the run
@@ -112,20 +101,11 @@ body naming Ship's version, the mechanic or prose at fault and what the run did
 instead, and no organization identifier, credential or client context, because
 the source repo is public. A gap in the ship profile rather than in Ship is a
 **profile defect**: an adjacent find of this repo, filed here through phase 2's
-dispositions and listed under `Issues filed`, not under `Ship defects`. Where
-this repo is the source repo, a Ship defect is an adjacent find already (its
-profile's `## Triage`) and the item names its number instead of a draft. In
-either case, record `Ship-defect: <detail>` in the Run file when the defect is
-met, even if it is fixed or filed during the run, so the item survives a
-compaction.
+dispositions and listed under `Issues filed`, not under `Ship defects`.
 
-**The body is the short form of this record** ([pr-body.md](pr-body.md)), each
-pair written from one result so the two cannot disagree: `Deviations from plan`
-is the phase-2 log verbatim, of which `## Special things to note` carries the
-folded subset; `Issues filed`, `Ship defects` and `Ship notes` are the full set
-that `## Needs attention` lists one line each; each reviewer's `Review` detail
-is the per-finding record behind its `## Review` line; and each `Verification`
-result is the same phase-3 result as its line in `## Verification`. The
+**The body is the short form of this record** ([pr-body.md](pr-body.md)): each
+body section is written from the same result as its summary item, so the two
+cannot disagree. The
 `Self-review` rounds and stop are read from the Run file's `Round: self-review`
 and `Stop: self-review:` lines, and its reports from the phase-4 Report files; a
 report whose file is no longer on disk is `unverified`. A Ship defect or Ship
@@ -142,35 +122,22 @@ human should read the title that will land.
 Read the optional `Merge:` line under the profile's `## PR`. An absent line
 or `Merge: Default.` means post the summary in the conversation and **wait**
 for the exact word "merge"; a near miss is asked back. `Merge: on-clean-gate`
-means evaluate the clean gate below, which holds on an unmet criterion; the
-human's waiver beside "merge" clears it
-([merge-gate-branches.md](merge-gate-branches.md#unmet-criteria)). Any other
+means evaluate the clean gate below
+([unmet criteria](merge-gate-branches.md#unmet-criteria) hold it). Any other
 value holds for the human as a profile error. An inline-lane run reads it as
 `on-clean-gate` for its own PR. The unattended branch never evaluates this
 option.
 
-**Every attended run, opted in or not, takes the summary's `Unmet criteria` and
-`Clean gate held by` lines from `run-file gate summary <pr> --issue <issue>`**
-(`--file <run.md>` for a record addressed by path), never from its own account
-of the run. Save the final settled `ci-wait` answer (not `pending`) to
-`ci-wait.json` beside the Run file after phase 8; the verb reads that file and
-the head `read-pr <pr>` returns, takes no ci-wait or head from the caller, and
-exits 2 naming the step to run where either is absent. It answers `gate
-clean`'s `{clean, held_by}` for that head (exit 0 clean, 1 held) plus
-`unmet_criteria_line` and `clean_gate_held_by_line`, the two lines to paste.
-The unattended lane keeps its own path and does not use it.
-
-For an opted-in attended run that answer is the decision; `run-file gate clean
-<ci-file> --head <head_sha> --issue <issue>` answers the same for a ci-wait file
-saved elsewhere or a head already in hand. The mechanic writes nothing, and
-`run-file --help` lists what holds the gate.
+**Every run, attended or unattended, takes the summary's `Unmet criteria` and
+`Clean gate held by` lines from `run-file gate summary <pr> --issue <issue>`**,
+never from its own account of the run. For an opted-in attended run that answer
+is the decision.
 
 On `clean: true`, post the summary with no reply line, then run the merge
-sequence below without waiting for a reply. On `clean: false`, post it with
-`Clean gate held by: <clean_gate_held_by_line>` and the usual reply line, then
-wait for "merge". Exit 2 is an unreadable decision: name the error and wait.
-An auto-merge flag is never used: authorization is the recorded
-gate, after reviewers have finished.
+sequence below without waiting for a reply. On `clean: false`, post it with the
+usual reply line, then wait for "merge". Exit 2 is an unreadable decision: name
+the error and wait. An auto-merge flag is never used: authorization is the
+recorded gate, after reviewers have finished.
 
 **The gate's verdict is cited, not re-run, while it still describes the PR.**
 Phase 5 records each verdict with `run-file gate record` against the head it ran
@@ -189,35 +156,35 @@ for the human to add to `Legs:` or remove.
 **On explicit approval or a clean opted-in gate**: any `update-pr-body` or
 `update-pr-title` after the settled `ci-wait` re-fires every workflow that
 triggers on `edited` against the same head, so first re-run `ci-wait <pr> --sha
-<head>` and save its answer. Then record what admits the merge: `run-file gate
+<head> --save <issue|slug>`. Then record what admits the merge: `run-file gate
 admit clean <ci-file> --head <head> --issue <issue|slug>` on a clean gate
-(`<ci-file>`: the saved `ci-wait.json`'s full path; it records only where `gate
-clean` is clean); on a held gate, `human` in place of `clean <ci-file>` on the
-human's "merge", or `waiver --ruling '<quote>'` quoting a supervisor's waiver or
-ruling, never `human`. Both cover unmet criteria, not a red leg
-(`checks-unsettled`). Then `merge <pr> <issue|none> <head> [--worktree <path>]
-[--run <slug>]`, landing only `<head>`, this gate's `read-pr` `head_sha`. Run
-`run-file.sh` and `merge.sh` from the worktree root as
-`.claude/skills/ship-run/scripts/...`, each its own command with no variable
-prefix or `&&` chain, so allow rules match; the absolute base-directory path is
-for an install with no project copy.
-A `none` run names its Run file's slug with `--run`. `merge.sh`'s header carries
-what it does and what each refusal protects against; a refusal merges nothing
-and stops at this gate, including after a clean-gate decision; on one, read
-[merge-gate-branches.md](merge-gate-branches.md#merge-refusals) for how it comes
-back here.
+(`<ci-file>`: that `ci-wait.json`'s full path); on a held gate, `human` in place
+of `clean <ci-file>` on the human's "merge", or `waiver --ruling '<quote>'`
+quoting the [ruler's](merge-gate-branches.md#who-rules-on-a-hold) waiver or
+ruling, never `human`. A profile with no
+`Merge: on-clean-gate`, outside the inline lane, holds the clean gate on its
+merge policy alone, so the human's "merge" on otherwise clean evidence is
+admitted `human`, never `clean`. Then `merge <pr> <issue|none> <head>
+[--worktree <path>] [--run <slug>]`, landing only `<head>`, this gate's
+`read-pr` `head_sha`. Run each of `run-file.sh gate admit` and `merge.sh` bare,
+as its own shell call from the worktree root: the project skill folder's
+`ship-run/scripts/...` (the absolute base-directory path for an
+install with no project copy) and literal arguments; ship's hook refuses any
+other form, printing the bare one. A `none` run names its Run file's slug with
+`--run`. A refusal merges nothing, even after a clean-gate decision, and its
+`remedy` says how the run comes back here ([merge
+refusals](merge-gate-branches.md#merge-refusals)).
 
-Then each drafted tracker section ([tracker-targets.md](tracker-targets.md)). A
-Ship defect draft not yet filed goes into the closing message the way the
-[unattended lane](unattended.md#the-merge-gate-post-to-the-pr-then-return)
-carries it, because `cleanup` deletes the directory the drafts live in; nothing
-waits on it. Then `run-file close 9` and set the task to the returned `mirror`,
-then `ExitWorktree` with `action: "keep"` (skip it if
+Then each drafted tracker section ([tracker-targets.md](tracker-targets.md)). An
+unfiled Ship defect draft goes into the closing message, as the [unattended
+lane](unattended.md#the-merge-gate-post-to-the-pr-then-return) does, since
+`cleanup` deletes it. Then `run-file close 9` and set the task to the returned
+`mirror`, then leave the worktree, keeping it on disk (skip it if
 [adopted](isolate.md#adopting-the-launched-worktree); `cleanup` owns the
-removal), and last
-`cleanup <issue>`, or `cleanup none <head_ref>` (`read-pr`'s) for a
-free-text run. A nonzero exit, or a `false` in `merge`'s or `cleanup`'s JSON,
-re-runs that mechanic; a step nothing re-does is a Ship defect for the summary.
+removal), and last `cleanup <issue>`, or `cleanup none <head_ref>` (`read-pr`'s)
+for a free-text run. A nonzero exit, or a `false` in `merge`'s or `cleanup`'s
+JSON, re-runs that mechanic, bar `cleanup` answering `kept: "unsaved"`: report
+it; a step nothing re-does is a Ship defect for the summary.
 
 **If the human says no or wants changes**, or says "file defects", read
 [merge-gate-branches.md](merge-gate-branches.md) before acting on it.

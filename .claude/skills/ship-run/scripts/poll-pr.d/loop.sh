@@ -2,51 +2,58 @@
 # poll-pr: the host-dependent setup, the read helpers and the poll loop. Sourced by ../poll-pr.sh, never run.
 # shellcheck disable=SC2034,SC2154 # variables the sourcing script sets and reads
 
-# The host's own word for when this reviewer was last asked, so a caller that
-# lost the `requested_at` of its request does not have to guess one. Only an
-# instant in the one UTC spelling the landing rule compares as a string is taken.
-if $need_since; then
-  since=$(host_pr_requested_at "$pr" "$await" ${phrase:+"$phrase"}) || since=""
-  case $since in
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
-    *) ship_tooling "$refusal" ;;
-  esac
-fi
-
-# --brief promises the run's own rows are gone, and only the identity can tell
-# them apart. Asked before the loop, so an unauthenticated host answers now
-# rather than after the timeout; the full shape needs no identity and runs on.
-me=""
-if $brief; then
-  me=$(host_identity) || ship_tooling "cannot read the host identity; --brief cannot drop the run's own rows"
-fi
-
 # A call's own clock, apart from the window's: the cap bounds this call, the
-# window's `start` and `deadline` span every call of a cursor chain.
+# window's `start` and `deadline` span every call of a cursor chain. Set before
+# the first host read, so a read cut there answers pending with the right window.
 call_start=$(date +%s)
 [ -n "$start" ] || { start=$call_start; deadline=$((start + timeout)); }
-# The ceiling bounds what a run may add to its request, so it counts from the
-# since instant where there is one, else from the window's start: counted from
-# the window's start alone, which a fresh call resets, every fresh call on a
-# stuck run opened a new ceiling (#952).
-anchor=$start
-if [ -n "$since" ]; then
-  anchor=$(jq -rn --arg s "$since" '$s | fromdateiso8601') || ship_tooling "cannot read the since instant: $since"
-fi
-key=on_head; [ -z "$since" ] || key=all
 readf=$(mktemp); SHIP_HTTP_STATUS_FILE=$(mktemp)
 trap 'rm -f "$readf" "$SHIP_HTTP_STATUS_FILE"' EXIT
-fails=0; lost=""; ans=""; sha=""; mergeable=unknown
+fails=0; lost=""; ans=""; sha=""; mergeable=unknown; me=""; key=on_head
+
+# What a pending answer reports when it is cut short before a read.
+blank() {
+  checks='[]'; reviews='{"on_head":[],"all":[],"total":0}'; threads=null; blocked=null
+  reviewer_run=null; landed_by=null; refused_by=null; done=false; stale=false
+}
+blank
+
+# Every host read is cut off at what is left of this call's cap (#1487): a read
+# that outlasts it has spent the time the call answers in. The window's deadline
+# is not the bound, since the last pass at or after it is still graded. A cap
+# already spent answers pending before the read: quick reads that each end inside
+# it can spend it together, and a second granted to each would overrun it once
+# per read. The clock counts whole seconds, so this pends up to a second early,
+# never late, and at a call's start only under a cap of a second or less.
+bread() { # <out-file> <fn> <args...>
+  local SHIP_READ_LIMIT left=$((SHIP_CALL_CAP - ($(date +%s) - call_start)))
+  [ "$left" -gt 0 ] || pend
+  SHIP_READ_LIMIT=$left
+  ship_poll_read "$@"
+}
+# A read that degrades when it fails: 0 answered (the answer in $ans), 1 any
+# failure, which the caller turns into its own "unavailable"; a read cut off
+# answers pending.
+rq() { # <fn> <args...>
+  bread "$readf" "$@"
+  case $? in
+    0) ans=$(cat "$readf") ;;
+    4) pend ;;
+    *) return 1 ;;
+  esac
+}
 
 # One of the loop's host reads, through `ship_poll_read`: 0 answered (the answer
 # in $ans), 3 no answer yet, which `miss` counts; a refusal that carries an HTTP
-# status is a real one and ends the poll here, as it always did.
+# status is a real one and ends the poll here, as it always did; a read cut off
+# at the cap answers pending.
 rd() { # <what> <fn> <args...>
   local what=$1; shift
-  ship_poll_read "$readf" "$@"
+  bread "$readf" "$@"
   case $? in
     0) ans=$(cat "$readf") ;;
     1) ship_tooling "cannot read $what" ;;
+    4) pend ;;
     *) lost=$what; return 3 ;;
   esac
 }
@@ -91,11 +98,13 @@ pend() {
   exit 1
 }
 # Sleep one interval, but never past the call cap: at the cap the call answers
-# pending instead of sleeping on.
+# pending instead of sleeping on. A nap that sleeps out the cap pends as it
+# wakes, with the pass it holds, since the next pass's first read would pend
+# on a spent cap with nothing read.
 nap() {
   local left=$((SHIP_CALL_CAP - ($(date +%s) - call_start)))
   [ "$left" -gt 0 ] || pend
-  if [ "$interval" -lt "$left" ]; then sleep "$interval"; else sleep "$left"; fi
+  if [ "$interval" -lt "$left" ]; then sleep "$interval"; else sleep "$left"; pend; fi
 }
 # A read got no answer: the third in a row, or one past the window's deadline,
 # is exit 2 naming it; otherwise the loop reads again after a nap.
@@ -107,10 +116,38 @@ miss() {
   nap
 }
 
+# The host's own word for when this reviewer was last asked, so a caller that
+# lost the `requested_at` of its request does not have to guess one. Only an
+# instant in the one UTC spelling the landing rule compares as a string is taken.
+if $need_since; then
+  if rq host_pr_requested_at "$pr" "$await" ${phrase:+"$phrase"}; then since=$ans; else since=""; fi
+  case $since in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
+    *) ship_tooling "$refusal" ;;
+  esac
+fi
+
+# --brief promises the run's own rows are gone, and only the identity can tell
+# them apart. Asked before the loop, so an unauthenticated host answers now
+# rather than after the timeout; the full shape needs no identity and runs on.
+if $brief; then
+  rq host_identity || ship_tooling "cannot read the host identity; --brief cannot drop the run's own rows"
+  me=$ans
+fi
+
+# The ceiling bounds what a run may add to its request, so it counts from the
+# since instant where there is one, else from the window's start: counted from
+# the window's start alone, which a fresh call resets, every fresh call on a
+# stuck run opened a new ceiling (#952).
+anchor=$start
+if [ -n "$since" ]; then
+  anchor=$(jq -rn --arg s "$since" '$s | fromdateiso8601') || ship_tooling "cannot read the since instant: $since"
+fi
+key=on_head; [ -z "$since" ] || key=all
+
 while :; do
   # What a pending answer reports when the pass is cut short before a read.
-  checks='[]'; reviews='{"on_head":[],"all":[],"total":0}'; threads=null; blocked=null
-  reviewer_run=null; landed_by=null; refused_by=null; done=false; stale=false
+  blank
   waited=$(($(date +%s) - start))
   rd "PR $pr" host_pr_get "$pr" || { miss; continue; }
   prj=$ans
@@ -129,8 +166,8 @@ while :; do
   # "unavailable" run the way a workflow-run read does.
   native=null; native_lost=false
   if [ "$await_run" = "native codex" ]; then
-    if act=$(host_pr_native_activity "$pr" "$since" "$phrase") \
-       && native=$(jq -ce --arg l "$await" --arg s "$since" --arg h "$sha" "$SHIP_NATIVE_CODEX" <<<"$act" 2>/dev/null); then
+    if rq host_pr_native_activity "$pr" "$since" "$phrase" \
+       && native=$(jq -ce --arg l "$await" --arg s "$since" --arg h "$sha" "$SHIP_NATIVE_CODEX" <<<"$ans" 2>/dev/null); then
       reviews=$(jq -c --argjson n "$native" '.all += $n.rounds | .total += ($n.rounds | length)' <<<"$reviews")
     else native=null; native_lost=true; fi
   fi
@@ -140,9 +177,11 @@ while :; do
   # Ship's grade (`SHIP_SUBSTANTIVE`), before the landing rule, the refusal
   # rule or the brief reads a row.
   reviews=$(jq -c "$SHIP_SUBSTANTIVE" <<<"$reviews") || ship_tooling "cannot grade reviews"
-  threads=$(host_pr_threads "$pr") || threads='"unavailable"'
+  if rq host_pr_threads "$pr"; then threads=$ans; else threads='"unavailable"'; fi
   blocked=null
-  [ -z "$await" ] || blocked=$(host_pr_reviewer_blocked "$pr" "$await") || blocked=null
+  if [ -n "$await" ]; then
+    if rq host_pr_reviewer_blocked "$pr" "$await"; then blocked=$ans; else blocked=null; fi
+  fi
   # A native reply that is no round is that reviewer's refusal of this request,
   # in words no notice pattern knows, so it outranks an older notice.
   if [ "$native" != null ] && [ "$(jq -c .notice <<<"$native")" != null ]; then
@@ -159,8 +198,8 @@ while :; do
   elif [ "$native" != null ]; then
     reviewer_run=$(jq -c .run <<<"$native")
   elif [ -n "$await_run" ]; then
-    if runs=$(host_workflow_runs "$await_run" "$since"); then
-      reviewer_run=$(jq -c --arg t "$(jq -r .title <<<"$prj")" "$SHIP_REVIEWER_RUN" <<<"$runs") \
+    if rq host_workflow_runs "$await_run" "$since"; then
+      reviewer_run=$(jq -c --arg t "$(jq -r .title <<<"$prj")" "$SHIP_REVIEWER_RUN" <<<"$ans") \
         || reviewer_run='"unavailable"'
     else
       reviewer_run='"unavailable"'
@@ -229,11 +268,11 @@ while :; do
     # its count once, and only the run it reports.
     if [ "$run_status" = completed ]; then
       denied=null
-      if denials=$(host_run_denials "$(jq -r .url <<<"$reviewer_run")"); then
+      if rq host_run_denials "$(jq -r .url <<<"$reviewer_run")"; then
         # An answer that is not one object carrying a count is no count, like a
         # read that failed, and keeps the `--argjson` below to one value.
         denied=$(jq -cs 'if length == 1 then (.[0].denied? | numbers) // null else null end' \
-          <<<"$denials" 2>/dev/null) || denied=null
+          <<<"$ans" 2>/dev/null) || denied=null
         [ -n "$denied" ] || denied=null
       fi
       reviewer_run=$(jq -c --argjson d "$denied" '.denied = $d' <<<"$reviewer_run")

@@ -91,7 +91,8 @@
 # heading checks to the name, then appends its entry. Once phase 3 has closed or
 # been skipped, `close 3 --result` still records, without re-opening phase 3,
 # and leaves phase 3's row as it was. `gate record`
-# appends the local gate's verdict, the head it ran on and the verdict JSON's
+# appends the local gate's verdict (`unavailable` where its `gates` hold no
+# `secrets` result), the head it ran on and the verdict JSON's
 # `gates` object (compact, one line, absent when the JSON has none) to a
 # `Local gate` section; `gate read` answers whether the head the run is at is
 # still the one that verdict covers, and returns the gates the merge gate cites
@@ -99,8 +100,9 @@
 # sha, 7 to 64 hex digits.
 #
 # `close 4`, `close 5` and `close 7` hold the self-review, the criteria and the
-# review loop to the evidence they leave in the Run file (`close 5` reads only
-# the `## Criteria` entries and their `Criterion` lines, below). They are
+# review loop to the evidence they leave in the Run file (`close 5` reads
+# the `## Criteria` entries and their `Criterion` lines, below, and the last
+# Local gate record, which must be a pass at HEAD with a `secrets` result). They are
 # completeness guards: they check
 # that each line is present and in its shape, and the self-review keeps the
 # judgment of what a line says. The red `Reverted-fix:` line is produced, written
@@ -162,14 +164,15 @@
 # never a clean diff.
 #
 # stdout: one JSON object per call
-#   init: {run_file, id, scratch, items[]}, plus {opened: 0, mirror} when it opened phase 0
+#   init: {run_file, id, scratch, items[]}, plus {opened: 0, mirror, read} when it opened phase 0
 #     and {criteria: <entries recorded>} when given --criteria
-#   open, close, skip: {run_file, phase, state, line, mirror[, reason]}
+#   open, close, skip: {run_file, phase, state, line, mirror[, read][, reason]};
+#     read, on an open, is the phase's reference relative to the skill directory
 #   close 3 --result on a closed or skipped phase 3: {run_file, phase, state, line}
 #     with state "recorded", the row unchanged and no mirror
 #   ran: {run_file, ran: [{name, head}]}
 #   grade: {run_file, grade}
-#   next: {run_file, closed: {phase, line, mirror}, opened: {phase, line, mirror}};
+#   next: {run_file, closed: {phase, line, mirror}, opened: {phase, line, mirror, read}};
 #     closed is null where no phase was open
 #   timing: {run_file, start_to_pr, pr_to_gate, phases{}, row}; a skipped phase
 #     reads `skipped` and a phase with no range `unverified`
@@ -188,17 +191,21 @@
 #     commits between the recorded head and <sha>
 #   gate summary: {clean, head, held_by[], criteria_recorded, unmet_criteria[],
 #     unmet_criteria_line (`unverified: ...` where no `## Criteria` was read),
-#     clean_gate_held_by_line}, `gate clean`'s evaluation (exit 0 clean, 1 held)
-#     of the head `read-pr <pr>` returns and the final `ci-wait` answer saved as
-#     `ci-wait.json` beside the Run file; the merge summary's `Unmet criteria`
-#     and `Clean gate held by` lines are its two `_line` fields. It refuses,
-#     naming the step to run, with exit 2 (no verdict) where that answer or
-#     the head is absent.
+#     clean_gate_held_by_line, closing_line}, `gate clean`'s evaluation (exit 0
+#     clean, 1 held) of the head `read-pr <pr>` returns and the `ci-wait.json`
+#     `ci-wait --save` wrote beside the Run file; the merge summary's `Unmet
+#     criteria` and `Clean gate held by` lines are its two `_line` fields, the
+#     unattended hand-back's last line its `closing_line`. It refuses, naming
+#     the step to run, with exit 2 and {error, closing_line} where that answer
+#     or the head is absent.
 #   close 5 refuses while a `## Criteria` entry has no `Criterion <n>:` line or
 #     its last line is a `not met` whose reason is a placeholder (pending, todo,
 #     tbd, later, wip, open or unknown): one that settles later is written
 #     `not met: <what is outstanding and the step that settles it>`
-#   gate clean: {clean, held_by[]}; clean means the current gate passed or deferred to CI every
+#   gate clean: {clean, held_by[]}; clean means the main checkout's profile says
+#     `Merge: on-clean-gate` or the last Lane: line reads inline (else it holds
+#     `merge policy: ...`), phase 4 is closed, not skipped, with the self-review
+#     record close 4 reads, the current gate passed or deferred to CI every
 #     check, every profile CI leg succeeded on head or, where No-checks legal:
 #     says yes and no local gate deferred to CI, ran no check there,
 #     verifications passed at a covered head or were
@@ -213,16 +220,18 @@
 #     not-reviewed or not-landed primary, or one that spent its Cap: (dispositioned Round
 #     lines numbered 1 through Cap) and stopped at cap, may be covered by a
 #     fallback that stopped so, and a fallback is owed its own stop only after
-#     such a primary. Other cap,
-#     small lane and auto-once stops, a deferred gate beside a non-green check
-#     outside Legs: or beside no check at all, nonblank Override evidence, tracker drafts beside the
-#     Run file (excluding .base.md), and a last `Stop: self-review: cap`
+#     such a primary. Other cap, small lane, auto-once and no reviewed
+#     commit stops, a deferred gate beside a non-green check outside Legs:
+#     or beside no check at all, nonblank Override evidence, tracker drafts
+#     beside the Run file (excluding .base.md), and a last `Stop: self-review: cap`
 #     where no reviewer stopped on tree unchanged at a covered head with a
 #     dispositioned Round hold the gate; a last `cap at <S>` is also lifted by
 #     a reviewer whose last stop is stamped at <S> or a descendant. So does
 #     each `## Criteria` entry that is not met or has no `Criterion <n>:`
 #     line, a numbered issue's criteria where the Run file has no `## Criteria`
-#     (an issue it cannot read exits 2), and a reviewer with a Round whose text opens `re-raised declined: `
+#     (an issue it cannot read exits 2), each `Cut: <label>: did not complete`
+#     line under `## Subagents` (`review did not complete: <label>, stopped
+#     twice at the subagent time limit`), and a reviewer with a Round whose text opens `re-raised declined: `
 #     stopping on tree unchanged: it stops on cap, which that round also keeps
 #     from owing a fallback. An ordinary deviation, a Ship-defect line or a
 #     defect draft does not hold it: a defect that breaks a gating step fails
@@ -257,8 +266,12 @@ verb=$1; shift
 # their pieces depend on each other: helpers, then the gates, then the verbs.
 # shellcheck source=lib/run-file-items.sh
 source "$SHIP_SCRIPTS/lib/run-file-items.sh"
+# shellcheck source=lib/run-file-verifs.sh
+source "$SHIP_SCRIPTS/lib/run-file-verifs.sh"
 # shellcheck source=lib/run-file-criteria.sh
 source "$SHIP_SCRIPTS/lib/run-file-criteria.sh"
+# shellcheck source=lib/run-file-readers.sh
+source "$SHIP_SCRIPTS/lib/run-file-readers.sh"
 # shellcheck source=lib/run-file-phase-gates.sh
 source "$SHIP_SCRIPTS/lib/run-file-phase-gates.sh"
 # shellcheck source=lib/run-file-clean-gate.sh

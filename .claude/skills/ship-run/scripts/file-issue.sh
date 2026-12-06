@@ -73,7 +73,7 @@ if [ -z "$repo" ] && [ -z "$outside" ] \
     || ship_tooling "cannot read the find against the paths this branch changed"
   if [ "$in_diff" != "[]" ]; then
     msg=$(jq -r 'join(", ") | "the find cites a path this PR already changes: \(.); fix it in this PR or pass --outside-scope \"<reason>\""' <<<"$in_diff")
-    jq -n --arg e "$msg" --argjson d "$in_diff" '{error: $e, in_diff: $d}'
+    jq -cn --arg e "$msg" --argjson d "$in_diff" '{error: $e, in_diff: $d}'
     printf '%s\n' "$msg" >&2
     exit 1
   fi
@@ -84,9 +84,9 @@ ship_load_host "$repo"
 open=$(host_issues_open) || ship_fail "cannot list open issues"
 candidates=$(ship_title_candidates "$title" "$open" "$exclude") || ship_fail "candidate check failed"
 if [ "$candidates" != "[]" ]; then
-  jq -n --argjson c "$candidates" '{filed: false, candidates: $c}'
+  jq -cn --argjson c "$candidates" '{filed: false, candidates: $c}'
   exit 0
 fi
 
 out=$(host_issue_create "$title" "$file" "$label") || ship_fail "issue create failed"
-jq --arg o "$outside" '{filed: true} + . + (if $o == "" then {} else {outside_scope: $o} end)' <<<"$out"
+jq -c --arg o "$outside" '{filed: true} + . + (if $o == "" then {} else {outside_scope: $o} end)' <<<"$out"

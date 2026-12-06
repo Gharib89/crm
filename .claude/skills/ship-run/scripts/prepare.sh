@@ -3,8 +3,8 @@
 # through `tooling --install`, then the profile's `## Cloud lane` `Bootstrap:`,
 # in that order. The sandbox decides preparation and the lane decides admission,
 # so this runs in every run inside a cloud sandbox, attended or unattended; the
-# sandbox marks itself with CLAUDE_CODE_REMOTE=true. `--unattended` runs it off
-# the sandbox too, so a local `ship --unattended` reproduces a fire. Outside
+# runtime marks the sandbox (ship_cloud_sandbox). `--unattended` runs it off
+# the sandbox too, so a local `/ship-run --unattended` reproduces a fire. Outside
 # both it is a no-op, so an attended run on a workstation is unchanged. The
 # bootstrap runs from the checkout root whatever directory the run is in.
 #
@@ -31,11 +31,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-sandbox=false; [ "${CLAUDE_CODE_REMOTE:-}" = true ] && sandbox=true
+sandbox=false; ship_cloud_sandbox && sandbox=true
 steps='[]'; missing='[]'; failed=null
 
 emit() {
-  jq -n --argjson sb "$sandbox" --argjson st "$steps" --argjson m "$missing" --argjson f "$failed" \
+  jq -cn --argjson sb "$sandbox" --argjson st "$steps" --argjson m "$missing" --argjson f "$failed" \
     '{sandbox: $sb, steps: $st, missing: $m, failed: $f, ok: ($f == null)}'
   [ "$failed" = null ] || exit 1
   exit 0
@@ -57,7 +57,7 @@ step tooling ran
 
 bootstrap=""
 root=$(git rev-parse --show-toplevel 2>/dev/null) && profile=$(ship_profile_path) && [ -f "$profile" ] \
-  && bootstrap=$(awk '/^## /{f = ($0 ~ /^## Cloud lane[ \t\r]*$/)} f && /^Bootstrap:/{sub(/^Bootstrap:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); gsub(/`/, ""); print; exit}' "$profile")
+  && bootstrap=$(ship_profile_line "Cloud lane" Bootstrap "$profile" | tr -d '`')
 case $bootstrap in
   ""|None.) step bootstrap skipped; emit ;;
 esac

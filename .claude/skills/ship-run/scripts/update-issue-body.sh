@@ -73,6 +73,6 @@ fi
 printf '%s\n' "$out" > "$new"
 answer=$(host_issue_set_body "$issue" "$new") || ship_fail "issue body update failed" "$answer"
 sections=$(ship_body_headings "$(cat "$new")")
-jq -n --argjson i "$issue" --arg s "$section" --argjson r "$replaced" --argjson c "$created" --arg h "$sections" \
+jq -cn --argjson i "$issue" --arg s "$section" --argjson r "$replaced" --argjson c "$created" --arg h "$sections" \
   '{issue: $i, section: $s, replaced: $r, created: $c,
     sections: ($h | split("\n") | map(select(. != "")))}'

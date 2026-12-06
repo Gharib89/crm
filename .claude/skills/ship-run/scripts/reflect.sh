@@ -28,4 +28,4 @@ if [ "$found" -eq 1 ]; then
   host_issue_comment "$n" "$marked" >/dev/null || ship_fail "comment on issue #$n failed"
   posted=true
 fi
-jq -n --argjson n "$n" --argjson pr "$pr" --arg u "$url" --argjson p "$posted" '{issue: $n, pr: $pr, url: $u, posted: $p}'
+jq -cn --argjson n "$n" --argjson pr "$pr" --arg u "$url" --argjson p "$posted" '{issue: $n, pr: $pr, url: $u, posted: $p}'

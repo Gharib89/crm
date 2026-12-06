@@ -8,9 +8,9 @@
 # comment instead of threading under the finding.
 #
 # The POST goes direct rather than through `invoke`, whose azx retry would post
-# a second identical disposition when a slow success is read as a failure. Per
-# this adapter's rule, a failed create re-reads the thread for the comment that
-# success left, and only then posts again.
+# a second identical disposition when a slow success is read as a failure. A
+# failed POST goes through `_ado_create_verify`: the thread is re-read for the
+# comment that success left, and no second POST goes out.
 host_pr_reply_thread() { # <pr> <thread-id> <body-file>
   local pr=$1 thread=$2 file=$3 f root me
   me=$(host_identity) || return 1
@@ -20,32 +20,24 @@ host_pr_reply_thread() { # <pr> <thread-id> <body-file>
   f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
   jq -n --rawfile b "$file" --argjson p "$root" '{parentCommentId: $p, content: $b, commentType: 1}' > "$f"
   _post_reply() {
-    az devops invoke "${ORG[@]}" --http-method POST --area git --resource pullRequestThreadComments \
-      --api-version 7.1 --route-parameters project="$SHIP_PROJECT" repositoryId="$SHIP_REPO" \
-      pullRequestId="$pr" threadId="$thread" --in-file "$f" -o json >/dev/null
+    AZW_TRIES=1 _quiet invokew POST git pullRequestThreadComments 7.1 --route-parameters project="$SHIP_PROJECT" repositoryId="$SHIP_REPO" \
+      pullRequestId="$pr" threadId="$thread" --in-file "$f"
   }
-  # Exit 0 the reply is there, 1 the thread carries no such child, 2 the thread
-  # could not be read. An unknown is not an absence, so only a successful read
-  # licenses a second POST. The match is keyed to parentCommentId and to this
-  # identity: a disposition quoting the finding verbatim would otherwise match
-  # the root comment, and someone else's identical text would stand in for a
-  # reply this run left unposted.
-  _reply_landed() {
-    local raw; raw=$(_thread_raw "$pr" "$thread") || return 2
-    jq -e --argjson p "$root" --arg me "$me" --rawfile b "$file" \
-      '[.comments[] | select(.parentCommentId == $p and .content == $b
-                 and (if (.author.uniqueName // "") != "" then .author.uniqueName else .author.displayName end) == $me)]
-       | length > 0' >/dev/null <<<"$raw"
+  # Prints a row when the thread carries this identity's reply, nothing when it
+  # does not, and fails when the thread cannot be read. The match is keyed to
+  # parentCommentId and to this identity: a disposition quoting the finding
+  # verbatim would otherwise match the root comment, and someone else's
+  # identical text would stand in for a reply this run left unposted.
+  _reply_find() {
+    local raw; raw=$(_thread_raw "$pr" "$thread") || return 1
+    jq -e '.comments | type == "array"' <<<"$raw" >/dev/null || return 1  # a read that answered nothing is no verdict
+    jq --argjson p "$root" --arg me "$me" --rawfile b "$file" \
+      "$SHIP_LOGIN_NORM"'[.comments[] | select(.parentCommentId == $p and .content == $b
+                 and ((if (.author.uniqueName // "") != "" then .author.uniqueName else .author.displayName end) // "" | norm) == ($me | norm))]
+       | last | select(. != null) | {id}' <<<"$raw"
   }
-  if ! _post_reply; then
-    sleep 2
-    _reply_landed; local landed=$?
-    case $landed in
-      0) ;;                            # the reply is there: the lost response was a success
-      1) _post_reply || return 1 ;;    # a read that found none: post again
-      *) return 1 ;;                   # 2, or a jq error: unknown, so report no reply
-    esac
-  fi
+  local st
+  st=$(_ado_create_verify _post_reply _reply_find) || { printf '%s\n' "$st"; return 1; }
   jq -n --arg u "$(_pr_url "$pr")" --arg t "$thread" '{replied: true, url: ($u + "?discussionId=" + $t)}'
 }
 host_pr_resolve_thread() { # <pr> <thread-id>
@@ -62,17 +54,30 @@ host_pr_resolve_thread() { # <pr> <thread-id>
 # the call carries the run's credential itself: the PAT as Basic auth where one
 # is set, else an Azure DevOps token from `az login`. The headers ride in a
 # file, read from the environment by jq, so the PAT is never on an argv `ps` shows.
-host_pr_merge() { # <pr> <subject> <head>
-  local f h auth=(--resource 499b84ac-1321-427f-aa17-267ca6975798)
-  f=$(mktemp); h=$(mktemp); trap 'rm -f "$f" "$h"; trap - RETURN' RETURN
-  jq -n --arg m "$2" --arg h "$3" '{status: "completed", lastMergeSourceCommit: {commitId: $h},
-    completionOptions: {mergeStrategy: "squash", deleteSourceBranch: true, transitionWorkItems: true, mergeCommitMessage: $m}}' > "$f"
+# <runner> <pr> <json-file>: the PATCH both the merge and the title and body
+# writes send. A title or description handed to `az repos pr update` as an
+# argument is read from a file where it starts with `@`, so those travel in the
+# request body, as the thread writes do.
+#
+# Called from functions that hold a RETURN trap for their own file, so it takes
+# an explicit `rm -f` for its header file: a RETURN trap set here would replace
+# the caller's (docs/contributing/standards/shell.md, "Every mktemp is paired").
+_pr_patch() {
+  local run=$1 h rc auth=(--resource 499b84ac-1321-427f-aa17-267ca6975798)
+  h=$(mktemp) # mktemp-checked: under the caller's RETURN trap; the rm -f below is its one exit
   jq -n '{"Content-Type": "application/json"} + (env.AZURE_DEVOPS_EXT_PAT // "" |
     if . == "" then {} else {Authorization: ("Basic " + (":" + . | @base64))} end)' > "$h"
   [ -z "${AZURE_DEVOPS_EXT_PAT:-}" ] || auth=(--skip-authorization-header)
-  azx rest --method patch --body "@$f" --headers "@$h" "${auth[@]}" --url "$(jq -rn --arg o "$SHIP_ORG_URL" \
-    --arg p "$SHIP_PROJECT" --arg r "$SHIP_REPO" --arg n "$1" \
-    '"\($o)/\($p | @uri)/_apis/git/repositories/\($r | @uri)/pullRequests/\($n)?api-version=7.1"')" >/dev/null
+  _quiet "$run" rest --method patch --body "@$3" --headers "@$h" "${auth[@]}" --url "$(jq -rn --arg o "$SHIP_ORG_URL" \
+    --arg p "$SHIP_PROJECT" --arg r "$SHIP_REPO" --arg n "$2" \
+    '"\($o)/\($p | @uri)/_apis/git/repositories/\($r | @uri)/pullRequests/\($n)?api-version=7.1"')"
+  rc=$?; rm -f "$h"; return "$rc"
+}
+host_pr_merge() { # <pr> <subject> <head>
+  local f; f=$(mktemp); trap 'rm -f "$f"; trap - RETURN' RETURN
+  jq -n --arg m "$2" --arg h "$3" '{status: "completed", lastMergeSourceCommit: {commitId: $h},
+    completionOptions: {mergeStrategy: "squash", deleteSourceBranch: true, transitionWorkItems: true, mergeCommitMessage: $m}}' > "$f"
+  _pr_patch azx "$1" "$f"
 }
 host_prs_open() {
   azx repos pr list "${PRJ[@]}" --repository "$SHIP_REPO" --status active --top 100 \

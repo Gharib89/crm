@@ -16,14 +16,18 @@
 #   lib/core.sh     exit shapes, grades, argument handling, labels
 #   lib/repo.sh     branch convention, checkout, worktree and base-ref reads
 #   lib/host.sh     the host adapter interface
+#   lib/host-pr.sh  the host adapter interface, the pull request entries
 #   lib/target.sh   --repo targeting
 #   lib/skills.sh   skill frontmatter and the composed-skill pin check
+#   lib/runtime.sh  the runtime map: the agent runtime and its folders and markers
 #   lib/body.sh     issue and PR body text, fence-aware rewrites, body checks
 #   lib/outline.sh  the Change outline check: changed paths the body names
 #   lib/jq.sh       the id list and the jq programs the review mechanics embed
+#   lib/section.sh  the one reader of a profile or Run-file `## ` section
 #   lib/profile.sh  the ship profile's path and lines
 #   lib/poll.sh     a poll loop's host read, cursor, stale head, reviewer rows
 #   lib/review.sh   derived reviewer rules, stale-base and PR-state reasons, brief
+#   lib/review-grammar.sh  the jq defs close 7 and the clean gate read Round and Stop lines with
 # Host detection and loading (ship_load_host) and SHIP_AWK_FENCE stay here: the
 # contract gate holds each to this one file.
 #
@@ -42,8 +46,12 @@ source "$SHIP_SCRIPTS/lib/core.sh"
 source "$SHIP_SCRIPTS/lib/repo.sh"
 # shellcheck source=lib/host.sh
 source "$SHIP_SCRIPTS/lib/host.sh"
+# shellcheck source=lib/host-pr.sh
+source "$SHIP_SCRIPTS/lib/host-pr.sh"
 # shellcheck source=lib/target.sh
 source "$SHIP_SCRIPTS/lib/target.sh"
+# shellcheck source=lib/runtime.sh
+source "$SHIP_SCRIPTS/lib/runtime.sh"
 # shellcheck source=lib/skills.sh
 source "$SHIP_SCRIPTS/lib/skills.sh"
 # shellcheck source=lib/body.sh
@@ -52,15 +60,19 @@ source "$SHIP_SCRIPTS/lib/body.sh"
 source "$SHIP_SCRIPTS/lib/outline.sh"
 # shellcheck source=lib/jq.sh
 source "$SHIP_SCRIPTS/lib/jq.sh"
+# shellcheck source=lib/section.sh
+source "$SHIP_SCRIPTS/lib/section.sh"
 # shellcheck source=lib/profile.sh
 source "$SHIP_SCRIPTS/lib/profile.sh"
 # shellcheck source=lib/poll.sh
 source "$SHIP_SCRIPTS/lib/poll.sh"
 # shellcheck source=lib/review.sh
 source "$SHIP_SCRIPTS/lib/review.sh"
+# shellcheck source=lib/review-grammar.sh
+source "$SHIP_SCRIPTS/lib/review-grammar.sh"
 
 # Host detection from the origin remote. Sets SHIP_HOST and the host's
-# identifiers; no --host flag and no env var, because every Bash call is a fresh
+# identifiers; no --host flag and no env var, because every shell call is a fresh
 # shell and a per-call flag is one more thing prose can get wrong.
 ship_detect_host() {
   local url

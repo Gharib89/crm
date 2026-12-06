@@ -23,7 +23,7 @@ body=$(ship_mark "$body"; printf x); body=${body%x}
 if ! answer=$(host_issue_comment "$n" "$body"); then
   # ship_fail exits, so it runs in the subshell and its verdict is extended.
   verdict=$(ship_fail "comment on issue #$n failed" "$answer")
-  jq --argjson n "$n" '{issue: $n, posted: false} + .' <<<"$verdict"
+  jq -c --argjson n "$n" '{issue: $n, posted: false} + .' <<<"$verdict"
   exit 1
 fi
-jq -n --argjson n "$n" '{issue: $n, posted: true}'
+jq -cn --argjson n "$n" '{issue: $n, posted: true}'

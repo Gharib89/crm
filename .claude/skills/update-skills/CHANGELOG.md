@@ -7,6 +7,51 @@ released version. See
 
 <!-- version list -->
 
+## v0.18.0 (2026-12-05)
+
+### Features
+
+- **ship-run**: A Codex run's record root is writable under the sandbox, and preflight refuses when
+  it is not ([#1560](https://github.com/Gharib89/skills/pull/1560),
+  [`7b2a61a`](https://github.com/Gharib89/skills/commit/7b2a61a2645b8fca3506d7bd7084af9d90454288))
+
+
+## v0.17.0 (2026-12-04)
+
+### Features
+
+- **setup-skills**: Consumer repos install ship for Codex and get its merge-form guard hook
+  ([#1551](https://github.com/Gharib89/skills/pull/1551),
+  [`8f8461f`](https://github.com/Gharib89/skills/commit/8f8461ff1b553d886f90f26fa80f7a02a3dbad17))
+
+
+## v0.16.0 (2026-12-02)
+
+### Features
+
+- **ship-run**: Preserve unsaved work during cleanup
+  ([#1501](https://github.com/Gharib89/skills/pull/1501),
+  [`e205fa6`](https://github.com/Gharib89/skills/commit/e205fa638a836944a4b2f352ffa4a176bccfa2eb))
+
+
+## v0.15.1 (2026-11-30)
+
+### Bug Fixes
+
+- **update-skills**: Grade a moved setup-project pin as breaking
+  ([#1477](https://github.com/Gharib89/skills/pull/1477),
+  [`6ddd39d`](https://github.com/Gharib89/skills/commit/6ddd39d1df4d4adbe74295d55fad1c84efc022b7))
+
+
+## v0.15.0 (2026-11-28)
+
+### Features
+
+- **update-skills**: Heads takes --skip-source, and a Ship run on the drift issue skips
+  heygen-com/hyperframes ([#1435](https://github.com/Gharib89/skills/pull/1435),
+  [`71c0497`](https://github.com/Gharib89/skills/commit/71c049725c36b1777bd7e2843ff39764fc9862b9))
+
+
 ## v0.14.0 (2026-11-24)
 
 ### Features

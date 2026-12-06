@@ -9,8 +9,9 @@
 # The diff is `git diff -U0` of the working tree against the base, plus every
 # untracked file as a pure addition, so committed, staged and uncommitted work
 # are all in it and a move into a file git has not been told about is still a
-# move. `.claude/skills/` is left out whole: it is a skill's installed copy, the
-# same text as its source, so a drop there is the source's drop reported twice.
+# move. Every runtime's project skill folder (ship_skill_dirs) is left out
+# whole: it holds a skill's installed copy, the same text as its source, so a
+# drop there is the source's drop reported twice.
 # The base is the merge base of HEAD and origin/HEAD, or the commit --base names.
 #
 # A removed line is matched when some added line anywhere in the diff, in any
@@ -62,10 +63,13 @@ base=$(git rev-parse --verify -q "$ref^{commit}") || ship_tooling "$ref is not a
 # pairs a rename would change the headers read below, and a rename is a delete
 # plus an add here, the add being what matches the delete.
 diffopts=(-c core.quotepath=off diff --no-color --no-ext-diff --no-renames -U0 --src-prefix=a/ --dst-prefix=b/)
-stream=$(git "${diffopts[@]}" "$base" -- . ':(exclude).claude/skills') || ship_tooling "cannot diff against $base"
+excludes=()
+while IFS= read -r d; do excludes+=(":(exclude)$d"); done < <(ship_skill_dirs)
+stream=$(git "${diffopts[@]}" "$base" -- . "${excludes[@]}") || ship_tooling "cannot diff against $base"
 untracked=$(git ls-files --others --exclude-standard) || ship_tooling "cannot list untracked files"
 while IFS= read -r f; do
-  case $f in "" | .claude/skills/*) continue ;; esac
+  [ -n "$f" ] || continue
+  ship_skill_copy_dir "$f" >/dev/null && continue
   # --no-index exits 1 when the files differ, which an untracked file always does.
   one=$(git "${diffopts[@]}" --no-index -- /dev/null "$f"); st=$?
   [ "$st" -le 1 ] || ship_tooling "cannot diff untracked file $f"
@@ -123,7 +127,7 @@ records=$(printf '%s\n' "$stream" | awk -v min="$DROPPED_MIN" '
     flush()
   }') || ship_tooling "cannot read the diff"
 
-printf '%s\n' "$records" | jq -Rn --arg base "$base" '
+printf '%s\n' "$records" | jq -cRn --arg base "$base" '
   reduce (inputs | select(length > 0)) as $l ({blocks: []};
     if $l[0:2] == "B\t" then
       ($l[2:] | split("\t")) as $f

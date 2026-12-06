@@ -47,8 +47,8 @@
 #     neither from the source repo nor composed, re-added at that same ref.
 #     The skills CLI's version 1 to 2 lock migration writes that empty hash for
 #     every entry it did not just install (it re-hashes `.agents/skills/`, which
-#     a `--agent claude-code` install never creates); a re-add at the locked ref
-#     fills it and moves no version.
+#     a Claude-only install made before the link existed never created); a
+#     re-add at the locked ref fills it and moves no version.
 # exit: 0 · 1 an unreadable lock, heads file, old ref or retired-terms row · 2 usage
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../ship-run/scripts/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
@@ -111,7 +111,8 @@ gate=local-gate
 [ -f "$root/docs/agents/harness.md" ] && gate=local-gate-harness
 for pair in pull_request_template.md:pr-template reviewers:reviewer-scaffolding "$gate.sh:$gate" \
   coding-standards.md:coding-standards dimension-labels.md:dimension-labels issue-tracker-ado.md:ado-tracker-doc \
-  ship-block.md:ship-block cloud-ship-bootstrap.sh:cloud-bootstrap; do
+  ship-block.md:ship-block cloud-ship-bootstrap.sh:cloud-bootstrap codex-hooks.json:codex-hook \
+  codex-config.toml:codex-config; do
   t=${pair%%:*} p=$skills/setup-skills/${pair%%:*}
   [ "$(old_blobs "$p")" = "$(new_blobs "$p")" ] && continue
   sections=$(jq -c --arg s "${pair#*:}" --arg t "$t" '. + [{section: $s, template: $t}]' <<<"$sections")
@@ -119,7 +120,7 @@ done
 
 jq -n --arg old "$old" --argjson composed "$(us_composed "$root")" --argjson lock "$lock" --argjson oldlock "$oldlock" \
   --argjson heads "$heads" --argjson versions "$versions" --argjson sections "$sections" --argjson retired "$retired" "$us_source_repo"'
-  def install($src; $ref; $s): "npx skills@1.8.1 add \($src)#\($ref) --skill \($s) --agent claude-code -y </dev/null";
+  def install($src; $ref; $s): "npx skills@1.8.1 add \($src)#\($ref) --skill \($s) --agent claude-code codex -y </dev/null";
   ($composed | map(.skill)) as $names
   | {mode: (if $lock.skills["ship-run"].source? == "." then "source" else "consumer" end),
      old: $old,

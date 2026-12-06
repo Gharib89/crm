@@ -7,6 +7,15 @@ released version. See
 
 <!-- version list -->
 
+## v0.16.1 (2026-12-03)
+
+### Bug Fixes
+
+- **setup-harness**: Name the cloud setup's two prek rows and give step 4 a command per install
+  route ([#1505](https://github.com/Gharib89/skills/pull/1505),
+  [`9e6d2a8`](https://github.com/Gharib89/skills/commit/9e6d2a8bd268ff2c330ca26b2ea187ba4d9a6134))
+
+
 ## v0.16.0 (2026-11-13)
 
 ### Features
