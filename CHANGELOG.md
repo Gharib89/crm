@@ -9,6 +9,20 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.129.6 (2026-12-22)
+
+### Bug Fixes
+
+- Cap tree-sitter-c-sharp below 0.25, which misreads C# deconstruction
+  ([#1423](https://github.com/Gharib89/crm/pull/1423),
+  [`0c00625`](https://github.com/Gharib89/crm/commit/0c006257c5f22309fb116e8bdfc20fa45d912c64))
+
+### Chores
+
+- **skills**: Refresh derived skills ([#1420](https://github.com/Gharib89/crm/pull/1420),
+  [`db11a86`](https://github.com/Gharib89/crm/commit/db11a863c5a93ef4bc347eafa8ae5212a409e352))
+
+
 ## v1.129.5 (2026-11-27)
 
 ### Bug Fixes

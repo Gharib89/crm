@@ -28,7 +28,9 @@ The why behind each requirement, which the code cannot show:
   Python 3.13 on Linux, Windows and macOS. tree-sitter is capped
   below 0.26 because 0.26.0 segfaults the JavaScript binding intermittently
   (#1151); lift the cap only after a repeated ``_plan_global_context`` probe on
-  the newer release runs clean.
+  the newer release runs clean. tree-sitter-c-sharp is capped below 0.25, whose
+  new deconstruction syntax hides local variables from
+  crm/core/inventory_plugin_source.py; #1422 lifts the cap.
 - dnfile reads the .NET metadata tables of a registered plug-in assembly
   (``crm inventory assess``, rule plugin-binary-sdk-net462), imported lazily in
   crm/core/inventory_assembly.py.
@@ -48,7 +50,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="crm",
-    version="1.129.5",
+    version="1.129.6",
     description=(
         "Stateful CLI harness for Microsoft Dynamics 365 Customer Engagement — on-prem "
         "v9.x (NTLM) or Dataverse online (OAuth), over the Web API"
@@ -86,7 +88,7 @@ setup(
         "defusedxml>=0.7",
         "tree-sitter>=0.25,<0.26",
         "tree-sitter-javascript>=0.25",
-        "tree-sitter-c-sharp>=0.23",
+        "tree-sitter-c-sharp>=0.23,<0.25",
         "dnfile>=0.18",
     ],
     extras_require={
