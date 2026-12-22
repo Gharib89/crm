@@ -16,10 +16,10 @@ finds the drift issue this PR closes; steps 6 and 8 run unchanged. Per row:
    a `drift` row's `pin` or an `others` row's `old_ref`, the files under the
    skill's folder with their patches.
 2. A `drift` row: re-add the skill at `#<head>` on its install line and move
-   the pin on the `composes` line naming it (`skills/ship-run/SKILL.md` or
-   `skills/setup-skills/SKILL.md`, the composing skill). An `others` row: run
-   its `install` line. Either row: move the sha on every printed install line
-   under `skills/` that installs it, splitting a line whose skills' pins part.
+   the pin on the `composes` line naming it, in the composing skill's
+   `skills/<name>/SKILL.md`. An `others` row: run its `install` line. Either
+   row: move the sha on every printed install line under `skills/` that
+   installs it, splitting a line whose skills' pins part.
 3. Judge the upstream diff for a **break**: for a `drift` row, a change breaking
    a reliance of the composing skill's prose on it; for an `others` row, a
    change to or removal of something this repo's own files (`skills/`, `docs/`,
@@ -97,4 +97,4 @@ writes it to the Run file's deviations log, which lands in the merge summary:
 | Step asks | The run records |
 |---|---|
 | Step 6, re-running `/setup-skills`, which interviews | not re-run; `setup-skills needed: <section or profile reason>` per item |
-| Step 3, an `unreachable` row | `drift not checked: <skill>: <error>` |
+| Step 3, an `unreachable` or `deleted` row | step 8's line for it |

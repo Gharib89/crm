@@ -8,8 +8,9 @@
 call_start=$(date +%s)
 [ -n "$start" ] || { start=$call_start; deadline=$((start + timeout)); }
 readf=$(mktemp); SHIP_HTTP_STATUS_FILE=$(mktemp)
-trap 'rm -f "$readf" "$SHIP_HTTP_STATUS_FILE"' EXIT
-fails=0; lost=""; ans=""; sha=""; mergeable=unknown; me=""; key=on_head
+SHIP_PASS_DIR=$(mktemp -d)
+trap 'rm -f "$readf" "$SHIP_HTTP_STATUS_FILE"; rm -rf "$SHIP_PASS_DIR"' EXIT
+fails=0; lost=""; ans=""; sha=""; mergeable=unknown; me=""; ungraded=""; key=on_head
 
 # What a pending answer reports when it is cut short before a read.
 blank() {
@@ -100,11 +101,13 @@ pend() {
 # Sleep one interval, but never past the call cap: at the cap the call answers
 # pending instead of sleeping on. A nap that sleeps out the cap pends as it
 # wakes, with the pass it holds, since the next pass's first read would pend
-# on a spent cap with nothing read.
+# on a spent cap with nothing read. Every further pass starts here, so this
+# drops the collections the last one kept (`ship_pass_read`).
 nap() {
   local left=$((SHIP_CALL_CAP - ($(date +%s) - call_start)))
   [ "$left" -gt 0 ] || pend
   if [ "$interval" -lt "$left" ]; then sleep "$interval"; else sleep "$left"; pend; fi
+  [ -z "$SHIP_PASS_DIR" ] || rm -f "$SHIP_PASS_DIR"/*
 }
 # A read got no answer: the third in a row, or one past the window's deadline,
 # is exit 2 naming it; otherwise the loop reads again after a nap.
@@ -117,8 +120,9 @@ miss() {
 }
 
 # The host's own word for when this reviewer was last asked, so a caller that
-# lost the `requested_at` of its request does not have to guess one. Only an
-# instant in the one UTC spelling the landing rule compares as a string is taken.
+# lost its request's `requested_at`, or holds one off a local clock, need not
+# pass it. Only an instant in the one UTC spelling the landing rule compares as a
+# string is taken.
 if $need_since; then
   if rq host_pr_requested_at "$pr" "$await" ${phrase:+"$phrase"}; then since=$ans; else since=""; fi
   case $since in
@@ -133,6 +137,8 @@ fi
 if $brief; then
   rq host_identity || ship_tooling "cannot read the host identity; --brief cannot drop the run's own rows"
   me=$ans
+  # The brief drops each thread's `writer`, so its threads read asks for no grade.
+  ungraded=ungraded
 fi
 
 # The ceiling bounds what a run may add to its request, so it counts from the
@@ -177,7 +183,7 @@ while :; do
   # Ship's grade (`SHIP_SUBSTANTIVE`), before the landing rule, the refusal
   # rule or the brief reads a row.
   reviews=$(jq -c "$SHIP_SUBSTANTIVE" <<<"$reviews") || ship_tooling "cannot grade reviews"
-  if rq host_pr_threads "$pr"; then threads=$ans; else threads='"unavailable"'; fi
+  if rq host_pr_threads "$pr" ${ungraded:+"$ungraded"}; then threads=$ans; else threads='"unavailable"'; fi
   blocked=null
   if [ -n "$await" ]; then
     if rq host_pr_reviewer_blocked "$pr" "$await"; then blocked=$ans; else blocked=null; fi
@@ -227,7 +233,7 @@ while :; do
   fi
   done=false
   if [ "$mergeable" = conflict ]; then done=true
-  elif [ "$pending" -eq 0 ] && [ "$landed" = true ]; then done=true
+  elif { [ "$pending" -eq 0 ] || $ci_pending_ok; } && [ "$landed" = true ]; then done=true
   fi
   # A window that closed on the previous head answered nothing on this one.
   ! $stale || done=false

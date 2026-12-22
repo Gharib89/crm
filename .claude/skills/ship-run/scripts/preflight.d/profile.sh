@@ -31,24 +31,18 @@ else
   declared=$(ship_profile_line Host Host "$profile" | tr -d ' `')
   [ "$declared" = "$SHIP_HOST" ] || reasons+=("profile invalid: Host mismatch (profile says '${declared:-nothing}', remote is $SHIP_HOST)")
 
-  # The run-wide counts under `## Reviewers`, above its first `###` block: the
-  # phase-4 loop's bound and the minutes a subagent call may run (#1458). Each
-  # is optional so a profile without the line keeps running. A value that is
-  # not a count is refused rather than read as the default: a typo there would
-  # silently change how many rounds or minutes a run spends.
-  # reviewers_count <var> <label> <default> <unit> [<max>]: sets <var> to the
-  # count, or leaves it null and adds a reason.
+  # The run-wide counts under `## Reviewers`: the phase-4 loop's bound and the
+  # minutes a subagent call may run (#1458). A value that is not a count, or a
+  # profile that cannot be read, stops the run here, its field null.
+  # reviewers_count <var> <label>: sets <var> to the count, or leaves it null
+  # and adds a reason.
   reviewers_count() {
-    local line
-    line=$(ship_section Reviewers "$profile" | awk -v l="$2:" '/^### / { done = 1 }
-      !done && index($0, l) == 1 { v = substr($0, length(l) + 1); sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v); print "=" v; done = 1 }')
-    if [ -z "$line" ]; then printf -v "$1" '%s' "$3"
-    elif [[ ${line#=} =~ ^[1-9][0-9]*$ ]] && { [ -z "${5:-}" ] || { [ "${#line}" -le 4 ] && [ "${line#=}" -le "$5" ]; }; }; then printf -v "$1" '%s' "${line#=}"
-    else reasons+=("profile invalid: $2: ${line#=} is not a whole number of $4, 1 or more${5:+ and at most $5}"); fi
+    local answer
+    if answer=$(ship_reviewers_count "$2" "$profile"); then printf -v "$1" '%s' "$answer"
+    else reasons+=("profile invalid: $2: $answer"); fi
   }
-  reviewers_count self_review_cap "Self-review cap" 3 rounds
-  # At most 119: the background shell call that times it runs 120 minutes at most.
-  reviewers_count subagent_limit "Subagent limit" 30 minutes 119
+  reviewers_count self_review_cap "Self-review cap"
+  reviewers_count subagent_limit "Subagent limit"
 
   # The optional cloud-lane merge line, which `merge` reads as yes or no. Any
   # other word is refused rather than read as the default no: a typo there would
@@ -58,6 +52,14 @@ else
     '' | yes | no) ;;
     *) reasons+=("profile invalid: Sandbox merge: $line is not yes or no") ;;
   esac
+
+  # The `Disposable:` patterns `cleanup` refuses (#1624): refused here, before
+  # the merge, rather than as a kept worktree after it.
+  while IFS= read -r line; do
+    if ship_disposable_refused "$line"; then
+      reasons+=("profile invalid: Disposable pattern '$line'; write a directory name/ or dir/name/, or a basename glob")
+    fi
+  done < <(ship_disposable_patterns "$(cat "$profile")")
 
   # Who may rule on a merge-gate hold (#1562): the owner alone where the line is
   # absent, or the super agent as well. Any other word is refused rather than
@@ -99,6 +101,17 @@ else
     else
       echo "warning: could not read the copilot_code_review ruleset; $copilot_name Trigger: $copilot_trigger is unchecked" >&2
     fi
+  fi
+  # A reviewer a comment triggers refuses an account it is not connected to, and
+  # the host's recent comments already hold that refusal: one read, no request.
+  # No evidence, or a host that cannot answer, warns of nothing.
+  if [ "$(jq -r '[.[] | select(.unserved_reply != null)] | length' <<<"$rows" 2>/dev/null)" -gt 0 ] 2>/dev/null \
+     && recent=$(host_repo_recent_comments); then
+    while IFS= read -r row; do
+      needle=$(ship_reviewer_unserved "$recent" "$row" "$me")
+      [ -z "$needle" ] || reviewer_warnings+=("$(jq -r --arg me "$me" --arg n "$needle" \
+        '"\(.name): unserved for \($me), the reply to its latest request was the refusal \"\($n)\"; the round is skipped"' <<<"$row")")
+    done < <(jq -c '.[] | select(.unserved_reply != null)' <<<"$rows")
   fi
   reviewers=$(jq -c --arg n "$copilot_name" --arg r "$review_on_push" \
     'map({name, review_on_push: (if .name == $n and ($r == "true" or $r == "false") then ($r == "true") else null end)})' <<<"$rows")

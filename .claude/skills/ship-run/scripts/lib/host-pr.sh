@@ -9,27 +9,33 @@
 #                                           host's create first, opening a non-draft PR when the
 #                                           agent runs it as its own shell call (#1239). Reaches no
 #                                           host; may write a payload beside <body-file>.
-#   host_pr_get <pr>                     -> {number,url,title,body,head_sha,head_ref,base_ref,draft,state,mergeable,created_at}
+#   host_pr_get <pr>                     -> {number,url,title,body,head_sha,head_ref,base_ref,draft,state,mergeable,created_at,fork}
+#                                           fork: null for a head branch in this repo, else
+#                                           {repo, maintainer_edits}: the head's repo, and whether
+#                                           its owner lets maintainers push there (null on Azure
+#                                           DevOps, which has no such setting)
 #   host_pr_for_branch <branch>          -> {number,state,head_sha} of the newest PR whose head branch is <branch>, or null
 #   host_pr_checks <pr> <head_sha>       -> [{name,status}]
 #                                           status: pending | success | failure.
 #                                           A name can answer more than one row (on GitHub a
 #                                           check run and a commit status): it is green only
 #                                           when every row of it is success.
-#   host_check_job <pr> <head_sha> <name>-> {job_id,attempt,log_tail} the latest check of that
+#   host_check_job <pr> <head_sha> <name>-> {run_id,attempt,log_tail} the latest check of that
 #                                           name on the head, as the host's re-runnable job.
-#                                           attempt: how many times the job has run on this head,
-#                                           so 1 is not yet re-run. log_tail: the job log's last 40
-#                                           lines as one string, null where the log could not be
-#                                           read. A check that is no job (a commit status, a
-#                                           third-party app) or whose latest run did not fail
-#                                           answers job_id, attempt and log_tail all null. Non-zero where the host could not answer or
+#                                           run_id: the workflow run holding it. attempt: that
+#                                           run's attempt on this head, so 1 is not yet re-run.
+#                                           log_tail: the job log's last 40 lines as one string,
+#                                           null where the log could not be read. A check that is no
+#                                           job (a commit status, a third-party app) or whose latest
+#                                           run did not fail
+#                                           answers run_id, attempt and log_tail all null. Non-zero where the host could not answer or
 #                                           has no job to re-run; always non-zero on Azure DevOps,
 #                                           which has no re-run of a policy evaluation here.
 #                                           ci-wait --rerun-failed reports that as "unavailable".
-#   host_check_rerun <job_id>            (fails with {status}) re-runs that one job and its
-#                                           dependents; ci-wait calls it once per failing leg check
-#                                           whose attempt is 1. Always non-zero on Azure DevOps.
+#   host_check_rerun <run_id>            (fails with {status}) re-runs that workflow run's failed
+#                                           jobs and their dependents, refused while any job of the
+#                                           run is in progress; ci-wait calls it once per run whose
+#                                           attempt is 1. Always non-zero on Azure DevOps.
 #   host_pr_reviews <pr> <head_sha> [<full-ids-json>]
 #                                        -> {on_head:[REVIEW],all:[REVIEW],total}
 #                                           REVIEW = {id,login,state,commit_id,submitted_at,body}
@@ -53,7 +59,7 @@
 #                                           all: every round across heads, for poll-pr --since.
 #                                           submitted_at: one UTC spelling, or null for a vote, which
 #                                           the --since rule therefore cannot admit.
-#   host_pr_threads <pr>                 -> [{id,resolved,replied,ship_last,author,writer,path,body}]; non-zero
+#   host_pr_threads <pr> [ungraded]      -> [{id,resolved,replied,ship_last,author,writer,path,body}]; non-zero
 #                                           exit = unavailable. replied: this identity has a comment in
 #                                           the thread, which is how phase 7 skips a thread it already
 #                                           dispositioned in an earlier round.
@@ -65,7 +71,7 @@
 #                                           `replied` cannot serve: ship posts as its owner's identity.
 #                                           writer: the thread author's write grade, as
 #                                           host_issue_comments grades a comment (null on Azure
-#                                           DevOps).
+#                                           DevOps, and under `ungraded`).
 #                                           id: poll-pr --full names ids from here too, to read
 #                                           that thread's first comment whole under --brief.
 #                                           GitHub rows also carry comment_id, outdated and url,
@@ -164,6 +170,13 @@
 #                                           (fails with {status}; on Azure DevOps a read-back
 #                                           that itself failed adds detail: "unavailable")
 #                                           A reply inside the thread, leaving its status alone.
+#   host_pr_thread_create <pr> <head_sha> <path> <line> <body-file> -> {id,url}
+#                                           (fails with {status}) opens one review thread on
+#                                           <line> of <path> as <head_sha> has it; id is the
+#                                           thread id host_pr_threads answers, so a reply and a
+#                                           resolve reach it; Azure DevOps ignores
+#                                           <head_sha> and places it on the PR's
+#                                           current iteration
 #   host_pr_resolve_thread <pr> <thread> -> {resolved}
 #                                           A failure may print {resolved,detail}, resolved false,
 #                                           which resolve-thread reports as its error ("no such thread").
@@ -181,4 +194,4 @@
 #                                           that is not "not protected") is unknown, never none;
 #                                           the answer itself is always exit 0.
 #   host_prs_open                        -> [{number,title,head_ref,author,url,created_at}]
-#   host_issues_ready <label>            -> [{number,title,created_at}] oldest first, unassigned, not PRs
+#   host_issues_ready <label>            -> [{number,title,created_at,labels[]}] oldest first, unassigned, not PRs

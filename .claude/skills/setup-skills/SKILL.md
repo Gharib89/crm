@@ -3,7 +3,7 @@ name: setup-skills
 description: "Configure this repo for the Gharib89/skills engineering skills: draft its ship profile, local gate, PR template, coding-standards doc and reviewer scaffolding, and check the host tooling. Run once after /setup-matt-pocock-skills, before the first /ship-run."
 disable-model-invocation: true
 metadata:
-  version: 0.41.0
+  version: 0.53.0
   composes: mattpocock/skills#d81f3a183412e71a5b1e84ca21bc1a35eea03a60:triage
 ---
 
@@ -24,9 +24,9 @@ Check all three before exploring. On any failure print the exact command, then "
 
    ```sh
    mkdir -p .claude/skills .agents && { [ -e .agents/skills ] || ln -s ../.claude/skills .agents/skills; } && [ "$(readlink .agents/skills)" = ../.claude/skills ]
-   npx skills@1.8.1 add mattpocock/skills#58af1d77d729302e277e034758973e42561a63f8 --skill code-review --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#6634aff3416b6cd9cc6ac825ab68349096ff35eb --skill code-review --agent claude-code codex -y
    npx skills@1.8.1 add mattpocock/skills#a496f5513d4a4cf889bc48e189e579f4b0bdf6aa --skill codebase-design --agent claude-code codex -y
-   npx skills@1.8.1 add mattpocock/skills#f3fc5632f401156837ee3872f14fe33ccf1024ea --skill tdd --agent claude-code codex -y
+   npx skills@1.8.1 add mattpocock/skills#7dd7987c1ed67ba8703b93955830fc755546ec21 --skill tdd --agent claude-code codex -y
    npx skills@1.8.1 add mattpocock/skills#c55ee46073ed923f86ce59a5eb3b6d895095d1b7 --skill writing-for-agents --agent claude-code codex -y
    npx skills@1.8.1 add mattpocock/skills#d81f3a183412e71a5b1e84ca21bc1a35eea03a60 --skill triage --agent claude-code codex -y
    npx skills@1.8.1 add upstash/context7#9169e8b29fd744758e1fe2d3a2e826177b61b7a9 --skill find-docs --agent claude-code codex -y
@@ -69,7 +69,7 @@ Read the repo once, every section, before saying anything. The right-hand column
 | Section | Read | Settled by exploration? |
 |---|---|---|
 | Host | step 2 | yes |
-| Worktree | `Carry:` from `git status --ignored --short`, kept to small dotfiles (`.env*`, `*.local`); `Bootstrap:` `None.` unless a setup script exists that the local gate cannot own; optional `Disposable:` from the dependency and cache directories `git status --ignored --short` shows (`node_modules/`, `__pycache__/`) | yes, confirm the list |
+| Worktree | `Carry:` from `git status --ignored --short`, kept to small dotfiles (`.env*`, `*.local`); `Bootstrap:` `None.` unless a setup script exists that the local gate cannot own; optional `Disposable:` from the dependency and cache directories `git status --ignored --short` shows (`node_modules/`, nested `supabase/.temp/`) | yes, confirm the list |
 | Local gate | with a harness, the gate step 5 writes over the harness profile's `Location:`; otherwise `scripts/local-gate.sh`, else `.claude/skills/ship-run/scripts/local-gate.sh`, else `scripts/ship/local-gate.sh`; the lockfile fixes the runner (`package-lock.json` npm, `pnpm-lock.yaml` pnpm, `uv.lock` `uv run pytest`, `pyproject.toml` alone `pytest`); `Small node:` syntax follows the runner, and a docs-class line giving the path of the changed document | location yes; node syntax walked |
 | CI | `Legs:` every job of every workflow with a `pull_request` trigger (`.github/workflows/*.yml`; on ADO the pipelines named by build-validation policies); other workflows named in prose as non-PR; `No-checks legal: yes` iff any PR workflow carries a `paths:` filter, or there is no PR workflow at all, which with `Legs: None.` is the pair that drops `ci-wait`'s no-checks grace to zero; `Push policy:` | legs yes; push policy walked |
 | Reviewers | one list per reviewer kind, [### Reviewers](#reviewers) below | walked |
@@ -103,8 +103,8 @@ Walk order and the recommendation to lead with:
 - **Local gate, small node**: the runner's own node syntax with one example from the repo's tests, and the docs-class value, the path of the changed document, with one example.
 - **CI, push policy**: `one push per review round` on metered minutes (private repos, ADO parallel jobs); `Default.` otherwise.
 - **Reviewers**: walk as [reference/reviewers.md](./reference/reviewers.md#walk) says, which ends on `Self-review cap:` (recommend 3).
-- **PR**: `Body-check:`, the repo's own PR body checker, an executable path that takes the body file and exits 0 to pass or 1 to refuse. Offer it where a script under `scripts/` or the PR template names one; default `None.`, which publishes unchecked. `Merge:` and `Merge-gate ruler:` are not offered: each stays absent unless the human asks for it ([profile-schema.md](./profile-schema.md)).
-- **Verification**: one block per seed, or `None.` when nothing in the repo talks to a real system. Per block, offer `Timebox: <n> minutes` to bound a run that can hang (default: absent, no bound) and `Paths: <glob>[, <glob>...]`, the files its result depends on (default: absent, so a later head stays proven only through conflict-free merges of the base).
+- **PR**: `Body-check:`, the repo's own PR body checker, an executable path that takes the body file and exits 0 to pass or 1 to refuse. Offer it where a script under `scripts/` or the PR template names one; default `None.`, unchecked. `Merge:`, `Merge-gate ruler:` and Cloud lane's `Skip label:` are not offered: each stays absent unless asked ([profile-schema.md](./profile-schema.md)).
+- **Verification**: one block per seed, or `None.` when nothing in the repo talks to a real system. Per block, offer `Timebox: <n> minutes` to bound a run that can hang (default: absent, no bound) and `Paths: <glob>[, <glob>...]`, the files its result depends on (default: absent, so a later head stays proven only through conflict-free merges of the base), and `Teardown:` (default: absent; [profile-schema.md](profile-schema.md)).
 - **Versioning**: what exploration found, then `In-PR requirement:`, the one line that changes what ship does.
 - **Public surface**: `Default.` unless the repo publishes more than an API (gate rules, palettes, bundle inputs).
 - **Current docs, pinned**: the libraries whose major version the repo's manifest pins and whose API moved recently.

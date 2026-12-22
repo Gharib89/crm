@@ -222,3 +222,19 @@ def unsettled($legs; $legal): . as $c
       elif $legal then empty
       else $c | missing($legs)[] | . + ": missing" end)]
   | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);'
+
+# `held_line`, over the clean gate's `held_by`: the holds as the one line a
+# human reads, in `gate summary` and `merge`'s `clean-gate-held`. A CI check
+# outside `Legs:` that is not green, or no check at all, holds every local check
+# deferred to CI, so the holds sharing that cause read as one entry naming those
+# checks, at the first one's place; every other hold keeps its own words.
+# shellcheck disable=SC2034  # read by the mechanics that source this library
+readonly SHIP_HELD_LINE='def held_line:
+  [.[] | {raw: ., by: (capture("^local gate (?<gate>.+?): (?<cause>deferred-to-ci (while|but) CI .*)$") // null)}] as $h
+  | [range($h | length) as $i | $h[$i] as $x
+      | if $x.by == null then $x.raw
+        elif any($h[:$i][]; .by.cause == $x.by.cause) then empty
+        else ([$h[].by | select(.cause == $x.by.cause) | .gate] | unique) as $gates
+          | if ($gates | length) == 1 then $x.raw
+            else "\($gates | length) local gate checks \($x.by.cause) (\($gates | join(", ")))" end end]
+  | join("; ");'

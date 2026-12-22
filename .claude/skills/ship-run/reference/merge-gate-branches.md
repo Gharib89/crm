@@ -22,7 +22,11 @@ reviewer stops and Verification passes covering the new head; one that resolved
 a conflict breaks that coverage.
 
 `cloud-sandbox` and `codex-runtime` are hand-backs: the run cannot merge from
-where it runs, so its remedy posts the summary and stops with the PR ready.
+where it runs, so it posts the summary and stops with the PR open. `gate
+summary`'s `handoff` names either one before the run asks for "merge", and
+`merge` refuses with the same words. Once somebody has merged the PR, `handoff`
+is null and `merge` finishes the steps after the merge from here, with no
+admission.
 `cloud-sandbox` waits for a human; `codex-runtime`, a run on the Codex runtime
 ([runtime-map.md](runtime-map.md)), for a human or a Claude Code session the
 owner hands the PR to, either of which merges.

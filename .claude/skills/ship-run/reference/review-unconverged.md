@@ -7,18 +7,19 @@ reviewer, or a poll window closes with `not_reviewed` set. The loop itself is
 
 ## The local review
 
-The local review
-([review-loop.md](review-loop.md#the-round) says which rounds earn one) is one
-`code-review` subagent, Standards axis only, over the fix-only diff, repeated
-while its own fixes change files, its Report file
-`<scratch>/standards/standards-report-local.md` so it never overwrites phase 4's
-round 1. Its findings take the dispositions of
+The local review ([review-loop.md](review-loop.md#the-round) says which rounds
+earn one) is one `code-review` subagent, Standards axis only, over the fix-only
+diff, unpushed commits included, repeated while its own fixes change files, its
+Report file `<scratch>/standards/standards-report-local.md` so it never
+overwrites phase 4's round 1. Commit each pass's fixes, and push them together
+once a pass changes no file: a push per pass wastes the CI run the last push
+started. The review's findings take the dispositions of
 [review-loop.md](review-loop.md#triage-fix-reply); `Cap:` is unchanged and no
-host round is requested. Skip this review for a
-primary capped with findings or stopped `not landed` whose fallback then exited
-`reviewed`: the fallback's host rounds read those fixes. The review goes to the
-last reviewer that stopped at `cap`, primary or fallback, and to a capped or
-not-landed primary whose fallback exited `not reviewed`.
+host round is requested. Skip this review for a primary capped with findings or
+stopped `not landed` whose fallback then exited `reviewed`: the fallback's host
+rounds read those fixes. The review goes to the last reviewer that stopped at
+`cap`, primary or fallback, and to a capped or not-landed primary whose fallback
+exited `not reviewed`.
 
 A local review past a reviewer's `Cap:`, or after its `not landed` stop, is no
 `Round:` of that reviewer, so its rounds still read 1 through `Cap:`, or through

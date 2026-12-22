@@ -5,6 +5,7 @@
 #
 #   isolate <issue|none> <type> <slug> [--carry <file>...] [--in-place]
 #   isolate <issue> <type> <slug> --rework [--carry <file>...]
+#   isolate --audit <pr> <branch> [--report-only] [--carry <file>...]
 #
 # `none` as the issue argument is the task-spec run: it is the literal branch
 # and worktree suffix, and every check runs unchanged. One trailing `-<n>` on
@@ -39,24 +40,50 @@
 # (`existing branch: <branch> has commits origin lacks`), since the PR cannot
 # show them.
 #
+# `--audit <pr> <branch>` is the Audit run's form (ADR 0025), attended only:
+# `<branch>` is the contributor PR's head branch, whatever its name, checked
+# out by the `--rework` rules into the worktree `audit-pr-<pr>`, the only path
+# that is the audit's. A head on a fork is not on origin: `no PR branch on
+# origin`. With `--report-only`, the audit of a head ship cannot push to,
+# the PR's head is fetched from origin's `refs/pull/<pr>/head` (GitHub serves
+# every PR's head there, a fork's too) onto the local branch `audit-pr-<pr>`,
+# in place of `<branch>`, a fork's name that may clash with a local one,
+# tracking nothing, so no push lands on any branch: `no PR head on origin:
+# <ref>` where origin serves none, as Azure DevOps does. A clean worktree there
+# whose HEAD the fetched head contains (the contributor merged the base in) is
+# fast-forwarded to it and reused.
+#
 # stdout: {worktree, branch, base, in_place, reused, carried[], missing[]}
-# exit: 0 created or reused · 1 branch or worktree exists, no PR branch on origin for --rework, dirty tree for --in-place, or a launched worktree dirty or ahead of origin/HEAD · 2 git or usage failure
+# exit: 0 created or reused · 1 branch or worktree exists, no PR branch on origin for --rework, no PR head on origin for --report-only, dirty tree for --in-place, or a launched worktree dirty or ahead of origin/HEAD · 2 git or usage failure
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
-usage='usage: isolate <issue|none> <type> <slug> [--carry <file>...] [--in-place] (from a host-launched worktree on a <type>/<slug>-<issue> branch: adopts it, reused true) | isolate <issue> <type> <slug> --rework [--carry <file>...]'
+usage='usage: isolate <issue|none> <type> <slug> [--carry <file>...] [--in-place] (from a host-launched worktree on a <type>/<slug>-<issue> branch: adopts it, reused true) | isolate <issue> <type> <slug> --rework [--carry <file>...] | isolate --audit <pr> <branch> [--report-only] [--carry <file>...]'
 ship_help "$usage" "$@"
-ship_args "$usage" "issue|none arg arg" "$@"
-n=$1; type=$2; slug=$3; shift 3
-carry=(); in_place=false rework=false
+audit=''
+if [ "${1:-}" = --audit ]; then
+  ship_args "$usage" "pr arg" "${@:2}"
+  audit=$2; branch=$3; n=none; type=''; slug=audit-pr-$2; shift 3
+else
+  ship_args "$usage" "issue|none arg arg" "$@"
+  n=$1; type=$2; slug=$3; shift 3
+fi
+carry=(); in_place=false rework=false report_only=false
 while [ $# -gt 0 ]; do
   case $1 in
     --carry) shift; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do carry+=("$1"); shift; done ;;
     --in-place) in_place=true; shift ;;
     --rework) rework=true; shift ;;
+    --report-only) [ -n "$audit" ] || ship_tooling "$usage"; report_only=true; branch=$slug; shift ;;
     *) ship_tooling "unknown flag: $1" ;;
   esac
 done
 { $rework && { $in_place || [ "$n" = none ]; }; } && ship_tooling "$usage"
+# An audit checks out the contributor's PR branch the way a rework checks out
+# its own: the same reuse, fast-forward and refusal rules.
+if [ -n "$audit" ]; then ! $in_place || ship_tooling "$usage"; rework=true; fi
+# A new branch of another type is one cleanup, resume and adoption never find;
+# --rework (an audit too) names no branch: it reaches an existing one whatever its type.
+$rework || [[ $type =~ ^($ship_branch_types)$ ]] || ship_tooling "type must be one of $ship_branch_types: $type"
 { $in_place && [ "${#carry[@]}" -gt 0 ]; } && ship_tooling "--carry has no meaning with --in-place: the clone already holds its files"
 
 # carry_into <dir>: copy each --carry file from the main checkout into <dir>,
@@ -79,10 +106,21 @@ carry_into() {
 $rework || slug=${slug%-"$n"}
 
 root=$(ship_main_checkout) || ship_tooling "not inside a git checkout"
-branch=$(ship_branch "$type" "$slug" "$n")
+[ -n "$audit" ] || branch=$(ship_branch "$type" "$slug" "$n")
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 git -C "$root" fetch origin >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git fetch origin failed"; }
-if $rework; then
+if $report_only; then
+  ref=refs/pull/$audit/head
+  # ls-remote exits 2 only for a ref origin does not serve; any other failure is a failed read.
+  git -C "$root" ls-remote --exit-code origin "$ref" >"$log" 2>&1
+  case $? in
+    0) ;;
+    2) ship_fail "no PR head on origin: $ref" ;;
+    *) ship_tail40 "$log"; ship_tooling "cannot read $ref on origin" ;;
+  esac
+  git -C "$root" fetch origin "$ref" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git fetch $ref failed"; }
+  base=$(git -C "$root" rev-parse -q --verify FETCH_HEAD) || ship_tooling "cannot read the fetched $ref"
+elif $rework; then
   base=$(git -C "$root" rev-parse -q --verify "refs/remotes/origin/$branch") || ship_fail "no PR branch on origin: $branch"
 else
   base=$(cd "$root" && ship_base_ref) || ship_tooling "cannot resolve origin/HEAD"
@@ -124,11 +162,24 @@ if $in_place; then
 fi
 
 container=$(ship_worktree_container)
-wt="$container/$slug-$n"
-for existing in "$container"/*-"$n"/; do
+# An audit's worktree is its exact path: an issue's `*-<n>` worktree whose
+# number is the PR's is another run's.
+if [ -n "$audit" ]; then
+  wt=$container/$slug; cands=("$wt/")
+else
+  wt="$container/$slug-$n"; cands=("$container"/*-"$n"/)
+fi
+for existing in "${cands[@]}"; do
   [ "$n" != none ] || [ "$existing" = "$wt/" ] || continue
   [ -d "$existing" ] || continue
   existing=${existing%/}
+  # A report-only head the contributor moved on (a base merge) fast-forwards a
+  # clean worktree whose HEAD it contains; one with a commit the PR lacks stays refused.
+  if $report_only && h=$(git -C "$existing" rev-parse -q --verify HEAD) \
+    && ship_worktree_at "$existing" "$branch" "$h" \
+    && git -C "$existing" merge-base --is-ancestor "$h" "$base"; then
+    git -C "$existing" merge -q --ff-only "$base" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git merge --ff-only failed"; }
+  fi
   if $rework && ship_worktree_at "$existing" "$branch" "$base"; then
     jq -cn --arg w "$existing" --arg b "$branch" --arg base "$base" \
       '{worktree: $w, branch: $b, base: $base, in_place: false, reused: true, carried: [], missing: []}'
@@ -159,6 +210,8 @@ elif git -C "$root" show-ref --verify --quiet "refs/heads/$branch"; then
   esac
   git -C "$root" branch -f "$branch" "$base" >"$log" 2>&1 || { ship_tail40 "$log"; ship_tooling "git branch -f failed"; }
   add=("$branch")
+elif $report_only; then
+  add=(-b "$branch" "$base")
 else
   add=(--track -b "$branch" "origin/$branch")
 fi

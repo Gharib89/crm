@@ -3,10 +3,11 @@
 # shellcheck disable=SC2034,SC2154 # variables the sourcing script sets and reads
 
 pr=$1; shift
-timeout=""; interval=20; name=""; since=""; full='[]'; brief=false; after_run=0; want=""; cursor=""
+timeout=""; interval=20; name=""; since=""; full='[]'; brief=false; ci_pending_ok=false; after_run=0; want=""; cursor=""
 while [ $# -gt 0 ]; do
   case $1 in
     --brief) brief=true; shift ;;
+    --ci-pending-ok) ci_pending_ok=true; shift ;;
     --reviewer) case ${2:-} in ''|-*) ship_tooling "$usage" ;; esac; name=$2; shift 2 ;;
     --since) ship_flag_value "$usage" "${2:-}"; since=$2; shift 2 ;;
     # Ids stay strings: GitHub numbers a review and Azure DevOps numbers a
@@ -28,6 +29,7 @@ done
 # null each time, with no error to say the pair was wrong (#218).
 [ "$full" = '[]' ] || $brief || ship_tooling "--full needs --brief; $usage"
 [ -z "$since" ] || [ -n "$name" ] || ship_tooling "--since needs --reviewer"
+! $ci_pending_ok || [ -n "$name" ] || ship_tooling "--ci-pending-ok needs --reviewer"
 # The cursor fixed the window's deadline and its landing rule's instant already,
 # so a --since or --timeout beside it would be a second, silent opinion.
 start=""; deadline=""

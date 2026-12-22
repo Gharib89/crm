@@ -7,6 +7,51 @@ released version. See
 
 <!-- version list -->
 
+## v0.19.1 (2026-12-22)
+
+### Bug Fixes
+
+- **setup-harness**: The Stop hook sees a same-size edit made in the second of its git add
+  ([#1710](https://github.com/Gharib89/skills/pull/1710),
+  [`edc4d73`](https://github.com/Gharib89/skills/commit/edc4d73e717591444915aeaf3d8579d9ea8a0027))
+
+
+## v0.19.0 (2026-12-22)
+
+### Features
+
+- **setup-harness**: The Stop hook remembers an over-budget turn
+  ([#1678](https://github.com/Gharib89/skills/pull/1678),
+  [`f1dfd47`](https://github.com/Gharib89/skills/commit/f1dfd477f5ee96879f3f6865203083e7ac3243d7))
+
+
+## v0.18.0 (2026-12-08)
+
+### Features
+
+- **setup-harness**: --local installs a go install tool from its checksummed release on a host
+  without Go ([#1606](https://github.com/Gharib89/skills/pull/1606),
+  [`6a94826`](https://github.com/Gharib89/skills/commit/6a948265e4a4faba297f29f190cd44d7c3fbb839))
+
+
+## v0.17.1 (2026-12-08)
+
+### Bug Fixes
+
+- **setup-harness**: A workspace root's files re-check every member
+  ([#1593](https://github.com/Gharib89/skills/pull/1593),
+  [`b43c533`](https://github.com/Gharib89/skills/commit/b43c53354033245aa712891e0734f4f4173e238c))
+
+
+## v0.17.0 (2026-12-06)
+
+### Features
+
+- **setup-harness**: Wire the detected secrets scanner as a staged-changes commit hook
+  ([#1568](https://github.com/Gharib89/skills/pull/1568),
+  [`33e7b65`](https://github.com/Gharib89/skills/commit/33e7b65d2ea519a2ffded2c6c5e67a3289146bfb))
+
+
 ## v0.16.1 (2026-12-03)
 
 ### Bug Fixes

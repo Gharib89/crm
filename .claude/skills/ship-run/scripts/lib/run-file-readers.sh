@@ -6,6 +6,15 @@
 # reviewers alike: a positive round number, then the outcome.
 round_re='^[1-9][0-9]*: [[:space:]]*[^[:space:]]'
 
+# The reviewers the phase 7 row names, one per line, nothing where it names none.
+reviewer_names() { # reviewer_names <phase 7 row>
+  local list
+  case $1 in *", one bounded pass each"*) ;; *) return 0 ;; esac
+  list=${1#*"Reviewers: "}; list=${list%%", one bounded pass each"*}
+  case $list in "" | None | None. | none | none.) return 0 ;; esac
+  printf '%s\n' "$list" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
 # The self-review loop, in close 7's vocabulary: a round, then the stop, read
 # from the Run file or <text>. Prints what is missing, one line each, nothing
 # when the loop is recorded: `close 4` refuses on it and the clean gate holds

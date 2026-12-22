@@ -121,8 +121,8 @@ host_issues_open() {
 
 host_issues_ready() { # <label>
   local out
-  out=$(azx boards query "${PRJ[@]}" --wiql "SELECT [System.Id], [System.Title], [System.CreatedDate] FROM WorkItems WHERE [System.TeamProject] = '${SHIP_PROJECT//\'/\'\'}' AND [System.State] <> '$ADO_CLOSED' AND [System.State] <> 'Removed' AND [System.Tags] CONTAINS '${1//\'/\'\'}' AND [System.AssignedTo] = '' ORDER BY [System.CreatedDate] ASC") || return 1
-  jq '[.[] | {number: .id, title: .fields["System.Title"], created_at: .fields["System.CreatedDate"]}]' <<<"${out:-[]}"
+  out=$(azx boards query "${PRJ[@]}" --wiql "SELECT [System.Id], [System.Title], [System.CreatedDate], [System.Tags] FROM WorkItems WHERE [System.TeamProject] = '${SHIP_PROJECT//\'/\'\'}' AND [System.State] <> '$ADO_CLOSED' AND [System.State] <> 'Removed' AND [System.Tags] CONTAINS '${1//\'/\'\'}' AND [System.AssignedTo] = '' ORDER BY [System.CreatedDate] ASC") || return 1
+  jq "$ADO_TAGS"'[.[] | {number: .id, title: .fields["System.Title"], created_at: .fields["System.CreatedDate"], labels: tags}]' <<<"${out:-[]}"
 }
 
 # Azure DevOps runs its pipelines against the PR itself, so there is no
@@ -138,7 +138,7 @@ host_pr_native_activity() { return 1; } # <pr> <since-iso> <phrase>
 # A policy evaluation here is no job this adapter can re-run yet, so `ci-wait
 # --rerun-failed` reports "unavailable" and the run reads the failure by hand.
 host_check_job() { return 1; } # <pr> <head_sha> <name>
-host_check_rerun() { return 1; } # <job_id>
+host_check_rerun() { return 1; } # <run_id>
 
 # Azure DevOps has no Copilot-review ruleset, so there is nothing to contradict
 # a profile with. Non-zero and silent is "not checked", the same answer the

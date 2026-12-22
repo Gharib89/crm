@@ -14,7 +14,8 @@ Host: <github | ado>
 
 Carry: <comma-separated gitignored files copied one-way into the worktree, or None.>
 Bootstrap: <command run once after isolate in every lane, or None.>
-Disposable: <optional: comma-separated patterns for ignored output cleanup may discard with the worktree (`name/` a directory at any depth, any other pattern a basename glob), or None.>
+Audit isolation: <optional: an executable path from the checkout root that gives an audit run its own database and ports, or None.>
+Disposable: <optional: comma-separated patterns for ignored output cleanup may discard with the worktree (`name/` a directory at any depth, `dir/name/` that directory from the repo root, written literally, any other pattern a basename glob; preflight refuses an empty pattern, a leading `!` or `/`, a glob with an inner `/` such as `a/*.log`, and a nested `dir/name/` with a glob character or an empty, `.` or `..` segment), or None.>
 
 <!-- Only small dotfiles belong on Carry (.env, *.local); dependency install belongs to the local gate. Dependency and cache output (node_modules/, __pycache__/) belongs on Disposable, never Carry. -->
 
@@ -50,6 +51,7 @@ Resolve: <on-push and on-request: how a dispositioned thread is resolved, else N
 Gating: <yes | no>
 Fallback-for: <the reviewer this one stands in for, driven only when that reviewer exits not reviewed, is capped with findings (its Cap: spent, the last round's fixes changing the tree) or stops not landed (a later round did not land after a fix changed the tree); on-request only, else None.>
 Quota-check: <optional, on-request only: a command ship runs from the checkout's top before each request, the PR number its last argument; exit 0 requests, 1 skips the round as `not reviewed: quota` and drives the fallback, any other exit requests anyway; else None.>
+Unserved-reply: <optional, read only under `Request: comment`: a phrase of the reply this reviewer posts to an account it does not serve (native Codex: `create a Codex account`). Preflight warns, and `request-review` posts nothing and exits 3 as `not reviewed: unserved`, when the reviewer's reply to the running account's latest request in the host's recent comments holds it; else None.>
 Instructions: <path of the file this reviewer reads, or None.>
 
 ## Coding standards
@@ -60,7 +62,7 @@ Instructions: <path of the file this reviewer reads, or None.>
 
 ## Verification
 
-<!-- Zero or more `### <name>` blocks with exactly these seven lines (and optional `Timebox:` and `Paths:` lines after `Claims to probe:`), or the single line `None.` -->
+<!-- Zero or more `### <name>` blocks with exactly these seven lines (and optional `Timebox:`, `Paths:`, `Teardown:`, `Screenshots:` and `Baselines:` lines after `Claims to probe:`), or the single line `None.` -->
 
 ### <verification name>
 
@@ -114,3 +116,4 @@ Sandbox merge: <yes, or no; no is the default where the line is absent>
 Bootstrap: <path of a sandbox setup script, safe to rerun and on a workstation, or None.>
 
 <!-- The cloud bootstrap repairs the sandbox image; it runs at the start of every run in a cloud sandbox, attended or unattended, and of any `--unattended` run, local included, so it must be safe on a workstation. PR cap: is read by the unattended lane alone. Sandbox merge: is read by `merge`, which refuses with `cloud-sandbox` in a cloud sandbox (`CLAUDE_CODE_REMOTE=true`, attended or not) unless it says yes. -->
+<!-- Optional: `Skip label: <label>`, the label on issues `select` passes over in a cloud sandbox, per profile-schema.md's Optional lines. -->

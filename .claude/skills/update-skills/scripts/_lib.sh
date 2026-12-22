@@ -7,13 +7,14 @@
 # shellcheck disable=SC2034  # read by plan and heads
 us_source_repo='def source_repo: .source | ascii_downcase | . == "." or . == "gharib89/skills";'
 
-# us_composed <checkout>: every entry of the checkout's Ship and setup-skills
-# composes lines as a JSON array of {skill, source, pin}, sorted by skill. The
+# us_composed <checkout>: every entry of the composes lines of the checkout's
+# source-repo skills as a JSON array of {skill, source, pin}, sorted by skill.
+# Ship's line is read first, then setup-skills', then the rest by name, and the
 # first entry naming a skill wins; one not of the `<owner>/<repo>#<sha>:<skill>`
 # form is dropped, since preflight already refuses it as `composes pin invalid`.
 us_composed() {
   local s line=""
-  for s in ship-run setup-skills; do
+  for s in ship-run setup-skills $(jq -r "$us_source_repo"'.skills | to_entries | sort_by(.key)[] | select(.value | source_repo) | .key' "$1/skills-lock.json"); do
     [ -f "$1/.claude/skills/$s/SKILL.md" ] && line="$line $(ship_frontmatter "$1/.claude/skills/$s/SKILL.md" composes)"
   done
   jq -cn --arg c "$line" '[$c | split(" ")[] | select(test("^[^/#:]+/[^/#:]+#[0-9a-f]{40}:[^:]+$"))

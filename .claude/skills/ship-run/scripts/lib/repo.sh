@@ -6,7 +6,11 @@
 ship_branch() { printf '%s/%s-%s' "$1" "$2" "$3"; }
 # ERE for any branch of that shape for issue $1: the one shape isolate adopts a
 # host's worktree on and cleanup removes, so a run never adopts what it leaves.
-ship_branch_shape() { printf '^[^/]+/.+-%s$' "$1"; }
+# `<type>` is one of ship_branch_types, which isolate also holds a new branch
+# to: another skill's thread for the same issue (super-agent's
+# `triage/<slug>-<n>`) is never a run's.
+ship_branch_types='feat|fix|docs|refactor|chore|perf|test|build|ci|style|revert'
+ship_branch_shape() { printf '^(%s)/.+-%s$' "$ship_branch_types" "$1"; }
 # ship_worktree_branches <main checkout>: `<path>\t<branch>` for each worktree
 # on a branch in the `git worktree list --porcelain` text on stdin, the main
 # checkout left out: it is never a run's worktree. Cleanup and preflight's
@@ -51,14 +55,21 @@ ship_main_checkout() {
 # outside a git checkout and 2 when cksum fails, whose empty key would put every
 # repo's records under one root.
 ship_record_root() {
-  local common key state=${XDG_STATE_HOME:-}
+  local common key
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   common=$(cd "$common" && pwd -P) || return 1
   key=$(printf '%s' "$common" | cksum 2>/dev/null) || return 2
   key=${key%% *}
   [[ $key =~ ^[0-9]+$ ]] || return 2
+  printf '%s/%s' "$(ship_state_dir)" "$key"
+}
+
+# ship_state_dir: ${XDG_STATE_HOME:-$HOME/.local/state}/ship, ship's state on
+# this machine across every repo: the record roots and audit-ledger's locks.
+ship_state_dir() {
+  local state=${XDG_STATE_HOME:-}
   [[ $state == /* ]] || state=$HOME/.local/state
-  printf '%s/ship/%s' "$state" "$key"
+  printf '%s/ship' "$state"
 }
 
 # ship_run_root [<dir>]: sets `root`, the record root a run's `--scratchpad`
@@ -74,6 +85,15 @@ ship_run_root() {
     2) ship_tooling "cksum failed: pass --scratchpad <dir>" ;;
     *) ship_tooling "not inside a git checkout: pass --scratchpad <dir>" ;;
   esac
+}
+
+# ship_run_record <flag> <id> [<dir>]: a mechanic's `<flag> <id>` naming a run's
+# record: refuses an <id> that is not an issue number or slug, sets `root` as
+# ship_run_root does, and refuses when `<root>/ship-<id>/run.md` is missing.
+ship_run_record() {
+  case $2 in .*|*[!A-Za-z0-9._-]*) ship_tooling "$1 takes the run's issue number or slug, not $2" ;; esac
+  ship_run_root "${3:-}"
+  [ -f "$root/ship-$2/run.md" ] || ship_tooling "$1: no Run file at $root/ship-$2/run.md: run \`run-file init $2\` first"
 }
 
 # Container inside the main checkout: <main>/<ship_worktree_dir>, where the

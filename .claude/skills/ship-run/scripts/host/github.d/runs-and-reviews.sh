@@ -91,8 +91,8 @@ host_run_denials() { # <run-url>
 # with the phrase at or after <since>, the comment `request-review` posted.
 host_pr_native_activity() { # <pr> <since-iso> <phrase>
   local comments pr_r req_r='[]' id
-  comments=$(api "$R/issues/$1/comments" --paginate \
-    --jq '.[] | {id, login: .user.login, created_at, updated_at, body, url: .html_url}' | jq -s .) || return 1
+  comments=$(_gh_pr_comments_raw "$1" \
+    | jq -s 'map({id, login: .user.login, created_at, updated_at, body, url: .html_url})') || return 1
   pr_r=$(api "$R/issues/$1/reactions" --paginate --jq '.[] | {content, login: .user.login, created_at}' | jq -s .) || return 1
   id=$(jq -r --arg s "$2" --arg p "$3" \
     '[.[] | select(.created_at >= $s and ((.body // "") | startswith($p)))] | last | .id // empty' <<<"$comments") || return 1
@@ -183,7 +183,7 @@ host_pr_request_review() { # <pr> <login>
 host_pr_requested_at() { # <pr> <login> [<phrase>]
   local at raw
   if [ -n "${3:-}" ]; then
-    raw=$(api "$R/issues/$1/comments?per_page=100" --paginate --jq '.[]') || return 1
+    raw=$(_gh_pr_comments_raw "$1") || return 1
     at=$(jq -rs --arg p "$3" '[.[] | select(.body | startswith($p))] | last | .created_at // empty' <<<"$raw") || return 1
   else
     raw=$(_gh_review_events "$1") || return 1
@@ -238,6 +238,25 @@ host_pr_reply_thread() { # <pr> <thread-id> <body-file>
   _gh_create_verify _reply_post _reply_find
 }
 
+# A review comment with no in_reply_to opens a thread whose id is that
+# comment's id, as a string, the id host_pr_threads answers. `line` with `side`
+# RIGHT names a line of the head's file; `commit_id` pins it to the head read.
+host_pr_thread_create() { # <pr> <head_sha> <path> <line> <body-file>
+  local pr=$1 sha=$2 path=$3 line=$4 file=$5 me
+  me=$(host_identity) || { [ -n "$me" ] && printf '%s\n' "$me"; return 1; }
+  _thread_post() { jq -n --rawfile b "$file" --arg c "$sha" --arg p "$path" --argjson l "$line" \
+      '{body: $b, commit_id: $c, path: $p, line: $l, side: "RIGHT"}' \
+    | _gh_create -X POST "$R/pulls/$pr/comments" --input - --jq '{id: (.id | tostring), url: .html_url}'; }
+  _thread_find() {
+    local raw
+    raw=$(api "$R/pulls/$pr/comments?per_page=100" --paginate --jq '.[]') || return 1
+    jq -s --arg me "$me" --arg p "$path" --rawfile b "$file" \
+      '[.[] | select(.in_reply_to_id == null and .user.login == $me and .path == $p and .body == $b)] | last
+       | select(. != null) | {id: (.id | tostring), url: .html_url}' <<<"$raw"
+  }
+  _gh_create_verify _thread_post _thread_find
+}
+
 # The thread id is a root comment id, so the GraphQL path finds the thread
 # carrying it to get the node id resolveReviewThread takes: a walk of the PR's
 # threads, one GraphQL page per hundred threads. Where GraphQL was refused, the
@@ -282,5 +301,5 @@ host_issues_open() {
 # Oldest first, unassigned, issues only (the issues endpoint also lists PRs).
 host_issues_ready() { # <label>
   api "$R/issues?state=open&assignee=none&sort=created&direction=asc&per_page=100&labels=$(jq -rn --arg l "$1" '$l | @uri')" \
-    --paginate --jq '.[] | select(.pull_request == null) | {number, title, created_at}' | jq -s .
+    --paginate --jq '.[] | select(.pull_request == null) | {number, title, created_at, labels: [.labels[].name]}' | jq -s .
 }

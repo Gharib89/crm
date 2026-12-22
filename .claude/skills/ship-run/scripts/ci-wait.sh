@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # ship phase 8: the expected head, then the conflict check (a conflicted PR has
-# no merge ref, so its checks sit pending forever), then a wait until every leg
-# check on the head has completed. The wait is bounded twice: by --timeout, the
-# window, and by SHIP_CALL_CAP seconds (540), the longest one call holds the
-# tool. A window longer than the cap is a chain of calls: the call that would
-# pass the cap answers `pending` with a cursor, and `--cursor` resumes it. The
-# cursor carries the window's deadline, the expected head only where --sha fixed
-# it, and the no-checks grace's clock with the head it started for: a resumed
-# call, like any pass, that finds another head starts that clock over. Each host
-# read is cut off at the time left in the window and in the call, so a slow host
-# cannot carry a call past either: a read cut at the window's deadline is
-# `timeout`, one cut at the call cap is `pending`, and a cursor whose window has
-# closed is `timeout` with no read.
+# no merge ref, so its checks sit pending forever), then a wait until one leg
+# check on the head has failed or every one has completed. The wait is bounded
+# twice: by --timeout, the window, and by SHIP_CALL_CAP seconds (540), the
+# longest one call holds the tool. A window longer than the cap is a chain of
+# calls: the call that would pass the cap answers `pending` with a cursor, and
+# `--cursor` resumes it. The cursor carries the window's deadline, the expected
+# head only where --sha fixed it, and the no-checks grace's clock with the head
+# it started for: a resumed call, like any pass, that finds another head starts
+# that clock over. Each host read is cut off at the time left in the window and
+# in the call, so a slow host cannot carry a call past either: a read cut at the
+# window's deadline is `timeout`, one cut at the call cap is `pending`, and a
+# cursor whose window has closed is `timeout` with no read.
 #
 #   ci-wait <pr> [--sha <sha>] [--timeout <s>, at least the no-checks grace the
 #           profile leaves standing] [--interval <s>] [--rerun-failed]
@@ -39,11 +39,19 @@
 # stdout: {status: green | no-checks | conflict | checks-failed | timeout | pending,
 #          head_sha, checks: [{name, status}], legs: [names] | null,
 #          missing_legs: [leg names no check matches],
+#          pending_legs: [leg check names not completed],
 #          failing: [leg check names], non_leg_failing: [names], unlisted: [names],
-#          waited_s, cursor (pending only), rerun (--rerun-failed on checks-failed)}
-#   rerun: [{name, rerun: bool, attempt, log_tail}] or "unavailable". A leg check
-#   whose job ran once (attempt 1) is re-run, once; a later attempt is the re-run
-#   already made on this head, so it is not repeated and the run reads log_tail.
+#          waited_s, settled_at (UTC, every answer but pending), cursor (pending only), rerun (--rerun-failed on checks-failed)}
+#   checks-failed answers at the first failed leg check, so a leg in pending_legs
+#   can still fail; with --rerun-failed it answers once no leg check is pending,
+#   because GitHub refuses a re-run while the workflow run is in progress.
+#   rerun: [{name, rerun: bool, attempt, log_tail}] or "unavailable". Each
+#   workflow run holding a failing leg check on its first attempt has its failed
+#   jobs re-run, once; a later attempt is the re-run already made on this head, so
+#   it is not repeated and the run reads log_tail. rerun false on attempt 1 is a
+#   re-run the host refused, as while a job no leg names, or a leg job with no
+#   check yet, still holds the workflow run open: it is not spent, and stderr
+#   says to call again.
 #   no-checks is legal only where the profile's No-checks legal: says so.
 # exit: 0 green or no-checks · 1 conflict, a failed check, the window closed, or
 #       pending (resume with the cursor) · 2 tooling
@@ -57,7 +65,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot so
 # SHIP_CI_WAIT_GRACE replaces the constant for the test suite, which proves the
 # grace's start in seconds rather than minutes; no run sets it.
 grace=${SHIP_CI_WAIT_GRACE:-120}
-usage="usage: ci-wait <pr> [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is timeout] [--timeout <s>, at least the no-checks grace (${grace}s, 0 where the profile has Legs: None. and No-checks legal: yes)] [--interval <s>] [--rerun-failed, re-run each failing leg check once] [--cursor <c>, the cursor a pending answer carried, to resume that window; not with --timeout] [--save <issue|slug>, write each settled answer as ci-wait.json beside the Run file of that issue or slug] [--scratchpad <dir>, the record root run-file init took, with --save]"
+usage="usage: ci-wait <pr> [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is timeout] [--timeout <s>, at least the no-checks grace (${grace}s, 0 where the profile has Legs: None. and No-checks legal: yes)] [--interval <s>] [--rerun-failed, wait out the pending leg checks, then re-run each failing one once] [--cursor <c>, the cursor a pending answer carried, to resume that window; not with --timeout] [--save <issue|slug>, write each settled answer as ci-wait.json beside the Run file of that issue or slug] [--scratchpad <dir>, the record root run-file init took, with --save]"
 ship_help "$usage" "$@"
 ship_args "$usage" pr "$@"
 pr=$1; shift
@@ -109,10 +117,7 @@ else
 fi
 save_to=""
 if [ -n "$save_id" ]; then
-  case $save_id in .*|*[!A-Za-z0-9._-]*) ship_tooling "--save takes the run's issue number or slug, not $save_id" ;; esac
-  ship_run_root "$save_root"
-  [ -f "$root/ship-$save_id/run.md" ] \
-    || ship_tooling "--save: no Run file at $root/ship-$save_id/run.md: run \`run-file init $save_id\` first"
+  ship_run_record --save "$save_id" "$save_root"
   save_to=$root/ship-$save_id/ci-wait.json
 elif [ -n "$save_root" ]; then
   ship_tooling "--scratchpad names the record root of a --save"
@@ -134,16 +139,17 @@ view() {
     ($c | map(select(isleg($legs)))) as $lc | ($c | map(select(isleg($legs) | not))) as $nl
     | {checks: $c, legs: $legs,
        missing_legs: ($c | missing($legs)),
+       pending_legs: ([$lc[] | select(.status == "pending") | .name] | unique),
        failing: ([$lc[] | select(.status == "failure") | .name] | unique),
        non_leg_failing: ([$nl[] | select(.status == "failure") | .name] | unique),
        unlisted: ([$nl[].name] | unique),
-       leg_n: ($lc | length), leg_pending: ([$lc[] | select(.status == "pending")] | length)}')
+       leg_n: ($lc | length)}')
 }
 emit() { # <status> [<cursor>]
   local out
-  out=$(jq -cn --arg s "$1" --arg sha "$sha" --argjson v "$view" --argjson w "$waited" --arg cur "${2:-}" --arg rr "$rerun_json" '
-    {status: $s, head_sha: $sha} + ($v | del(.leg_n, .leg_pending)) + {waited_s: $w}
-    + (if $cur != "" then {cursor: $cur} else {} end)
+  out=$(jq -cn --arg s "$1" --arg sha "$sha" --argjson v "$view" --argjson w "$waited" --argjson st "$start" --arg cur "${2:-}" --arg rr "$rerun_json" '
+    {status: $s, head_sha: $sha} + ($v | del(.leg_n)) + {waited_s: $w}
+    + (if $s == "pending" then {cursor: $cur} else {settled_at: ($st + $w | todateiso8601)} end)
     + (if $rr != "" then {rerun: ($rr | fromjson)} else {} end)')
   # A temp file of its own beside the target, so two waits on one run never
   # share it, renamed into place last; the EXIT trap removes one a failed
@@ -204,25 +210,26 @@ unread() { # <what>
   again
 }
 # --rerun-failed: each failing leg check's job is read first, so a host that
-# cannot answer for one writes nothing for any. A job on its first attempt is
-# re-run once; a later attempt is that re-run already made on this head.
+# cannot answer for one writes nothing for any. The write re-runs a workflow
+# run's failed jobs together, once per run: re-running one job moves the whole
+# run to its next attempt, which would leave its other failed jobs reading as
+# re-run when they were not.
 rerun_failed() {
-  local name job jobs='[]' row did
+  local name job jobs='[]' run done_runs='[]'
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     job=$(host_check_job "$pr" "$sha" "$name" 2>/dev/null </dev/null) && jq -e 'type == "object"' <<<"$job" >/dev/null \
       || { rerun_json='"unavailable"'; return; }
     jobs=$(jq -c --arg n "$name" --argjson j "$job" '. + [$j + {name: $n}]' <<<"$jobs")
   done < <(jq -r '.failing[]' <<<"$view")
-  rerun_json='[]'
-  while IFS= read -r row; do
-    did=false
-    if jq -e '.attempt == 1 and .job_id != null' <<<"$row" >/dev/null; then
-      host_check_rerun "$(jq -r .job_id <<<"$row")" >/dev/null 2>&1 </dev/null && did=true
-    fi
-    rerun_json=$(jq -c --argjson r "$row" --argjson d "$did" \
-      '. + [{name: $r.name, rerun: $d, attempt: $r.attempt, log_tail: $r.log_tail}]' <<<"$rerun_json")
-  done < <(jq -c '.[]' <<<"$jobs")
+  while IFS= read -r run; do
+    [ -n "$run" ] || continue
+    host_check_rerun "$run" >/dev/null 2>&1 </dev/null && done_runs=$(jq -c --argjson r "$run" '. + [$r]' <<<"$done_runs")
+  done < <(jq -r '[.[] | select(.attempt == 1 and .run_id != null) | .run_id] | unique[]' <<<"$jobs")
+  rerun_json=$(jq -c --argjson d "$done_runs" \
+    'map({name, rerun: (.attempt == 1 and (.run_id | IN($d[]))), attempt, log_tail})' <<<"$jobs")
+  jq -r '[.[] | select(.attempt == 1 and (.rerun | not)) | .name] | select(. != [])
+    | "re-run refused for " + join(", ") + ": the workflow run may still be in progress; call again with --rerun-failed once it ends."' <<<"$rerun_json" >&2
 }
 # A resumed cursor whose window has closed is `timeout` without a read, naming
 # the head its last call saw.
@@ -255,7 +262,7 @@ while :; do
   fails=0
   window_closed
   view
-  read -r ln lp nf nm <<<"$(jq -r '[.leg_n, .leg_pending, (.failing | length), (.missing_legs | length)] | @tsv' <<<"$view")"
+  read -r ln lp nf nm <<<"$(jq -r '[.leg_n, (.pending_legs | length), (.failing | length), (.missing_legs | length)] | @tsv' <<<"$view")"
   now=$(date +%s); waited=$((now - start))
   # A path-filtered repo can legitimately report no checks for a docs-only PR;
   # give the host a grace window to register them before believing that. A
@@ -263,15 +270,16 @@ while :; do
   # poll is the answer.
   passed=0; [ $((now - head_at)) -ge "$grace" ] && passed=1
   held=0; [ "$nm" -gt 0 ] && [ "$legal_yes$passed" != 11 ] && held=1
-  if [ "$lp" -eq 0 ]; then
-    if [ "$nf" -gt 0 ]; then
-      [ "$rerun" -eq 0 ] || rerun_failed
-      emit checks-failed; exit 1
-    fi
-    if [ "$held" -eq 0 ]; then
-      if [ "$ln" -gt 0 ]; then emit green; exit 0; fi
-      if [ "$passed" -eq 1 ]; then emit no-checks; exit 0; fi
-    fi
+  # One failed leg check settles the answer: the head cannot turn green without
+  # a push or a re-run. A re-run waits the pending legs out: GitHub refuses one
+  # while any job of the workflow run is in progress.
+  if [ "$nf" -gt 0 ] && { [ "$rerun" -eq 0 ] || [ "$lp" -eq 0 ]; }; then
+    [ "$rerun" -eq 0 ] || rerun_failed
+    emit checks-failed; exit 1
+  fi
+  if [ "$lp" -eq 0 ] && [ "$held" -eq 0 ]; then
+    if [ "$ln" -gt 0 ]; then emit green; exit 0; fi
+    if [ "$passed" -eq 1 ]; then emit no-checks; exit 0; fi
   fi
   again
 done

@@ -3,7 +3,7 @@ name: update-skills
 description: "Refresh this repo's skills in one PR: Gharib89/skills skills, their composed skills at pinned refs, and other repo-scoped skills the owner picks; report upstream drift to the source repo and summarise the changes. In the source repo, move drifted pins instead. Attended only."
 disable-model-invocation: true
 metadata:
-  version: 0.18.0
+  version: 0.19.0
 ---
 
 # update-skills
@@ -83,15 +83,17 @@ $U/plan.sh . <scratch>/heads.json --old <old> > <scratch>/plan.json
 In the source repo, whose many upstreams reach the anonymous rate limit, run
 `heads` as `GH_TOKEN=$(gh auth token) $U/heads.sh .`. Its `unreachable` rows are
 skills whose upstream did not answer: no head, so never drift or an offered
-update. Carry them to step 8. `heads` exits 1 with the count on stderr when
-every upstream failed: nothing was read, so stop and tell the owner. The plan's
-fields drive every later step; the header comment in `plan.sh` defines each one.
+update. Its `deleted` rows are skills upstream removed: no head either, and
+nothing to install. Carry both to step 8. `heads` exits 1 with the count on
+stderr when every upstream failed: nothing was read, so stop and tell the owner.
+The plan's fields drive every later step; the header comment in `plan.sh`
+defines each one.
 
 Nothing moved (every `source_skills` entry at its old version, every
 `composed` entry's `old_ref` equal to its `pin`, `drift`, `others`, `rehash` and
 `sections` empty, and no `unreachable` row): tell the owner the repo is
-current, run `$S/cleanup.sh none <branch>` (the branch step 1 noted) from the
-main checkout, and stop.
+current, name each `deleted` row, run `$S/cleanup.sh none <branch>` (the branch
+step 1 noted) from the main checkout, and stop.
 
 ### 4. Composed skills at their pins
 
@@ -151,8 +153,10 @@ re-run was skipped. Note the profile schema
 move for step 8: the `Schema:` line of `docs/agents/ship.md` at `<old>` against
 the one now.
 
-**Retired terms**, whether or not setup-skills re-ran. Each `retired` row is a
-word a source-repo skill stopped using inside the range this refresh crosses.
+**Retired terms**, whether or not setup-skills re-ran. The commands below write
+`${1}`, since Claude Code replaces a bare dollar-digit with the skill's
+arguments. Each `retired` row is a word a source-repo skill stopped using inside
+the range this refresh crosses.
 In another consumer repo, find it in the repo's own files, never the derived
 copies: both commands below exclude `.claude/skills/<name>/` for each skill in
 `skills-lock.json`, so a skill the repo wrote itself is swept.
@@ -161,7 +165,7 @@ A term that is a file name (a Term cell ending in an extension, such as
 row's `replacement` in the same directory. List them with:
 
 ```sh
-bash -c 'T=$1; shift; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git ls-files -- ":(glob)**/$T" "$@"' _ '<term>'
+bash -c 'T=${1}; shift; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git ls-files -- ":(glob)**/$T" "$@"' _ '<term>'
 ```
 
 Three cases rename nothing, each listed for step 8's Needs attention: a file
@@ -174,7 +178,7 @@ boundary, so a line whose every hit sits inside the replacement (`/ship` inside
 `/ship-run`) is already swept and drops out:
 
 ```sh
-bash -c 'T=$1 R=$2; shift 2; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git grep -n -w -F -e "$T" -- . "$@" | while IFS= read -r h; do [ -z "$R" ] || case ${h//"$R"/} in *"$T"*) ;; *) continue ;; esac; printf "%s\n" "$h"; done' _ '<term>' '<replacement>'
+bash -c 'T=${1} R=${2}; shift 2; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git grep -n -w -F -e "$T" -- . "$@" | while IFS= read -r h; do [ -z "$R" ] || case ${h//"$R"/} in *"$T"*) ;; *) continue ;; esac; printf "%s\n" "$h"; done' _ '<term>' '<replacement>'
 ```
 
 Replace each hit with the row's `replacement` where it reads correctly in that
@@ -251,7 +255,7 @@ section carries the content below either way:
      this lists them:
 
      ```sh
-     bash -c 'O=$1; shift; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git diff --name-only "$O" -- . ":!skills-lock.json" "$@"' _ '<old>'
+     bash -c 'O=${1}; shift; L=$(jq -er ".skills | keys[]" skills-lock.json) || exit 2; for s in $L; do set -- "$@" ":!.claude/skills/$s/"; done; git diff --name-only "$O" -- . ":!skills-lock.json" "$@"' _ '<old>'
      ```
 - `## Special things to note`:
   1. `- 🟢 Door: two-way. Blast radius: <who else feels it>.`, or
@@ -266,9 +270,10 @@ section carries the content below either way:
   3. The sections step 6 re-ran and the profile schema move, only when there
      are any.
 - `## Needs attention`: the drift issue's link or step 7's printed command,
-  every retired-term hit step 6 listed, a local gate `verdict` other than
-  `pass`, every `setup-skills needed` line step 6 recorded, and any to-do left
-  to the owner, one line each; `None.` when empty.
+  each `deleted` row as `deleted upstream: <skill>: gone from <source> at
+  <head>; keep or remove it`, every retired-term hit step 6 listed, a local gate
+  `verdict` other than `pass`, every `setup-skills needed` line step 6 recorded,
+  and any to-do left to the owner, one line each; `None.` when empty.
   The PR opens either way: the owner decides.
 - `## Verification`: the last preflight's `reasons` (step 6's, else step 4's),
   the expected `worktree exists` reason, and the local gate `verdict`.

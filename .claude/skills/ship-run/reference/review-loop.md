@@ -9,8 +9,7 @@
 
 The review gate is phase 4's self-review plus green CI; the reviewers under the
 profile's `## Reviewers` are a second pair of eyes on top of it. So phase 7 is
-best-effort. A reviewer that answers nothing costs
-one bounded wait, not an investigation. Zero reviewers: skip the phase. Every
+best-effort. Zero reviewers: skip the phase. Every
 reviewer whose `Fallback-for:` reads `None.` goes first, and a fallback is
 driven per [Fallbacks](review-unconverged.md#fallbacks). A reviewer
 re-reads the **whole PR** each round: treat each round as a fresh read of the
@@ -21,14 +20,14 @@ Codex, other brands and Azure DevOps votes onto this loop.
 
 The block's `Trigger:` fixes how a round starts; the brand fixes nothing.
 
-- **`on-request`**: `request-review <pr> --reviewer <name>`, then poll with no
-  `--since`, since `poll-pr` asks the host when the request was made; on Azure
-  DevOps, which records none, pass `--since` its `requested_at`. The block's
-  `Request:` picks the transport (the host's own request call, or a PR comment
-  of the phrase for a reviewer a comment triggers), and `request-review`
-  confirms the request queued; one it cannot confirm exits 1 (`never-queued`),
-  a `Quota-check:` decline exits 3 (`quota`, nothing posted): `not reviewed`
-  each, with no poll.
+- **`on-request`**: `request-review <pr> --reviewer <name>`, then poll. The
+  block's `Request:` picks the transport: a PR comment of its phrase, or the
+  host's own request call. After a comment, or on Azure DevOps, poll `--since`
+  the answer's `requested_at`. On GitHub, omit `--since` after the request call,
+  whose `requested_at` can be a local clock, or with the value lost: `poll-pr`
+  asks the host. An unconfirmed request exits 1 (`never-queued`), a
+  `Quota-check:` or `Unserved-reply:` decline exits 3 (`quota`, `unserved`;
+  nothing posted): `not reviewed`, no poll.
   Under the host's own request call, round 1 first polls `--since` `open-pr
   --verify`'s `created_at` at `--timeout 0`: a round the host opened unbidden
   with the PR (a Copilot ruleset, `review_on_push: false`) that has landed is
@@ -38,10 +37,11 @@ The block's `Trigger:` fixes how a round starts; the brand fixes nothing.
 - **`on-push`**: every push earns a round; poll with no `--since`, which counts
   a round only on the current head.
 
-Per round: start it, `poll-pr <pr> --reviewer <name> [--since <iso>] --brief`,
-inline or in the background, triage what landed, push the fixes once, reply
-(a `status: pending` answer resumes per
-[mechanics.md](mechanics.md#waits-past-540-s)). The next round
+Per round: start it, `poll-pr <pr> --reviewer <name> [--since <iso>] --brief
+--ci-pending-ok`, inline or in the background (a `status: pending` answer
+resumes per [mechanics.md](mechanics.md#waits-past-540-s)), triage what landed,
+push the fixes once, reply. `--ci-pending-ok` ends the poll on a landed round
+while checks are pending; phase 8 waits for them. The next round
 starts only while the latest round's fixes changed the tree, the **fix-only
 diff** (the commits pushed since the last head a reviewer read) classifies
 `code` or `infra` under [phase 2's
@@ -51,7 +51,7 @@ touching a file an agent executes as instructions (a skill's `SKILL.md` or its
 reference files, `CLAUDE.md`, `AGENTS.md`, a rules file) is `code`, though phase
 2 files it under `docs`: a fix to it changes behaviour. Any other `docs`
 fix-only diff is **docs-only** and ends the host loop, because another round
-would buy wording nits. The poll takes its bound from the block; a window that
+would buy wording nits. A window that
 closes with `not_reviewed` set is read per [A window that closes with no
 round](review-unconverged.md#a-window-that-closes-with-no-round).
 
@@ -92,13 +92,13 @@ notice the rule did not admit (cite it on the `## Review` line, never as its
   and `lead`, its first comment's text. A thread row has no `body`: under
   `--full` its `lead` is the whole comment. Never read a round's body or a
   thread with a direct call.
-- **A body or `lead` ending `...[truncated]` has not been read.** Re-poll with
-  `--brief --full <id>` for that round or thread before triage. Pass every id
+- **A body or `lead` ending `...[truncated]` has not been read.** Re-poll,
+  adding `--full <id>` for that round or thread, before triage. Pass every id
   you will triage in one comma-separated `--full` list, so each thread is read
   whole.
 - **When the host head differs** (`read-pr`'s `head_sha` is not local HEAD),
   pass it as `--sha` before polling: `poll-pr <pr> --reviewer <name> --brief
-  --full <ids> --sha <head_sha>` answers that head's rounds.
+  --ci-pending-ok --full <ids> --sha <head_sha>` answers that head's rounds.
 - **Findings live in the body as well as in threads**, and a reviewer's reply to
   one thread posts as a bodiless review row that looks like the next round
   arriving: only `substantive: true` counts.
@@ -108,10 +108,8 @@ notice the rule did not admit (cite it on the `## Review` line, never as its
   the run's shape. Run no `update-pr-title` between a workflow request and its
   poll: the run is matched by the PR's title. A clean Codex round is a landed
   round with no threads.
-- **Exit 1 beside a landed round is still the answer.** A non-null
-  `landed_by` with `done: false` and no `status` is triaged like any other,
-  even with `pending_checks` or a since-rule round's
-  `stale: true`.
+- **Exit 1 beside a landed round is still the answer**: with no `status`,
+  triage it like any other, `stale: true` included.
 
 ## Triage, fix, reply
 
@@ -130,11 +128,11 @@ notice the rule did not admit (cite it on the `## Review` line, never as its
   local gate waits for the [final head's
   gate](merge-gate.md#attended-post-then-wait), never run while a `code-review`
   is out.
-- **Re-read the body after each push**, against `git diff <head at the last
-  body write>..HEAD`: rewrite `"Change outline"` with `update-pr-body` when the
+- **Re-read the body after each push**, against `git diff <head at the last body
+  write>..HEAD`: rewrite `"Change outline"` with `update-pr-body` when the
   outline no longer shows the diff's calls, order or guards, and `"Special
   things to note"` when the push removed a sentence, moved a default or
-  consolidated code the body does not name.
+  consolidated code the body does not name; both in one call.
 - **Reply in the thread**: `reply-thread <pr> <thread> --body-file` for every
   `replied: false` thread, `fixed in <sha>` or the decline and its reason. Once
   every thread carries a reply, run the block's `Resolve:` per thread; `Resolve:
@@ -155,9 +153,9 @@ notice the rule did not admit (cite it on the `## Review` line, never as its
   the thread reply and the `## Review` line name the issue from the call's
   answer.
 - **Write each round to the Run file as you disposition it**
-  (`run-file note Evidence "<line>" --issue <issue>`, one call per line), one
-  line per finding with its disposition, one per round whose
-  `reviewer_run.denied` is numeric, with the run URL, and, after the push, the
+  (`run-file note Evidence "<line>" Evidence "<line>" --issue <issue>`): in one
+  call before the push, a line per finding with its disposition and one per
+  round whose `reviewer_run.denied` is numeric, with the run URL; after it, the
   round's `Round:` line (formats under [The exit](#the-exit)): the `## Review`
   line is read from them.
 
@@ -195,7 +193,7 @@ line: `reviewed` once a round landed and was dispositioned, `not reviewed:
 <cause>` when none was, or `not invoked: <primary> reviewed`. `<cause>` is
 `not_reviewed` off the last poll (`scripts/poll-pr.sh` lists each;
 `still-running` and `stale-head` carry their URL to the merge gate),
-`never-queued` or `quota` off `request-review`, or `inline
+`never-queued`, `quota` or `unserved` off `request-review`, or `inline
 lane`, never one you infer. Then what the rounds found and became of, from the
 Run file, plus a local review's finds, a fallback's reason, a later round that
 did not land, and the summed `reviewer_run.denied` with each non-zero round's
@@ -205,12 +203,12 @@ finding exits `reviewed` and leaves `Override: <reviewer>: <finding>,
 <evidence>` in the Run file: it holds `gate clean`, and the merge summary cites
 it.
 
-At exit, from the Run file, rewrite each grown section with `update-pr-body <pr>
---section <name> --body-file <path>`, rebuilt entire: `"Special things to
-note"` for a grown deviations log, `"Needs attention"` for an issue filed or
-linked or a Ship defect or note, `"Change outline"` where `read-pr`'s
-`outline_missing` is non-empty, and `Review` last,
-an entry past three lines of detail
-[folded](pr-body-collapse.md#collapsing-long-sections).
-Then fix a title type off the recorded `Grade:` with `update-pr-title`, and
-`read-pr` reads everything back.
+Once every reviewer has stopped, rewrite every grown section, rebuilt
+entire from `run-file summary` (the outline from the diff), in one
+[`update-pr-body` call](pr-body.md#writing-and-reading-it-back):
+`"Special things to note"` for a grown deviations log, `"Needs attention"` for
+an issue filed or linked or a Ship defect or note, `"Change outline"` where
+`read-pr`'s `outline_missing` is non-empty, and `Review`, an entry past three
+lines of detail [folded](pr-body-collapse.md#collapsing-long-sections). Then fix
+a title type off the recorded `Grade:` with `update-pr-title`, settle each
+`owed` Verification ([verify.md](verify.md)), then `read-pr`.

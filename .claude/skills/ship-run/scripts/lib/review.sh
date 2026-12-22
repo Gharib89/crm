@@ -53,6 +53,40 @@ ship_reviewer_derive() {
                  else null end)}' <<<"$1"
 }
 
+# ship_reviewer_unserved <comments-json> <row-json> <account>: prints the row's
+# `Unserved-reply:` text when <account>'s latest answered request of that reviewer
+# drew a reply holding it, and nothing otherwise. <comments-json> is
+# `host_repo_recent_comments`: a comment-triggered reviewer (native Codex) answers
+# only an account with its own reviewer account connected to the host, and
+# refuses any other in a comment that names no account (measured on #1586), so
+# the account is read from the request comment that preceded it. A request is a
+# comment by <account> opening with the block's `Request: comment <phrase>`; its
+# answer is the reviewer's first comment on that PR at or after it. The latest
+# answered request decides, but only while its reply is under 24h old
+# (SHIP_UNSERVED_WINDOW seconds; SHIP_NOW, an epoch, pins the clock for tests):
+# a refused account posts no further request, so only age lets one that has
+# since been connected through, by one new request.
+# No answered request, a block with no `Unserved-reply:` or comment transport:
+# nothing, because no evidence must not cost a round.
+ship_reviewer_unserved() {
+  jq -r --argjson row "$2" --arg me "$3" --argjson win "${SHIP_UNSERVED_WINDOW:-86400}" --argjson now "${SHIP_NOW:-null}" "$SHIP_LOGIN_NORM"'
+    ($row.unserved_reply // "") as $needle
+    | (($row.request // "") | select(startswith("comment ")) | ltrimstr("comment ")) as $phrase
+    | if $needle == "" or ($row.login // "") == "" then empty else
+        (.) as $all
+        | [$all[] | select((.author | norm) == ($me | norm) and (.body | startswith($phrase)))]
+        | sort_by(.created_at) | reverse
+        | [.[] | . as $r
+            | [$all[] | select(.issue == $r.issue and .created_at >= $r.created_at
+                               and (.author | norm) == ($row.login | norm))]
+            | sort_by(.created_at) | first // empty]
+        | first // empty
+        | select(($now // now) - (.created_at | fromdateiso8601) < $win)
+        | select((.body | ascii_downcase) | contains($needle | ascii_downcase))
+        | $needle
+      end' <<<"$1" 2>/dev/null
+}
+
 # ship_require_no_trigger <file>: refuse, exit 1, a PR body, comment or thread
 # reply carrying a comment-transport reviewer's request phrase (`Request: comment
 # <phrase>` under the profile's `## Reviewers`): the host delivers every mention,

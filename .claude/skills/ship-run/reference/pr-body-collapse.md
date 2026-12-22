@@ -25,7 +25,8 @@ outline](pr-body.md#the-change-outline) notes.
 Write a wrapped section once, in the write that finishes it. Only that write
 carries the block: the `## Review` placeholder written at open and any interim
 write carry none. Review is finished at the phase-7 exit, and Verification at
-the write that carries its phase-3 results. A section write keeps the old
+the write that carries its last result: the phase-3 one, or the word that
+replaced an `owed`. A section write keeps the old
 section's `<details>` blocks verbatim below the new content by default, so a
 plain second write of a wrapped section leaves the first block behind. Where a
 finished wrapped section must change anyway, rewrite it with

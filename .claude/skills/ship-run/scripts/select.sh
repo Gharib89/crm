@@ -4,7 +4,9 @@
 # open sub-issue, walking candidates ascending until one passes. A parent is
 # numbered before its children, so one carrying the label would be picked first
 # and shipped as one oversized PR; one whose sub-issues are all closed is
-# selectable again, so leftover work is not hidden forever.
+# selectable again, so leftover work is not hidden forever. In a cloud sandbox
+# (ship_cloud_sandbox) a candidate carrying the profile's `Skip label:` is passed
+# over before the host is asked about it: a run there could not verify its change.
 #
 #   select
 #
@@ -22,6 +24,16 @@ ship_help "$usage" "$@"
 ship_load_host
 label=$(ship_triage_label ready-for-agent)
 candidates=$(host_issues_ready "$label") || ship_tooling "cannot list ready issues"
+skip=""
+if ship_cloud_sandbox && profile=$(ship_profile_path) && [ -f "$profile" ]; then
+  body=$(cat "$profile") || ship_tooling "cannot read $profile"
+  skip=$(ship_skip_label "$body")
+fi
+if [ -n "$skip" ]; then
+  # Any casing, as GitHub compares label names.
+  candidates=$(jq --arg l "$skip" '($l | ascii_downcase) as $l
+    | map(select(any(.labels[]; ascii_downcase == $l) | not))' <<<"$candidates") || ship_tooling "cannot read the ready issues' labels"
+fi
 while IFS= read -r c; do
   [ -n "$c" ] || continue
   n=$(jq -r .number <<<"$c")

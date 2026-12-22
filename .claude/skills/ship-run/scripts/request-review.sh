@@ -18,11 +18,12 @@
 #
 # `requested_at` is the ISO-8601 time of the review_requested event the
 # read-back found, or, under the comment transport, the host's own creation time
-# for that comment. Phase 7 passes it to `poll-pr --since` so the round counts on
-# whatever head it lands on. The host's clock wherever the host keeps one, because
-# a local clock running ahead would put `since` in the future and strand the round
-# it asked for; a host that records no time for the comment falls back to a wall
-# clock read before the post, which is at or before the comment it stands for.
+# for that comment. After a comment, and on Azure DevOps, phase 7 passes it to
+# `poll-pr --since` so the round counts on whatever head it lands on. The host's
+# clock wherever the host keeps one, because a local clock running ahead would
+# put `since` in the future and strand the round it asked for; a host that
+# records no time for the comment falls back to a wall clock read before the
+# post, which is at or before the comment it stands for.
 #
 # A block's optional `Quota-check: <command>` is run once before any post, from
 # the checkout's top, with the PR number as its last argument (stdout's last
@@ -37,9 +38,13 @@
 # stdout: {pr, name, login, requested, readback[], requested_at}, plus `check`
 #         {exit, line} when the block has a Quota-check (`failed_open` true on
 #         a fail-open exit); a declined round prints requested false, readback
-#         [], requested_at null and `not_reviewed` "quota"
+#         [], requested_at null and `not_reviewed` "quota"; one the host's comments
+#         show the reviewer refusing this account prints the same with `not_reviewed`
+#         "unserved" and `unserved_reply`, the block's text it matched
 # exit: 0 requested and read back · 1 not read back (never-queued after one retry) · 2 usage ·
-#       3 the Quota-check declined the round (not reviewed: quota)
+#       3 the round was declined, nothing posted: the Quota-check (not reviewed: quota) or
+#       the host's recent comments, which show the reviewer refusing this account
+#       (not reviewed: unserved, from the block's `Unserved-reply:`)
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
 usage='usage: request-review <pr> --reviewer <name>'
@@ -95,6 +100,23 @@ if [ -n "$cmd" ]; then
 fi
 addcheck='. + (if $check == null then {} else {check: $check} end)'
 ship_load_host
+
+# The unserved check, after the quota check and before any post: a reviewer that
+# refused this account's last request, under 24h ago, in the host's recent
+# comments would refuse this one too, so nothing is posted (one read, no request).
+# No evidence, or a stale refusal, requests.
+# A block with no `Unserved-reply:` makes no host call here.
+unserved=
+# read-checked: $row is ship_reviewer_by_name's parsed block, and a failed jq here reads as no Unserved-reply, which only skips the check
+if jq -e '.unserved_reply != null' >/dev/null <<<"$row"; then
+  unserved=$(ship_reviewer_unserved "$(host_repo_recent_comments 2>/dev/null)" "$row" "$(host_identity 2>/dev/null)")
+fi
+if [ -n "$unserved" ]; then
+  jq -cn --argjson pr "$pr" --arg n "$name" --arg l "$login" --argjson check "$check" --arg u "$unserved" \
+    '{pr: $pr, name: $n, login: $l, requested: false, readback: [], requested_at: null, not_reviewed: "unserved", unserved_reply: $u}
+     | . + (if $check == null then {} else {check: $check} end)'
+  exit 3
+fi
 
 # The comment transport. One post, already verified by the adapter, so there is
 # no second attempt to make: a phrase that posted twice would draw two rounds.

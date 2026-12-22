@@ -17,7 +17,7 @@ $names
 EONAMES
   printf '%s\n' "$names"
 }
-result_words='pass|fail|deferred-to-ci|unavailable|unexercised|n/a'
+result_words='pass|fail|deferred-to-ci|unavailable|unexercised|owed|n/a'
 # A recorded word, `close 3` stamping it with the head it was recorded on.
 result_re="($result_words)( at [0-9a-f]+)?"
 # The section's entries, `- <name>: <what>` each. A note after the word may
@@ -42,10 +42,7 @@ parse_result() { # parse_result <arg>
   case $1 in *=*) ;; *) ship_tooling "--result takes <name>=<word>[: <note>], word one of ${result_words//|/, }" ;; esac
   rname=${1%%=*}; rest=${1#*=}; rword=${rest%%:*}
   case $rest in *:*) rnote=${rest#*:}; rnote=${rnote# } ;; *) rnote="" ;; esac
-  case $rword in
-    pass | fail | deferred-to-ci | unavailable | unexercised | n/a) ;;
-    *) ship_tooling "--result word '$rword' is not one of ${result_words//|/, }" ;;
-  esac
+  [[ $rword =~ ^($result_words)$ ]] || ship_tooling "--result word '$rword' is not one of ${result_words//|/, }"
   [ "${rnote%%$'\n'*}" = "$rnote" ] || ship_tooling "a result note is one line"
   radd=false
   results_lines | nm=$rname w="$result_re" awk "$entry_of { f = 1 } END { exit !f }" && return 0
@@ -79,8 +76,8 @@ record_results() {
     # both (#933).
     at=$head
     if [ -z "$head_given" ]; then
-      ran=$(rests "Ran: $rname at " | tail -n 1)
-      [[ $ran =~ ^[0-9a-f]{7,64}$ ]] && at=$ran
+      ran=$(ran_sha "$rname")
+      [ -z "$ran" ] || at=$ran
     fi
     text="$rword at $at"; [ -z "$rnote" ] || text="$text: $rnote"
     if [ "$radd" = true ]; then

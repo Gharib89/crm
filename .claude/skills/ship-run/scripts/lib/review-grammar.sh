@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The reviewer grammar: how a Run file's `Round:` and `Stop:` lines and a
-# profile's `## Reviewers` rows read, as jq defs. Sourced by _lib.sh, never run.
+# profile's `## Reviewers` rows read, as jq defs, and how a `Suite:` line reads
+# (SHIP_SUITES, at the end). Sourced by _lib.sh, never run.
 #
-# `close 7` (gate_phase7) and `gate clean` (gate_clean) both splice
-# SHIP_REVIEW_GRAMMAR into their jq program, so the two cannot read one line two
+# `close 7` (gate_phase7), `gate clean` (gate_clean) and `summary` splice
+# SHIP_REVIEW_GRAMMAR into their jq program, so no two can read one line two
 # ways: a reading that differed would let a run close a phase the gate then holds
 # for the same evidence. The caller binds, before the defs:
 #   $evidence   the Run file's unfenced lines, each with a leading `- ` and its
@@ -12,9 +13,11 @@
 #   $round_re   the rest of a well-formed `Round: <name> ` line (run-file-readers.sh)
 # `settled` is not here: it needs the caller's coverage of each stamp ($cover).
 # No single quote may appear below: the string is spliced into a quoted program.
-# shellcheck disable=SC2034 # read by run-file-clean-gate.sh and run-file-phase-gates.sh
+# shellcheck disable=SC2034 # read by run-file-clean-gate.sh, run-file-phase-gates.sh and run-file-verb-summary.sh
 SHIP_REVIEW_GRAMMAR='
       def rests($prefix): [$evidence[] | select(startswith($prefix)) | ltrimstr($prefix)];
+      # The overrides a human weighs: every `Override: ` line but a `none`.
+      def overrides: rests("Override: ") | map(select(. != "" and . != "none" and . != "None."));
       # The last `Stop: <name>: ` rest as written, empty when the reviewer has none.
       def last_stop($name): rests("Stop: " + $name + ": ") | last // "";
       # `not reviewed: <cause>` is `not reviewed` with its cause attached.
@@ -53,3 +56,15 @@ SHIP_REVIEW_GRAMMAR='
       # reviewed, did not land, or spent its Cap: with findings.
       def owes_fallback($name): (stop($name) | IN("not reviewed", "not landed")) or cap_spent($name);
 '
+
+# A `Suite: <name>: <pass|flaky|break> at <sha>[: <note>]` rest, read the one way
+# both `gate clean` and `gate summary`'s audit section read it: an array of rests
+# in, each suite's last line out as {n, w, s, t}, t the rest as written, and
+# at_head($h) on one of them saying whether its stamp is that head (either one a
+# prefix of the other). No single quote may appear below: the string is spliced
+# into a quoted program.
+# shellcheck disable=SC2034 # read by run-file-clean-gate.sh and run-file-gate-summary.sh
+SHIP_SUITES='
+      def suites_last: [.[] | capture("^(?<n>.+?): (?<w>pass|flaky|break) at (?<s>[0-9a-f]{7,64})(: |$)") as $c
+        | $c + {t: .}] | group_by(.n) | map(last);
+      def at_head($h): .s as $s | ($h | startswith($s)) or ($s | startswith($h));'

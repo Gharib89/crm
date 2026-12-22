@@ -12,9 +12,11 @@ host_issue_get()      { api "$R/issues/$1" --jq "$_norm_issue"; }
 # _gh_writers: each row on stdin gains `writer`, its author's `push` on the
 # repo, asked once per distinct author; a failed call, or a row with no author,
 # is null. Not `author_association`: an org MEMBER or an outside COLLABORATOR
-# can hold read access only. Issue comments and review threads share it.
-_gh_writers() {
+# can hold read access only. Issue comments and review threads share it, each
+# passing on its caller's `ungraded`, which returns the rows as they came.
+_gh_writers() { # [ungraded]
   local c login push perms='{}'
+  [ "${1:-}" != ungraded ] || { cat; return; }
   c=$(cat)
   while IFS= read -r login; do
     # read-checked: a failed call leaves push empty, which the line below reads as writer null, the documented "host could not tell"
@@ -23,10 +25,15 @@ _gh_writers() {
   done < <(jq -r '[.[].author | strings] | unique[]' <<<"$c")
   jq --argjson p "$perms" 'map(. + {writer: ({"true": true, "false": false}[$p[.author // ""] // ""])})' <<<"$c"
 }
-host_issue_comments() {
+host_issue_comments() { # <n> [ungraded]
   local c
   c=$(api "$R/issues/$1/comments" --paginate --jq '.[] | {author: .user.login, body, created_at}' | jq -s .) || return 1
-  _gh_writers <<<"$c"
+  _gh_writers "${2:-}" <<<"$c"
+}
+host_repo_recent_comments() {
+  # paged: the newest 100 comments of the repository, newest first, are all the evidence wanted
+  api "$R/issues/comments" -X GET -f sort=created -f direction=desc -f per_page=100 \
+    --jq '.[] | {author: .user.login, body, created_at, issue: (.issue_url | split("/") | last | tonumber)}' | jq -s .
 }
 # GitHub has native issue dependencies, so a failed query is "unavailable" rather than empty.
 host_issue_blockers_open() {
