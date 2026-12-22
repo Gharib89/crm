@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The one deterministic core of update-skills: what a refresh moves, as one
 # JSON plan. Run after the source-repo skills are refreshed, because the pins a
-# refresh installs are the refreshed Ship's and setup-skills': the working tree
+# refresh installs are the refreshed source-repo skills': the working tree
 # is the new side, and <old> (default HEAD, the commit before the refresh) the
 # old one.
 #
 #   plan <checkout> <heads-file> [--old <ref>]
 #
-# <heads-file> is `heads`' answer, whose `heads` map is read, injected rather
+# <heads-file> is `heads`' answer, whose `heads` and `deleted` are read, injected rather
 # than fetched here so the plan is testable with no network. A skill it omits
 # has no known head: never a drift row, never an offered update.
 #
@@ -16,6 +16,7 @@
 #          "composed": [{skill, source, pin, old_ref, install}],
 #          "drift": [{skill, pin, head}],
 #          "others": [{skill, source, old_ref, head, install}],
+#          "deleted": [{skill, source, old_ref, head}],
 #          "sections": [{section, template}],
 #          "retired": [{skill, version, term, replacement}],
 #          "rehash": [{skill, source, ref, install}]}
@@ -32,6 +33,8 @@
 #   drift: a composed skill whose upstream head is not its pin.
 #   others: every other repo-scoped lock entry whose head differs from its old_ref,
 #     installed at the head so the next run has a ref to compare.
+#   deleted: a lock entry, composed or not, whose folder is gone at the upstream
+#     head: no install, since the head has nothing to install.
 #   sections: the setup-skills sections whose template file or directory
 #     differs between the old and new copies; SKILL.md is not a template.
 #     The two local gate templates are told apart by docs/agents/harness.md,
@@ -71,6 +74,7 @@ done
 git -C "$root" rev-parse -q --verify "$old^{commit}" >/dev/null || ship_fail "not a commit in $root: $old"
 lock=$(jq -ce 'select(type == "object")' "$root/skills-lock.json" 2>/dev/null) || ship_fail "cannot read lock: $root/skills-lock.json"
 heads=$(jq -ce '.heads | select(type == "object")' "$headsf" 2>/dev/null) || ship_fail "cannot read heads: $headsf"
+deleted=$(jq -ce '.deleted // [] | arrays' "$headsf" 2>/dev/null) || ship_fail "cannot read heads: $headsf"
 oldlock=$(git -C "$root" show "$old:skills-lock.json" 2>/dev/null | jq -ce 'select(type == "object")' 2>/dev/null) || oldlock='{}'
 
 skills=.claude/skills
@@ -119,7 +123,7 @@ for pair in pull_request_template.md:pr-template reviewers:reviewer-scaffolding 
 done
 
 jq -n --arg old "$old" --argjson composed "$(us_composed "$root")" --argjson lock "$lock" --argjson oldlock "$oldlock" \
-  --argjson heads "$heads" --argjson versions "$versions" --argjson sections "$sections" --argjson retired "$retired" "$us_source_repo"'
+  --argjson heads "$heads" --argjson deleted "$deleted" --argjson versions "$versions" --argjson sections "$sections" --argjson retired "$retired" "$us_source_repo"'
   def install($src; $ref; $s): "npx skills@1.8.1 add \($src)#\($ref) --skill \($s) --agent claude-code codex -y </dev/null";
   ($composed | map(.skill)) as $names
   | {mode: (if $lock.skills["ship-run"].source? == "." then "source" else "consumer" end),
@@ -134,6 +138,7 @@ jq -n --arg old "$old" --argjson composed "$(us_composed "$root")" --argjson loc
        | select($heads[.key] != null and $heads[.key] != $was)
        | {skill: .key, source: .value.source, old_ref: $was, head: $heads[.key],
           install: install(.value.source; $heads[.key]; .key)}],
+     deleted: [$deleted[] | {skill, source: $lock.skills[.skill].source, old_ref: ($oldlock.skills[.skill].ref? // null), head}],
      sections: $sections,
      rehash: [$lock.skills | to_entries | sort_by(.key)[]
        | select(.value.computedHash == "" and .value.ref != null and (.value | source_repo | not))

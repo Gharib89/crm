@@ -135,12 +135,14 @@ host_identity() {
 # walk; preflight reports unknown and the merge tells.
 host_can_push() { printf 'unknown'; }
 
+# A work item's `System.Tags`, one `;`-separated string, as the labels it is.
+ADO_TAGS='def tags: (.fields["System.Tags"] // "") | split(";") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""));'
 _wi_norm() {
-  jq --arg closed "$ADO_CLOSED" '{number: .id, title: .fields["System.Title"],
+  jq --arg closed "$ADO_CLOSED" "$ADO_TAGS"'{number: .id, title: .fields["System.Title"],
     body: (.fields["System.Description"] // ""),
     state: (if (.fields["System.State"] == $closed) or (.fields["System.State"] == "Removed") then "closed" else "open" end),
     is_pr: false,
-    labels: ((.fields["System.Tags"] // "") | split(";") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))),
+    labels: tags,
     assignees: [.fields["System.AssignedTo"].uniqueName // empty],
     created_at: .fields["System.CreatedDate"],
     url: (._links.html.href // ($org + "/" + ($project | @uri) + "/_workitems/edit/" + (.id | tostring)))}' \
@@ -158,6 +160,8 @@ host_issue_comments() {
   invoke GET wit comments 7.1-preview --route-parameters project="$SHIP_PROJECT" workItemId="$1" \
     | jq '[.comments[] | {author: .createdBy.uniqueName, body: .text, created_at: .createdDate, writer: null}]'
 }
+# No repo-wide comment listing: every work item's comments are its own read.
+host_repo_recent_comments() { echo '[]'; }
 # Predecessor links (System.LinkTypes.Dependency-Reverse) are the blockers; ADO
 # has the concept, so a failed read is "unavailable" rather than empty.
 host_issue_blockers_open() {

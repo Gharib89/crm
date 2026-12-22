@@ -38,17 +38,16 @@ human unassigning by hand. `existing PR` is an open PR whose body
 
 ## The worktree
 
-The branch `<type>` (`feat`, `fix`, `docs`, ...) and `<slug>` come from the
-`read-issue` result. Attended, `isolate <issue> <type> <slug>` fetches, branches
-`<type>/<slug>-<issue>` from `origin/HEAD`, creates the worktree
-`<slug>-<issue>` in the main checkout's worktree container
-([runtime-map.md](runtime-map.md)), lists the container once in the repo's
-shared exclude file (`<git common dir>/info/exclude`), copies each `--carry
-<file>` (the profile's `Carry:` files) in one way, and prints the path. For a
-`<slug>` already ending in `-<issue>`, `isolate` drops that suffix so the number
-appears once; `--rework` keeps the slug as given, since it names the PR's own
-branch. Unattended, `isolate ... --in-place` does the same fetch and branch in
-the sandbox clone, which is already isolation: no worktree, no carry.
+The branch `<type>`
+(`feat|fix|docs|refactor|chore|perf|test|build|ci|style|revert`, others refused)
+and `<slug>` come from the `read-issue` result. Attended,
+`isolate <issue> <type> <slug>` fetches, branches `<type>/<slug>-<issue>` from
+`origin/HEAD`, creates the worktree `<slug>-<issue>` in the main checkout's
+worktree container ([runtime-map.md](runtime-map.md)), lists the container
+once in the repo's shared exclude file (`<git common dir>/info/exclude`),
+copies each `--carry <file>` (one per profile `Carry:` file) in one way, and
+prints the path. Unattended, `isolate ... --in-place` does the same fetch and
+branch in the sandbox clone, which is already isolation: no worktree, no carry.
 
 Creating the worktree is `isolate`'s call alone, rather than a runtime's
 worktree tool or a bare `git worktree add`: it is what lands the worktree at the

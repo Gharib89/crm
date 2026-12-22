@@ -9,43 +9,45 @@
 - [Needs attention: what the run left for someone](#needs-attention-what-the-run-left-for-someone)
 - [Writing and reading it back](#writing-and-reading-it-back)
 
-The body is written once at `open-pr` and rewritten a section at a time after
-that, so it is the one artifact of the run a human reads without the
-transcript. It is written **for the reviewer**, not as the run's record: the
-merge summary is the record, so nothing the body leaves out is lost.
+The body is written once at `open-pr` and rewritten by section after that, so it
+is the one artifact of the run a human reads without the transcript. It is
+written **for the reviewer**, not as the run's record: the merge summary is the
+record, so nothing the body leaves out is lost.
 
 ## Opening it
 
 `open-pr <issue> --title --body-file` pushes and prints a `create`, none where a
 PR is open; run it as printed, as its own shell call, since a runtime can count
 a PR only when the create is the whole call ([runtime-map.md](runtime-map.md));
-then `open-pr <issue> --verify`. The title is a Conventional-Commit subject
-stating the outcome the change delivers, honouring `Subject constraints:`, fixed
-later with `update-pr-title`. Then `reflect <issue> <pr>`.
+then `open-pr <issue> --verify`, whose answer you check as the
+[read-back](#writing-and-reading-it-back) in place of a `read-pr`. Then
+`reflect <issue> <url>`, the `url` it answered. The title is a
+Conventional-Commit subject stating the outcome the change delivers, honouring
+`Subject constraints:`, fixed later with `update-pr-title`.
 
 ## What the body carries
 
 The repo's template per the profile's `## PR`, filled through its own headings,
 each kept verbatim; **with no template, the run writes the headings below
-itself**, because
-`open-pr` synthesizes none and a body that skips one is a body phase 7 cannot
-write into. Every variant carries:
+itself**, since a section added later lands after the footer. Every variant
+carries:
 
 - **`Closes #<issue>` on its own line above the first `## ` heading**, where no
-  section rewrite reaches it. The mechanic translates it for the host, and puts
-  it there itself when the body arrives without one.
+  section rewrite reaches it. The create links the issue even when the body
+  lacks the line.
 - **`## Why the change`**: the problem and what becomes possible now.
-- **`## Change outline`**: the behavioural fence below.
+- **`## Change outline`**: the behavioural fence [below](#the-change-outline).
 - **`## Special things to note`**: the Door line first, so it is never
   `None.` ([below](#special-things-to-note-the-folded-deviations)).
 - **`## Needs attention`**: what the run left for someone
   ([below](#needs-attention-what-the-run-left-for-someone)).
-- **`## Verification`**: each applicable verification's phase-3 result and what
+- **`## Verification`**: each applicable verification's recorded result and what
   ran, or `None applicable: <reason>`.
-- **`## Review`**, one placeholder line per reviewer at open, filled at the
-  phase-7 exit with its exit word, what its rounds found and what became of
-  the findings ([review-loop.md](review-loop.md#the-exit)). Its long part, and
-  Verification's, is collapsed on GitHub, per
+- **`## Screenshots`**, if any: [screenshots.md](screenshots.md).
+- **`## Review`**, one line per reviewer: at open its exit where the lane
+  already fixes it ([inline](small-lane.md#the-inline-lane)), else a placeholder
+  the phase-7 exit fills ([review-loop.md](review-loop.md#the-exit)). Its long
+  part, and Verification's, is collapsed on GitHub, per
   [pr-body-collapse.md](pr-body-collapse.md#collapsing-long-sections), when an
   entry carries more than three lines of detail.
 - **The attribution footer**, where the environment provides one for pull
@@ -53,27 +55,26 @@ write into. Every variant carries:
   with it, under a `## ` heading of its own that ship adds where no template
   carries one (`## Attribution`), after every section a later phase rewrites.
 
-The Change outline keeps the shape [below](#the-change-outline), and `Needs
-attention`, `Verification` and `Review` keep one line per entry, with `None.` or
-`None applicable: <reason>` when there is none; past those, what a section says,
-and at what length, is written for its reader.
+`Needs attention`, `Verification` and `Review` keep one line per entry, with
+`None.` or `None applicable: <reason>` when there is none; past those, what a
+section says, and at what length, is written for its reader.
 
 ## The Change outline
 
 Draw it from the diff at phase 6, not from phase 2's design; a redraw is not a
-deviation. `read-pr`'s `outline_missing` lists the changed paths the outline
-does not mention, and is the read-back check for it. A vendored skill's files
-count as mentioned by their folder, `<name>/` in the project skill folder.
+deviation. The read-back's `outline_missing` lists the changed paths the
+outline does not mention. A vendored skill's files count as mentioned by their
+folder, `<name>/` in the project skill folder.
 
 It is a `diff` fence over a call tree, control flow, pseudocode or component
 tree, showing what the change **does**. Text forms only: Azure DevOps renders
-neither mermaid nor HTML, and the `diff` fence shows the before and the after in
-one view. **One behavioural fence per PR**, preferably 15 lines or fewer.
-A **carrier file tree** may follow in a second fence, only when the same edit
-lands in more than two files; it is not behavioural, so the count and the budget
-are the first fence's alone. Every
-node is a real symbol, each tree's root carries its file path, and no line
-carries a line number: the first review-round push rots them.
+neither mermaid nor HTML. **One behavioural fence per PR**, preferably 15 lines
+or fewer. A **carrier file tree** may follow in a second fence, only when the
+same edit lands in more than two files; the count and the budget are the first
+fence's alone. Every node is a real symbol, each tree's root carries its file
+path, its children are indented past the diff marker (`+  sub()`, never
+`+└─ sub()`), and no line carries a line number: the first review-round push
+rots them.
 
 **The hatch is narrow.** The visible line `Shape: none, mechanical (<kind>).`
 replaces the fence only where the reviewer's question is "did the text change
@@ -124,10 +125,13 @@ not the deviations log.
 
 ## Writing and reading it back
 
-**Every title or body write to an open PR ends with `read-pr <pr>`**, its `## `
-headings checked against the ones the body owes.
+**Every title or body write to an open PR ends with `read-pr <pr>`**, its
+`headings` checked against the ones the body owes; `update-pr-body` adds a
+missing one.
 `update-pr-body <pr> --section <name> --body-file <path>` replaces one section
 and writes its `## <name>` line itself, so the file holds the content alone.
+**Sections ready together go in one call**, that flag pair repeated per section:
+each changed body fires the `edited` workflows once, `changed: false` none.
 `--preamble` replaces everything above the first heading, where the closing line
 sits, carrying the old closing line over when the new content lacks one; a body
 with no heading is preamble entire.

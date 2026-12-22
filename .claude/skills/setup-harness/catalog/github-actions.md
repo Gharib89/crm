@@ -18,8 +18,9 @@ Run: `actionlint -pyflakes= {files}`
 Hook: local
 Pin: package go github.com/rhysd/actionlint/cmd/actionlint
 Route: `GOBIN="$HOME/.local/bin" go install github.com/rhysd/actionlint/cmd/actionlint@{version}`; Blocked: release binaries, `download-actionlint.bash`
-Done test: `[[ " $(actionlint --version 2>&1) " == *[!0-9.]{version}[!0-9.-]* ]]`
-Constraints: needs Go 1.25 or later, else the module proxy fetches a toolchain (which the cloud sandbox passes).
+Release: rhysd/actionlint `actionlint_{version}_{os}_{arch}.{archive}` `actionlint_{version}_checksums.txt`
+Done test: `v={version}; [[ " $(actionlint --version 2>&1) " == *[!0-9.]${v#v}[!0-9.-]* ]]`
+Constraints: needs Go 1.25 or later, else the module proxy fetches a toolchain (which the cloud sandbox passes). The release build prints its version without the pin's `v`, which the done test strips.
 Traps: it runs `shellcheck` and `pyflakes` on `run:` scripts when either is on `PATH`, so results change with `PATH`: `Run:` turns pyflakes off, and the hook adds `-shellcheck=` unless the Shell entry's ShellCheck is wired (apt pins it). Its runner labels are compiled in: a new GitHub label or a self-hosted one needs a newer actionlint or `self-hosted-runner.labels` in `.github/actionlint.yaml`.
 
 ### zizmor

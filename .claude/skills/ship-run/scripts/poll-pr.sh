@@ -7,13 +7,13 @@
 # read is cut off at what is left of the call's cap, and a cut read answers
 # pending with the cursor the same way.
 #
-#   poll-pr <pr> [--reviewer <name> [--since <iso>]] [--brief, or --brief --full <id>[,<id>]|open]
+#   poll-pr <pr> [--reviewer <name> [--since <iso>] [--ci-pending-ok]] [--brief, or --brief --full <id>[,<id>]|open]
 #           [--sha <sha>] [--timeout <s>] [--interval <s>] [--cursor <c>]
 #
 # `--cursor <c>` resumes the window a pending answer carried: its deadline, its
 # landing rule's since instant, its start (so `waited_s` counts from the first
 # call) and the head it waits for where --sha fixed one. The caller passes <pr>
-# and its --reviewer, --brief and --full flags again, and no --since or
+# and its --reviewer, --ci-pending-ok, --brief and --full flags again, and no --since or
 # --timeout, which the cursor already fixed: both are refused with it, and so is
 # a cursor that does not read.
 #
@@ -33,7 +33,10 @@
 # pointless), or every check on the head has completed and, with --reviewer, a
 # SUBSTANTIVE review by that reviewer's login has landed. `substantive` is the landing
 # signal: Ship's grade of each row, applied here above the host
-# (`SHIP_SUBSTANTIVE` in _lib.sh defines it).
+# (`SHIP_SUBSTANTIVE` in _lib.sh defines it). `--ci-pending-ok`, which only phase 7
+# passes, drops the wait on checks and nothing else: phase 8's `ci-wait` and the
+# merge gate hold the CI legs, so a landed round need not wait for them. The
+# answer still names what is pending in `checks` and `pending_checks`.
 #
 # A host read that fails with no HTTP status (a dropped connection, a TLS
 # timeout) is no answer yet: the poll keeps its window and reads again, and ends
@@ -51,9 +54,9 @@
 #     after <iso>, on ANY head. Such a reviewer delivers one round per request
 #     and posts it once, so a push between the request and the review leaves
 #     the round keyed to the older head, where the head rule would wait out the
-#     whole window. Pass `request-review`'s `requested_at` or `open-pr
-#     --verify`'s `created_at`; with `--reviewer` and no `--since` the poll asks the host
-#     (`host_pr_requested_at`) for the latest instant that reviewer was requested
+#     whole window. Pass `request-review`'s `requested_at` (after a comment, or
+#     on Azure DevOps) or `open-pr --verify`'s `created_at`; with `--reviewer`
+#     and no `--since` the poll asks the host (`host_pr_requested_at`) for the latest instant that reviewer was requested
 #     and uses it, and is refused only where the host has none. Matching by time
 #     rather than by requesting login is deliberate: the login a request is made
 #     under and the login the host records can differ. A row with a null
@@ -197,7 +200,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot so
 # The hard bound on waiting a run out, written once: the usage line is where a
 # run reads it.
 ceiling=1800
-usage="usage: poll-pr <pr> [--reviewer <name> [--since <iso>, default the latest request of that reviewer on the host], whose workflow run or native status, under a comment transport, holds the window open past --timeout, to ${ceiling}s after that request, or after the window start without one] [--brief, or --brief --full <id>[,<id>]|open to read those rounds or threads whole] [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is done: false] [--timeout <s>] [--interval <s>] [--cursor <c>, the cursor a status: pending answer carried, to resume its window; no --since or --timeout; a call holds the tool at most ${SHIP_CALL_CAP}s]"
+usage="usage: poll-pr <pr> [--reviewer <name> [--since <iso>, default the latest request of that reviewer on the host], whose workflow run or native status, under a comment transport, holds the window open past --timeout, to ${ceiling}s after that request, or after the window start without one] [--ci-pending-ok, with --reviewer: a landed round ends the poll while checks are pending] [--brief, or --brief --full <id>[,<id>]|open to read those rounds or threads whole] [--sha <sha>, the head to wait for, default the local HEAD when on the PR head branch, else none; a window closing first is done: false] [--timeout <s>] [--interval <s>] [--cursor <c>, the cursor a status: pending answer carried, to resume its window; no --since or --timeout; a call holds the tool at most ${SHIP_CALL_CAP}s]"
 ship_help "$usage" "$@"
 ship_args "$usage" pr "$@"
 # shellcheck source=poll-pr.d/args.sh

@@ -60,6 +60,10 @@ LOCAL_ONLY=''
 # The profile's Excluded: prefixes, one per line: the edit rung skips a file
 # under one, which belongs to no TURN_ROWS row and is no new root.
 EXCLUDED=''
+# A workspace root's own files (`package.json`, `pnpm-workspace.yaml`), repo-
+# relative and space-separated: a change to one belongs to no member and is no
+# new root, and re-checks every TURN_ROWS member.
+WORKSPACE_FILES=''
 # The roots whose dependencies install into the checkout, one per line:
 #   <name>|<present test>|<frozen install>
 # Both commands run from the repo root, so each names its root's path, and the
@@ -67,7 +71,7 @@ EXCLUDED=''
 # when an earlier install of the root never passed.
 DEPS_ROWS=''
 # <<< setup-harness configuration
-: "${DEPS_ROWS=}" "${EDIT_GLOBS=}" "${EDIT_RUN=}" "${FULL_RUN=}" "${TURN_ROWS=}" "${FULL_ROWS=}" "${LOCAL_ONLY=}" "${EXCLUDED=}"
+: "${DEPS_ROWS=}" "${EDIT_GLOBS=}" "${EDIT_RUN=}" "${FULL_RUN=}" "${TURN_ROWS=}" "${FULL_ROWS=}" "${LOCAL_ONLY=}" "${EXCLUDED=}" "${WORKSPACE_FILES=}"
 
 rung=${1:-}
 case $rung in
@@ -227,11 +231,12 @@ rung_edit() {
 }
 
 # <file>: the TURN_ROWS row owning the file, else nothing. Prints `new-root`
-# for a file some row's globs match under no row's prefix, and nothing for one
-# under an EXCLUDED prefix.
+# for a file some row's globs match under no row's prefix, nothing for one
+# under an EXCLUDED prefix, and `workspace` for a WORKSPACE_FILES file.
 owner() {
   local row prefix member globs best='' blen=-1 kind=''
   excluded "$1" && return
+  case " $WORKSPACE_FILES " in *" $1 "*) printf workspace; return ;; esac
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     prefix=${row%%|*} member=${row#*|}; globs=${member#*|}; globs=${globs%%|*}
@@ -268,8 +273,13 @@ EOF
   fi
 }
 
+# <row>: append the row to `rows` (rung_turn's) unless it is already there.
+add_row() {
+  case $nl$rows in *"$nl$1$nl"*) ;; *) rows="$rows$1$nl" ;; esac
+}
+
 rung_turn() {
-  local f o rows='' pairs='' row files pair tab='	' new='' rec changed='' p
+  local f o rows='' pairs='' row files pair tab='	' new='' rec changed='' p ws=''
   if [ "$#" -eq 0 ]; then
     # Every uncommitted change, untracked files included. NUL-separated, so
     # no path comes back quoted; a rename's second record is its old path,
@@ -298,14 +308,23 @@ rung_turn() {
     case $o in
       '') ;;
       new-root) new="$new ${f%/*}" ;;
+      # Every member's suite: no file is handed to its affected tests.
+      workspace) ws=1
+        while IFS= read -r row; do
+          [ -n "$row" ] && add_row "$row"
+        done <<EOF
+$TURN_ROWS
+EOF
+        ;;
       # A deleted file still selects its member, whose typecheck may now
       # break, but is an argument to affected tests only in a row naming
       # {paths}, whose selector maps a path to tests by name.
-      *) case $nl$rows in *"$nl$o$nl"*) ;; *) rows="$rows$o$nl" ;; esac
+      *) add_row "$o"
          case ${o#*|*|*|*|*|} in *'{paths}'*) ;; *) [ -e "$f" ] || continue ;; esac
          pairs="$pairs$o$tab$f$nl" ;;
     esac
   done
+  [ -n "$ws" ] && pairs=''
   if [ -n "$new" ]; then
     record new-root unavailable
     printf -- '--- new-root: unavailable ---\nnew root %s: re-run setup-harness\n' "${new# }" >&2

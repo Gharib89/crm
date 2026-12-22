@@ -7,6 +7,123 @@ released version. See
 
 <!-- version list -->
 
+## v0.53.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: A cloud fire skips issues it cannot verify, by a profile Skip label
+  ([#1708](https://github.com/Gharib89/skills/pull/1708),
+  [`59cc917`](https://github.com/Gharib89/skills/commit/59cc9178fd9b8d6bc5685a47f2ee68bf84455294))
+
+
+## v0.52.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Move code-review, setup-matt-pocock-skills and wayfinder to 6634aff
+  ([#1684](https://github.com/Gharib89/skills/pull/1684),
+  [`a912578`](https://github.com/Gharib89/skills/commit/a912578868c6e8533cc50fb642e56b23e2f51e9e))
+
+
+## v0.51.0 (2026-12-13)
+
+### Features
+
+- **ship-run**: Move tdd, setup-matt-pocock-skills and wayfinder to 7dd7987
+  ([#1645](https://github.com/Gharib89/skills/pull/1645),
+  [`ef42a70`](https://github.com/Gharib89/skills/commit/ef42a7040cf916ef27aebe215bc2d0bff901487d))
+
+
+## v0.50.0 (2026-12-10)
+
+### Features
+
+- **ship-run**: Lead ## Screenshots with the screenshot baselines a PR changed
+  ([#1632](https://github.com/Gharib89/skills/pull/1632),
+  [`bee1906`](https://github.com/Gharib89/skills/commit/bee190631889c189432ed268be5a1481db6239ae))
+
+
+## v0.49.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Accept nested Disposable directories and refuse bad patterns at preflight
+  ([#1627](https://github.com/Gharib89/skills/pull/1627),
+  [`82760c0`](https://github.com/Gharib89/skills/commit/82760c024e9d1a2ebc78c0fb894b665000a3af5d))
+
+
+## v0.48.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Show a Verification's screenshots in the PR body
+  ([#1623](https://github.com/Gharib89/skills/pull/1623),
+  [`e30d9ac`](https://github.com/Gharib89/skills/commit/e30d9ac46e2af6620ee9b7ce056177f5894621b9))
+
+
+## v0.47.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Parallel audits use an isolation recipe or a lock per shared resource
+  ([#1622](https://github.com/Gharib89/skills/pull/1622),
+  [`a1cc5ae`](https://github.com/Gharib89/skills/commit/a1cc5ae5206edce2b72d483d9bdfc06288c02d0d))
+
+
+## v0.46.0 (2026-12-09)
+
+### Features
+
+- **setup-skills**: Pin zizmor 1.33.1 and suppress its dangerous-triggers finding on the review
+  workflow ([#1621](https://github.com/Gharib89/skills/pull/1621),
+  [`050dc14`](https://github.com/Gharib89/skills/commit/050dc14faa52bb51941bd834387abe059555fab7))
+
+
+## v0.45.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: The audit ledger, a Teardown line on Verification entries, and cleanup that reads
+  them ([#1618](https://github.com/Gharib89/skills/pull/1618),
+  [`358e98a`](https://github.com/Gharib89/skills/commit/358e98ae852726b637895e31c32082c5fa2a9382))
+
+
+## v0.44.0 (2026-12-08)
+
+### Features
+
+- **setup-harness**: --local installs a go install tool from its checksummed release on a host
+  without Go ([#1606](https://github.com/Gharib89/skills/pull/1606),
+  [`6a94826`](https://github.com/Gharib89/skills/commit/6a948265e4a4faba297f29f190cd44d7c3fbb839))
+
+
+## v0.43.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: Preflight drops a fallback reviewer the running account cannot use
+  ([#1591](https://github.com/Gharib89/skills/pull/1591),
+  [`b1035de`](https://github.com/Gharib89/skills/commit/b1035de056567650c7d92daf8cf2522be4a63f3f))
+
+
+## v0.42.1 (2026-12-07)
+
+### Bug Fixes
+
+- **ship-run**: Mechanics run on Windows and macOS Bash 3.2
+  ([#1590](https://github.com/Gharib89/skills/pull/1590),
+  [`a854813`](https://github.com/Gharib89/skills/commit/a854813d88d11f963cc0623c1d3d90bf9ce23726))
+
+
+## v0.42.0 (2026-12-06)
+
+### Features
+
+- **setup-harness**: Wire the detected secrets scanner as a staged-changes commit hook
+  ([#1568](https://github.com/Gharib89/skills/pull/1568),
+  [`33e7b65`](https://github.com/Gharib89/skills/commit/33e7b65d2ea519a2ffded2c6c5e67a3289146bfb))
+
+
 ## v0.41.0 (2026-12-05)
 
 ### Features

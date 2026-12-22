@@ -60,6 +60,7 @@ ship_missing_skill_reasons() {
       continue
     fi
     ref=$(jq -r --arg k "$skill" '(.skills[$k]?.ref? | select(type == "string" and . != "")) // "none"' <<<"$lock")
+    ref=${ref%$'\r'} # jq on Windows ends its lines in CRLF
     [ "$ref" = "${source#*#}" ] && continue
     printf 'skill off pin: %s at %s, pinned %s; run %s && npx skills@1.8.1 add %q --skill %q --agent claude-code codex -y\n' \
       "$skill" "$ref" "${source#*#}" "$link" "$source" "$skill"
@@ -113,6 +114,7 @@ ship_merge_allow_warnings() {
   rules=$(for f in "$config/settings.json" "$project/settings.json" "$project/settings.local.json"; do
     [ -f "$f" ] && jq -r '.permissions.allow[]? | strings' "$f" 2>/dev/null
   done)
+  rules=${rules//$'\r'/} # jq on Windows ends its lines in CRLF
   for call in merge.sh 'run-file.sh gate admit'; do
     hit=0
     while IFS= read -r rule; do

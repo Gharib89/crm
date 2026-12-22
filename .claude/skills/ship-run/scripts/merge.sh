@@ -41,9 +41,10 @@
 # after `ci-wait` re-fires a workflow on the same head (#1204). The sandbox
 # marker (ship_cloud_sandbox) with no `Sandbox merge: yes` under the
 # profile's `## Cloud lane` is `cloud-sandbox`, and a Codex run
-# (ship_runtime_merges) is `codex-runtime`, both handing the ready PR to whoever
-# merges (#1510); every profile line here is read
-# from the main checkout, not the feature branch under the gate. A head with no admission record
+# (ship_runtime_merges) is `codex-runtime`, both handing the open PR to whoever
+# merges (#1510), from ship_merge_handoff, which `gate summary` names first;
+# every profile line here is read from the main checkout, not the feature
+# branch under the gate. A head with no admission record
 # in the Run file (`run-file gate admit`: `clean` when the clean gate read that
 # head, `human` when the human said "merge", `waiver` with the ruling text when
 # a standing waiver or delegated ruling waived the hold) is `no-gate-record`. The record
@@ -64,10 +65,16 @@
 # The remote branch is deleted under a lease on the PR's head, so a branch
 # recreated under the same name after the merge keeps its commits: it is noted
 # on stderr and left, and `remote_branch_deleted` reads true, since no ref on
-# origin still points at the PR's head.
+# origin still points at the PR's head. A fork's head (`fork` set) deletes
+# nothing, its branch being the fork's, and reads true; the merged head is kept
+# for cleanup under `audit-pr-<pr>`, the report-only audit's branch.
+#
+# After the branch deletion, the PR's older screenshot sets are pruned from
+# `ship-screenshots`, the newest head's kept (`screenshots`, ADR 0026);
+# `screenshots_pruned` reads true where there was nothing to prune.
 #
 # stdout: {merged, issue_closed, remote_branch_deleted, base_updated,
-#          claim_released, ready_for_agent_removed}
+#          claim_released, ready_for_agent_removed, screenshots_pruned}
 #         `merge none` omits issue_closed, claim_released and ready_for_agent_removed.
 # exit: 0 every step true · 1 a step is false (re-run merge: an already-merged
 #       PR skips straight to the remaining steps), the PR is
@@ -106,13 +113,16 @@ ship_load_host
 main=$(cd "${wt:-.}" && ship_main_checkout) || ship_tooling "not inside a git checkout"
 
 merged=false; issue_closed=false; remote_deleted=false; base_updated=false; released=false; rfa_removed=false
+shots_pruned=false
 # A task-spec run has no issue: its steps are skipped, their flags stand true so
 # the exit test below reads only the steps that ran, and `finish` drops them.
 [ "$issue" != none ] || { issue_closed=true; released=true; rfa_removed=true; }
 finish() {
   jq -cn --argjson m "$merged" --argjson i "$issue_closed" --argjson r "$remote_deleted" \
     --argjson b "$base_updated" --argjson c "$released" --argjson l "$rfa_removed" --arg n "$issue" \
-    '{merged: $m, issue_closed: $i, remote_branch_deleted: $r, base_updated: $b, claim_released: $c, ready_for_agent_removed: $l}
+    --argjson s "$shots_pruned" \
+    '{merged: $m, issue_closed: $i, remote_branch_deleted: $r, base_updated: $b, claim_released: $c, ready_for_agent_removed: $l,
+      screenshots_pruned: $s}
      | if $n == "none" then del(.issue_closed, .claim_released, .ready_for_agent_removed) else . end'
   exit "$1"
 }
@@ -131,7 +141,10 @@ title=$(jq -er '.title // empty' <<<"$prj") || ship_tooling "PR $pr has no title
 branch=$(jq -er '.head_ref // empty' <<<"$prj") || ship_tooling "PR $pr has no head_ref"
 base=$(jq -er '.base_ref // empty' <<<"$prj") || ship_tooling "PR $pr has no base_ref"
 head=$(jq -er '.head_sha // empty' <<<"$prj") || ship_tooling "PR $pr has no head_sha"
-[ "$branch" != "$base" ] || ship_tooling "PR head is the base branch; refusing"
+# A fork's head (`fork` set) is a branch of the fork, never origin's: its name may
+# be the base's own, and there is nothing on origin to delete.
+fork=$(jq -c '.fork // null' <<<"$prj")
+[ "$fork" != null ] || [ "$branch" != "$base" ] || ship_tooling "PR head is the base branch; refusing"
 
 # 1. Merge, then verify: the read-back is what says the call took.
 if [ "$state" = merged ]; then merged=true
@@ -157,10 +170,7 @@ else
   # The profile is the main checkout's, never the feature branch's: the PR under the
   # gate must not grant its own sandbox merge or drop a leg from `Legs:`.
   profile=""; [ -f "$main/docs/agents/ship.md" ] && profile=$(cat "$main/docs/agents/ship.md")
-  if ship_cloud_sandbox && [ "$(ship_sandbox_merge "$profile")" != yes ]; then
-    ship_refuse "cloud-sandbox: $SHIP_CLOUD_SANDBOX_MARKER and the profile's Cloud lane has no 'Sandbox merge: yes'; this lane does not merge" "post the summary and stop: a human merges"
-  fi
-  ship_runtime_merges || ship_refuse "codex-runtime: a Codex run stops at the merge gate; the PR is ready to merge" "post the summary and stop: a human, or a Claude Code session the owner hands the PR to, merges"
+  handoff=$(ship_merge_handoff "$profile") && ship_refuse "${handoff%%$'\n'*}" "${handoff#*$'\n'}"
   root=$(cd "${wt:-.}" && ship_record_root) || ship_tooling "cannot locate the Run file root"
   record=$(ship_admission_kind "$root/ship-$run_id/run.md" "$gated")
   [ -n "$record" ] || ship_refuse "no-gate-record: no clean gate verdict, merge word or waiver recorded for $gated in $root/ship-$run_id/run.md" "record what admits this head with run-file gate admit, then merge again"
@@ -182,7 +192,7 @@ else
     held=$(cd "${wt:-.}" && bash "$SHIP_SCRIPTS/run-file.sh" gate clean - --head "$gated" --file "$root/ship-$run_id/run.md" <<<"$answer" 2>/dev/null)
     case $? in
       0) ;;
-      1) ship_refuse "clean-gate-held: $(jq -r '.held_by | join("; ")' <<<"$held")" "settle each hold, re-run ci-wait $pr --sha $gated --save $run_id and gate admit clean, then merge again; under a Default merge policy the human's merge is recorded with gate admit human" ;;
+      1) ship_refuse "clean-gate-held: $(jq -r "$SHIP_HELD_LINE"'.held_by | held_line' <<<"$held")" "settle each hold, re-run ci-wait $pr --sha $gated --save $run_id and gate admit clean, then merge again; under a Default merge policy the human's merge is recorded with gate admit human" ;;
       *) ship_tooling "cannot evaluate the clean gate on $gated: $(jq -r '.error // empty' <<<"$held" 2>/dev/null)" ;;
     esac
   else
@@ -201,8 +211,13 @@ fi
 [ "$merged" = true ] || { echo "PR $pr did not reach merged; stopping before any cleanup" >&2; finish 1; }
 # Remote deletion removes its tracking ref too. Keep the host-confirmed head so
 # cleanup can still distinguish merged commits from later local-only work.
-git -C "$main" update-ref "refs/ship/merged/$branch" "$head" \
-  || { echo "cannot retain merged head for cleanup; remote branch kept" >&2; finish 1; }
+# A fork's head is kept under the report-only audit's own branch, `audit-pr-<pr>`
+# (isolate --report-only), the name cleanup is given, since the fork's branch
+# name is not one this machine holds.
+merged_ref=$branch
+[ "$fork" = null ] || merged_ref=audit-pr-$pr
+git -C "$main" update-ref "refs/ship/merged/$merged_ref" "$head" \
+  || { echo "cannot retain merged head for cleanup; stopping before any branch delete" >&2; finish 1; }
 
 # 2. The linked issue: give the host's automation a beat, then close explicitly.
 if [ "$issue" != none ]; then
@@ -219,8 +234,12 @@ fi
 # 3. Remote branch: delete under a lease on the PR's head, then prove. ls-remote
 # --exit-code returns 2 only when no ref matches; 0 at another commit is a branch
 # recreated under the name, kept; anything else (0 at the PR's head, 128 transient) is not proof.
-git -C "$main" push --force-with-lease="refs/heads/$branch:$head" origin --delete "$branch" >/dev/null 2>&1 || true
-at=$(git -C "$main" ls-remote --exit-code origin "refs/heads/$branch" 2>/dev/null); rc=$?
+# A fork's branch is not on origin, so there is none to delete.
+if [ "$fork" != null ]; then at="" rc=2
+else
+  git -C "$main" push --force-with-lease="refs/heads/$branch:$head" origin --delete "$branch" >/dev/null 2>&1 || true
+  at=$(git -C "$main" ls-remote --exit-code origin "refs/heads/$branch" 2>/dev/null); rc=$?
+fi
 at=${at%%[[:space:]]*}
 if [ "$rc" -eq 2 ]; then remote_deleted=true
 elif [ "$rc" -eq 0 ] && [ "$at" != "$head" ]; then
@@ -228,12 +247,18 @@ elif [ "$rc" -eq 0 ] && [ "$at" != "$head" ]; then
   echo "origin/$branch is at $at, not the PR's head $head: recreated after the merge, so kept" >&2
 fi
 
+# 3b. Screenshots: keep the newest head's set on `ship-screenshots`, the one the
+# merged body links to, and drop the PR's older sets (lib/screenshots.sh). No
+# branch, no set or a host without image hosting is nothing to prune.
+if (cd "$main" && ship_screenshots_prune "$pr"); then shots_pruned=true
+else echo "screenshots: the PR's older sets on ship-screenshots were not pruned" >&2; fi
+
 # 4. Fast-forward the local base from the checkout that holds it. A plain pull
 # from the feature worktree would pull the base INTO the feature branch. A
 # transient index.lock from a concurrent `git status` is retried and left in
 # place (deleting one is only safe with no git process running, which this script
-# cannot prove). A diverged local base is reported and kept.
-git -C "$main" fetch origin >/dev/null 2>&1
+# cannot prove). A diverged local base is reported and kept. The pull or the ref
+# update fetches the base itself, so the merge is fetched once.
 holder=$(git -C "$main" worktree list --porcelain | awk -v b="refs/heads/$base" '$1=="worktree"{w=$2} $1=="branch" && $2==b {print w}' | head -1)
 if [ -n "$holder" ]; then
   fflog=$(mktemp); trap 'rm -f "$fflog"' EXIT
@@ -248,7 +273,9 @@ elif git -C "$main" show-ref --verify --quiet "refs/heads/$base"; then
   git -C "$main" fetch origin "$base:$base" >/dev/null 2>&1 && base_updated=true \
     || echo "local $base has diverged from origin/$base; left untouched" >&2
 else
-  base_updated=true  # no local base branch to update
+  # No local base branch to update: only origin's tracking ref moves.
+  git -C "$main" fetch origin "$base" >/dev/null 2>&1
+  base_updated=true
 fi
 
 # 5. Release the claim and strip ready-for-agent.
@@ -270,5 +297,5 @@ if [ "$issue" != none ]; then
 fi
 
 [ "$issue_closed" = true ] && [ "$remote_deleted" = true ] && [ "$base_updated" = true ] \
-  && [ "$released" = true ] && [ "$rfa_removed" = true ] && finish 0
+  && [ "$released" = true ] && [ "$rfa_removed" = true ] && [ "$shots_pruned" = true ] && finish 0
 finish 1

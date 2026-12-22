@@ -47,7 +47,11 @@ name: Claude PR Review
 # keeps this workflow off the PR head, so it lands no check run and is not a
 # CI leg.
 on:
-  issue_comment:
+  # zizmor 1.33 flags any issue_comment trigger as dangerous-triggers. It is
+  # deliberate here: the profile's `Request:` line needs it, the job gates on
+  # the PR author's association (see its `if:`), and the PR head is never
+  # checked out.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
 
 permissions:

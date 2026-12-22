@@ -12,7 +12,8 @@
 # Run from the worktree, with the profile's `Carry:` files as paths relative to
 # the checkout root, the same list `isolate --carry` takes. The main checkout is
 # `ship_main_checkout`'s, and a file is read from the root of the worktree
-# whatever the current directory. `Carry: None.` passes no files and answers ok.
+# whatever the current directory. No files answers ok; a run whose profile says
+# `Carry: None.` skips the call.
 #
 # stdout: {ok, match, differs, missing}
 #   ok: true when nothing differs and nothing is missing

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run-file mechanic: the gate, timing, prove, probe, call and note verbs. Sourced by ../run-file.sh, never run.
+# Run-file mechanic: the gate, prove, ran, probe and call verbs, and the way to the verbs with a file each. Sourced by ../run-file.sh, never run.
 # shellcheck disable=SC2154,SC2034 # shares the globals of run-file.sh (file, head, verb, usage)
 
 case $verb in
@@ -95,6 +95,10 @@ gate)
     # re-running the gate; only an object counts, and `jq -c` keeps it one line.
     gates=$(jq -rsc 'map(select(type == "object" and (.verdict | type) == "string")) | last | (.gates | select(type == "object")) // empty' <<<"$body" 2>/dev/null)
     [[ $verdict =~ ^[A-Za-z0-9_-]+$ ]] || ship_tooling "the gate's verdict '$verdict' is not one word"
+    # The gate's own contract is pass | fail | unavailable (#1636); a per-check
+    # status such as deferred-to-ci is no verdict, and refusing it here keeps a
+    # hand-written word from surfacing only later, at close 5 and gate clean.
+    case $verdict in pass | fail | unavailable) ;; *) ship_fail "the gate verdict '$verdict' is not one of pass, fail, unavailable (a check reported deferred-to-ci leaves the verdict pass)" ;; esac
     # A run with no secrets result scanned nothing for a credential before the
     # push, so its verdict is no pass, whatever the gate said.
     jq -e 'has("secrets")' >/dev/null 2>&1 <<<"${gates:-null}" || verdict=unavailable
@@ -105,57 +109,8 @@ gate)
   fi
   ;;
 timing)
-  parse_file "$@"
-  no_extra
-  # Every range on every phase line, in minutes. A `+1d` close crossed midnight
-  # UTC, so it carries the day; an aggregate whose end lands before its start
-  # crossed one too. Times are read by splitting on the arrow rather than by
-  # offset, because it is one character to gawk and three bytes to mawk.
-  awk '
-    function mins(t,   hm) { split(t, hm, ":"); return hm[1] * 60 + hm[2] }
-    function agg(a, b) { return (b < a) ? b + 1440 - a : b - a }
-    /^- \[.\] [0-9][0-9]* · / {
-      p = substr($0, 7); sub(/ .*/, "", p)
-      if (p in seen) next          # one phase, one line: the first, as a flip reads it
-      seen[p] = 1
-      s = $0
-      skipped = (s ~ / skipped \(.*\)$/)
-      sub(/ in_progress \([0-9][0-9]:[0-9][0-9]→\)$/, "", s)
-      sub(/ skipped \(.*\)$/, "", s)
-      total = 0; found = 0
-      # Only the trailing run of ranges is a stamp. A range-shaped substring
-      # inside the item text (a profile tail, a reason) is wording, not time,
-      # so the scan anchors at the end of the line and stops at the first
-      # thing that is not a range.
-      while (match(s, / \([0-9][0-9]:[0-9][0-9]→[0-9][0-9]:[0-9][0-9](\+1d)?\)$/)) {
-        r = substr(s, RSTART, RLENGTH)
-        s = substr(s, 1, RSTART - 1)
-        split(r, part, "→")
-        st = part[1]; sub(/^ \(/, "", st)
-        en = part[2]; day = (en ~ /\+1d/) ? 1440 : 0
-        sub(/\+1d/, "", en); sub(/\)$/, "", en)
-        total += mins(en) + day - mins(st)
-        if (!found) { last[p] = mins(en) + day; found = 1 }
-        first[p] = mins(st)        # the scan runs right to left, so this ends leftmost
-      }
-      phase[p] = skipped ? "skipped" : (found ? total : "unverified")
-    }
-    END {
-      for (p in seen) printf "phase\t%s\t%s\n", p, phase[p]
-      stp = (0 in first && 6 in last) ? agg(first[0], last[6]) : "unverified"
-      ptg = (6 in last && 8 in last) ? agg(last[6], last[8]) : "unverified"
-      printf "agg\tstart_to_pr\t%s\n", stp
-      printf "agg\tpr_to_gate\t%s\n", ptg
-    }
-  ' "$file" | jq -cRs --arg f "$file" '
-    def num: if . == "unverified" or . == "skipped" then . else tonumber end;
-    def m: if . == "unverified" or . == "skipped" then . else tostring + "m" end;
-    [split("\n")[] | select(. != "") | split("\t")] as $rows
-    | ($rows | map(select(.[0] == "phase") | {(.[1]): (.[2] | num)}) | add // {}) as $phases
-    | ($rows | map(select(.[0] == "agg") | {(.[1]): (.[2] | num)}) | add) as $agg
-    | {run_file: $f, start_to_pr: $agg.start_to_pr, pr_to_gate: $agg.pr_to_gate, phases: $phases,
-       row: ("start→PR \($agg.start_to_pr | m) · PR→gate \($agg.pr_to_gate | m) · per phase: "
-             + ([range(0; 9) | "\(.) \($phases[tostring] // "unverified")"] | join(" · ")))}'
+  # shellcheck source=run-file-verb-timing.sh
+  source "$SHIP_SCRIPTS/lib/run-file-verb-timing.sh"
   ;;
 prove)
   # The positionals end where <where> begins.
@@ -164,11 +119,17 @@ prove)
   [ ${#args[@]} -ge 2 ] || ship_tooling "$usage"
   # <where> ends at `--`; the command tail, `--` included, goes to revert-red as
   # typed.
-  where=() fixarg=()
+  where=() proofarg=() how=reverting mutant=""
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
     if [ "$1" = --fix ]; then
       ship_flag_value "$usage" "${2:-}"
-      fixarg=(--fix "$2"); shift 2
+      proofarg+=(--fix "$2"); shift 2
+    elif [ "$1" = --mutant ]; then
+      ship_flag_value "$usage" "${2:-}"
+      proofarg+=(--mutant "$2"); how=mutating mutant=$2; shift 2
+    elif [ "$1" = --cwd ]; then
+      ship_flag_value "$usage" "${2:-}"
+      proofarg+=(--cwd "$2"); shift 2
     else
       where+=("$1"); shift
     fi
@@ -188,12 +149,27 @@ prove)
     case $p in *[[:space:]]*) ship_tooling "prove cannot record '$p': a reverted path holding whitespace cannot be read back from its line" ;; esac
   done
   head=$(git rev-parse HEAD 2>/dev/null) || ship_tooling "prove records the head revert-red runs on: not inside a git checkout with a commit"
-  answer=$(bash "$SHIP_SCRIPTS/revert-red.sh" "${args[@]}" ${fixarg[@]+"${fixarg[@]}"} "$@")
+  answer=$(bash "$SHIP_SCRIPTS/revert-red.sh" "${args[@]}" ${proofarg[@]+"${proofarg[@]}"} "$@")
   rc=$?
   [ "$rc" -eq 0 ] || { printf '%s\n' "$answer"; exit "$rc"; }
   out=$(jq -c --arg f "$file" --arg h "$head" '. + {run_file: $f, head: $h}' <<<"$answer" 2>/dev/null) \
     || ship_tooling "revert-red did not print a JSON verdict"
-  append_to_section "## Evidence" "Reverted-fix: ${recorded[0]}: red at $head reverting ${recorded[*]:1}"
+  line="Reverted-fix: ${recorded[0]}: red at $head $how ${recorded[*]:1}"
+  if [ -n "$mutant" ]; then
+    # The patch a red was proved with is usually a temp file; a copy beside the
+    # Run file, named by its content digest, lets the self-review read whether
+    # it broke behaviour or only the subject's loading.
+    rel=mutants/$(git hash-object -- "$mutant").patch || ship_tooling "cannot digest the mutant patch $mutant"
+    # Content-addressed, so an existing copy is this patch: an earlier line may
+    # name it, and a fresh one lands whole through a rename.
+    dst=$(dirname "$file")/$rel
+    [ -e "$dst" ] || { mkdir -p "${dst%/*}" && cp -- "$mutant" "$dst.tmp.$$" && mv -f -- "$dst.tmp.$$" "$dst"; } \
+      || ship_tooling "cannot keep a copy of the mutant patch beside $file"
+    line+=" with patch $rel"
+    out=$(jq -c --arg c "$(dirname "$file")/$rel" '. + {mutant_copy: $c}' <<<"$out") \
+      || ship_tooling "cannot add the mutant copy to prove's answer"
+  fi
+  append_to_section "## Evidence" "$line"
   jq -c . <<<"$out"
   ;;
 ran)
@@ -212,36 +188,19 @@ ran)
   printf '%s\n' "${names[@]}" | jq -cRn --arg f "$file" --arg h "$head" '{run_file: $f, ran: [inputs | {name: ., head: $h}]}'
   ;;
 probe)
-  ref=${1:-}
-  case $ref in '' | -*) ship_tooling "$usage" ;; esac
-  shift
-  # A ref holding `: ` or a newline blurs where the ref ends for the line's
-  # readers: the self-review and the merge summary quoting it.
-  case $ref in *": "* | *$'\n'*) ship_tooling "a probe's ref ends at its line's first ': ', so it cannot hold ': ' or a newline" ;; esac
-  where=()
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do where+=("$1"); shift; done
-  [ "${1:-}" = -- ] && [ $# -ge 2 ] || ship_tooling "$usage"
-  shift
-  # An empty first word runs nothing, and its line could never be read back.
-  [ -n "$1" ] || ship_tooling "probe needs a command: its first word is empty"
-  parse_file ${where[@]+"${where[@]}"}
-  no_extra
-  top=$(git rev-parse --show-toplevel 2>/dev/null) || ship_tooling "probe runs its command at the checkout top: not inside a git checkout"
-  head=$(git -C "$top" rev-parse HEAD 2>/dev/null) || ship_tooling "probe records the head it ran on: $top has no commit"
-  # argv, never a shell string, and no terminal to wait on.
-  output=$(cd "$top" && "$@" </dev/null 2>&1)
-  rc=$?
-  # Trimmed both ends, so the line reads the same however the output was padded.
-  last=$(printf '%s\n' "$output" | awk '{ sub(/\r$/, "") } NF { l = $0 } END { sub(/^[ \t]+/, "", l); sub(/[ \t]+$/, "", l); print l }') \
-    || ship_tooling "cannot read the last line of the probe's output"
-  [ -n "$last" ] || last="(no output)"
+  command_args probe ref "$@"
+  run_command probe
   # Shell-quoted, so each argument's boundary survives on the one line and the
   # command can be re-run as recorded.
-  cmd=$(printf '%q ' "$@")
+  cmd=$(printf '%q ' "${cmdv[@]}")
   cmd=${cmd% }
   append_to_section "## Evidence" "Probe: $ref: $cmd => exit $rc at $head: $last"
   jq -cn --arg f "$file" --arg r "$ref" --arg c "$cmd" --argjson x "$rc" --arg h "$head" --arg l "$last" \
     '{run_file: $f, ref: $r, command: $c, exit: $x, head: $h, last: $l}'
+  ;;
+suite)
+  # shellcheck source=run-file-verb-suite.sh
+  source "$SHIP_SCRIPTS/lib/run-file-verb-suite.sh"
   ;;
 call)
   why=${1:-}
@@ -303,32 +262,16 @@ call)
   jq -cn --arg f "$file" --arg c "$cmd" --arg w "$why" '{run_file: $f, command: $c, why: $w}'
   ;;
 note)
-  sect=${1:-}; text=${2:-}
-  case $sect in '' | -* | '#'* | *$'\n'*) ship_tooling "$usage" ;; esac
-  case $text in '' | -* | '#'* | *$'\n'*) ship_tooling "$usage" ;; esac
-  shift 2
-  parse_file "$@"
-  no_extra
-  # A Criterion line in any other form reads as unmet to `gate clean` (#853).
-  crit='^Criterion [1-9][0-9]*: (met|not met): .*[^[:space:]]'
-  # Under `## Criteria` any line but a `Criterion <n>: ` attestation is an entry
-  # the gate holds, so it takes the number after the highest entry (#863); its
-  # text may itself open on the word `Criterion`.
-  attest='^Criterion [1-9][0-9]*: '
-  if [ "$sect" = Criteria ] && ! [[ $text =~ $attest ]]; then
-    n=$(ship_section Criteria "$file" | awk '/^- [1-9][0-9]*: / { v = substr($0, 3) + 0; if (v > m) m = v } END { print m + 1 }')
-    text="- $n: $text"
-  fi
-  case $text in Criterion*) [[ $text =~ $crit ]] || ship_fail "a Criterion line is \`Criterion <n>: met: <proof>\` or \`Criterion <n>: not met: <reason>\`, the form gate clean reads: $text" ;; esac
-  # The local review a run takes past a reviewer's cap, or after a docs-only end
-  # before it: a line of its own, so the reviewer's `Round:` lines still read
-  # 1..Cap (#880, #1034), naming the review that ran (#1248).
-  case $text in Past-cap:* | Docs-only:*)
-    kind=${text%%:*}
-    local_review_ok "$text" || ship_fail "a $kind line is \`$kind: <reviewer>: tree unchanged at <sha>: local review <report file>: <result>\`, its Report file non-empty, the form close 7 and gate clean read: $text" ;;
-  esac
-  append_to_section "## $sect" "$text"
-  jq -cn --arg f "$file" --arg s "$sect" --arg l "$text" '{run_file: $f, section: $s, line: $l}'
+  # shellcheck source=run-file-verb-note.sh
+  source "$SHIP_SCRIPTS/lib/run-file-verb-note.sh"
+  ;;
+tasks | summary)
+  # shellcheck source=run-file-verb-summary.sh
+  source "$SHIP_SCRIPTS/lib/run-file-verb-summary.sh"
+  ;;
+retract)
+  # shellcheck source=run-file-verb-retract.sh
+  source "$SHIP_SCRIPTS/lib/run-file-verb-retract.sh"
   ;;
 *)
   ship_tooling "$usage"

@@ -48,7 +48,7 @@ ship_cloud_sandbox() { [ "${CLAUDE_CODE_REMOTE:-}" = true ]; }
 # shellcheck disable=SC2034  # read by lib/skills.sh
 SHIP_SHELL_TOOL=Bash
 # The marker as a stop reason names it.
-# shellcheck disable=SC2034  # read by merge
+# shellcheck disable=SC2034  # read by ship_merge_handoff
 SHIP_CLOUD_SANDBOX_MARKER='CLAUDE_CODE_REMOTE=true'
 
 # ship_runtime_merges: false only on a run known to be Codex, which stops at the

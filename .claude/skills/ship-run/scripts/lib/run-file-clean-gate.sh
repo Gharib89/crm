@@ -41,13 +41,7 @@ gate_clean() { # gate_clean <ci-file|->, with file and head already parsed
   legs=$(ship_legs_json "$profile") || ship_tooling "cannot read profile CI legs"
   reviewers=$(ship_reviewers "$profile") || ship_tooling "cannot read profile reviewers"
   # Keep the association beside its heading, with the profile's exact field.
-  verifications=$(ship_section Verification <<<"$profile" | awk '
-    /^### / { sub(/^### /, ""); sub(/[ \t\r]+$/, ""); print "name\t" $0; next }
-    /^Also proven by CI: / { sub(/^Also proven by CI: /, ""); sub(/[ \t\r]+$/, ""); print "leg\t" $0 }
-    /^Paths: / { sub(/^Paths: /, ""); sub(/[ \t\r]+$/, ""); gsub(/\t/, " "); print "paths\t" $0 }
-    ' | jq -Rs 'reduce (split("\n")[] | select(. != "") | split("\t") | [.[0], (.[1:] | join("\t"))]) as $r ([];
-      if $r[0] == "name" then . + [{name: $r[1], leg: null, paths: null}]
-      elif length > 0 then .[-1][$r[0]] = $r[1] else . end)') || ship_tooling "cannot read profile verifications"
+  verifications=$(ship_verifications <<<"$profile") || ship_tooling "cannot read profile verifications"
   # Every head a stop, a `Past-cap:` or `Docs-only:` line or a result was stamped at: whether it covers the PR head,
   # and, per Verification with `Paths:`, whether its globs saw no change since.
   # Trimmed as the jq below trims each line, so both read the same stamp.
@@ -116,14 +110,19 @@ EOGAPS
     ($text | split("\n")) as $lines
     | ($lines | map(sub("^- "; "") | sub("[ \\t\\r]+$"; ""))) as $evidence
     | '"$SHIP_REVIEW_GRAMMAR"'
+    '"$SHIP_SUITES"'
       def stale($what; $sha): $what + " at " + $sha + ", which does not cover head " + $head;
       def unstamped($what): $what + " with no head stamp to cover head " + $head;
       def settled($name): (stop($name) | word) == "tree unchanged" and reviewed($name) and (reraised($name) | not) and $cover[stop($name) | stamp] == true;
       # The `## Criteria` entries, `- <n>: <text>`, each owed a `Criterion <n>:` line,
       # and every number a `Criterion <n>:` line names without an entry, which an
       # init that recorded none leaves as the only record of a criterion (#958).
-      def criteria: [$crit | split("\n")[] | capture("^- (?<n>[1-9][0-9]*): ").n] as $ids
-        | $ids + ([rests("Criterion ")[] | capture("^(?<n>[1-9][0-9]*): ").n] | unique_by(tonumber) | map(select(IN($ids[]) | not)));
+      # A `Retracted: <n>: <reason>` line under `## Criteria` withdraws a criterion
+      # `note` added: it is owed no line, and a line written for it never counts (#1633).
+      def criteria: [$crit | split("\n")[] | capture("^Retracted: (?<n>[1-9][0-9]*): ").n] as $gone
+        | [$crit | split("\n")[] | capture("^- (?<n>[1-9][0-9]*): ").n] as $ids
+        | ($ids + ([rests("Criterion ")[] | capture("^(?<n>[1-9][0-9]*): ").n] | unique_by(tonumber) | map(select(IN($ids[]) | not))))
+        | map(select(IN($gone[]) | not));
       def criterion($n): rests("Criterion " + $n + ": ") | last // "";
       # A revocation appends its own Lane: line, so a stale inline stop holds.
       def inline_run: (rests("Lane: ") | last // "") == "inline";
@@ -208,12 +207,17 @@ EOGAPS
            elif $c | test("^met: .*[^ ]") then empty
            else "criterion " + $n + ": " + $c end),
        $criteria_held[],
+       # No merge carries a suite pass: an audit re-runs it after any base move (#1601).
+       (rests("Suite: ") | suites_last[] | .s as $s
+         | if .w == "break" then "suite " + .n + ": break at " + $s
+           elif at_head($head) then empty
+           else "suite " + .n + ": " + .w + " at " + $s + ", not head " + $head + ": re-run it" end),
        # A review agent stopped twice at the time limit returned no report, so
        # the gate names it as a review that did not complete, never a pass (#1458).
        ([$subagents | split("\n")[] | sub("^- "; "") | sub("[ \\t\\r]+$"; "") | select(startswith("Cut: ") and endswith(": did not complete"))
          | ltrimstr("Cut: ")][]
          | "review did not complete: " + rtrimstr(": did not complete") + ", stopped twice at the subagent time limit"),
-       (rests("Override: ")[] | select(. != "" and . != "none" and . != "None.") | "override needed: " + .),
+       (overrides[] | "override needed: " + .),
        ($drafts[] | "Tracker draft: " + .)
       ] as $held | {clean: ($held == []), held_by: $held}
     ') || ship_tooling "cannot evaluate clean gate evidence"

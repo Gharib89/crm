@@ -7,6 +7,329 @@ released version. See
 
 <!-- version list -->
 
+## v0.121.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Ci-wait answers on the first failed leg check
+  ([#1711](https://github.com/Gharib89/skills/pull/1711),
+  [`ad8e693`](https://github.com/Gharib89/skills/commit/ad8e693ec5c338265315b1d4ce2df74d11c666b9))
+
+
+## v0.120.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: A cloud fire skips issues it cannot verify, by a profile Skip label
+  ([#1708](https://github.com/Gharib89/skills/pull/1708),
+  [`59cc917`](https://github.com/Gharib89/skills/commit/59cc9178fd9b8d6bc5685a47f2ee68bf84455294))
+
+
+## v0.119.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Prove a JavaScript test with the checkout's node_modules
+  ([#1704](https://github.com/Gharib89/skills/pull/1704),
+  [`c2dc135`](https://github.com/Gharib89/skills/commit/c2dc135c6867b0d9d319163f4539595453c21105))
+
+
+## v0.118.2 (2026-12-22)
+
+### Bug Fixes
+
+- **ship-run**: Find a present allow rule when jq writes CRLF
+  ([#1701](https://github.com/Gharib89/skills/pull/1701),
+  [`abda76a`](https://github.com/Gharib89/skills/commit/abda76a439d7de2f519307862b6d8e799328d193))
+
+
+## v0.118.1 (2026-12-22)
+
+### Bug Fixes
+
+- **ship-run**: Leave deferred checks to CI instead of running the full suite locally
+  ([#1695](https://github.com/Gharib89/skills/pull/1695),
+  [`57cec0e`](https://github.com/Gharib89/skills/commit/57cec0e1098b4b72351c24fb60c6ef1301032375))
+
+
+## v0.118.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Drop no-op steps and recover the review cap from the Run file
+  ([#1683](https://github.com/Gharib89/skills/pull/1683),
+  [`34ccb4f`](https://github.com/Gharib89/skills/commit/34ccb4f2ba0b6fc08df61819c48be990216cb439))
+
+
+## v0.117.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Move code-review, setup-matt-pocock-skills and wayfinder to 6634aff
+  ([#1684](https://github.com/Gharib89/skills/pull/1684),
+  [`a912578`](https://github.com/Gharib89/skills/commit/a912578868c6e8533cc50fb642e56b23e2f51e9e))
+
+
+## v0.116.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: The merge gate groups holds by cause and names a handoff first
+  ([#1681](https://github.com/Gharib89/skills/pull/1681),
+  [`252d0cf`](https://github.com/Gharib89/skills/commit/252d0cf126c9ac2ea43bcaece02c4edbdd8030e2))
+
+
+## v0.115.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Related run file notes go in one call, and displays come from the record
+  ([#1675](https://github.com/Gharib89/skills/pull/1675),
+  [`80416c9`](https://github.com/Gharib89/skills/commit/80416c9a098023926c61faed1269e0e65be38802))
+
+
+## v0.114.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Phase 6 reads the PR once ([#1674](https://github.com/Gharib89/skills/pull/1674),
+  [`a482520`](https://github.com/Gharib89/skills/commit/a482520bb9707610bab8e3b08b5f6d503be75fa5))
+
+
+## v0.113.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Act on a landed review while CI is pending
+  ([#1673](https://github.com/Gharib89/skills/pull/1673),
+  [`9040067`](https://github.com/Gharib89/skills/commit/9040067008f0a3de6e2091c09184916d2f84139c))
+
+
+## v0.112.2 (2026-12-22)
+
+### Bug Fixes
+
+- **ship-run**: The Change outline says child lines are indented
+  ([#1671](https://github.com/Gharib89/skills/pull/1671),
+  [`e3fcab9`](https://github.com/Gharib89/skills/commit/e3fcab9549893131361d34e2b214e81bb8a2ec1f))
+
+
+## v0.112.1 (2026-12-22)
+
+### Performance Improvements
+
+- **ship-run**: Poll-pr reads each host collection once per pass
+  ([#1670](https://github.com/Gharib89/skills/pull/1670),
+  [`f017198`](https://github.com/Gharib89/skills/commit/f0171987340608976e40b3ad4f2deeb1fbd7d912))
+
+
+## v0.112.0 (2026-12-22)
+
+### Features
+
+- **ship-run**: Update-pr-body reports changed and writes several sections in one edit
+  ([#1666](https://github.com/Gharib89/skills/pull/1666),
+  [`529f552`](https://github.com/Gharib89/skills/commit/529f5526a2d9cd7e6f528e2d3a8d1e593b21a012))
+
+
+## v0.111.0 (2026-12-21)
+
+### Features
+
+- **ship-run**: Record a Verification proof the run still owes as owed
+  ([#1667](https://github.com/Gharib89/skills/pull/1667),
+  [`7212cdd`](https://github.com/Gharib89/skills/commit/7212cdde65f11b15af15e9bc6002c0969f53aa23))
+
+
+## v0.110.1 (2026-12-13)
+
+### Bug Fixes
+
+- **ship-run**: Outline check counts a basename mention under BSD awk
+  ([#1649](https://github.com/Gharib89/skills/pull/1649),
+  [`7ce201e`](https://github.com/Gharib89/skills/commit/7ce201e7e552ab0a02d44e7a44301545b8f396d5))
+
+
+## v0.110.0 (2026-12-13)
+
+### Features
+
+- **ship-run**: Self-review depth checks name a new refusal or recovery path
+  ([#1648](https://github.com/Gharib89/skills/pull/1648),
+  [`79cbde4`](https://github.com/Gharib89/skills/commit/79cbde493d892d256819dd802b5529b6b3f9ec74))
+
+
+## v0.109.0 (2026-12-13)
+
+### Features
+
+- **ship-run**: Run-file retract verb withdraws a mistaken note Criteria entry or ran line
+  ([#1646](https://github.com/Gharib89/skills/pull/1646),
+  [`1cf03bc`](https://github.com/Gharib89/skills/commit/1cf03bc36f905b325a023cba0c168a006b83e901))
+
+
+## v0.108.0 (2026-12-13)
+
+### Features
+
+- **ship-run**: Move tdd, setup-matt-pocock-skills and wayfinder to 7dd7987
+  ([#1645](https://github.com/Gharib89/skills/pull/1645),
+  [`ef42a70`](https://github.com/Gharib89/skills/commit/ef42a7040cf916ef27aebe215bc2d0bff901487d))
+
+
+## v0.107.2 (2026-12-13)
+
+### Bug Fixes
+
+- **ship-run**: Gate record refuses a verdict outside pass, fail, unavailable
+  ([#1644](https://github.com/Gharib89/skills/pull/1644),
+  [`65629d3`](https://github.com/Gharib89/skills/commit/65629d372b8f966307d410bd3220937fac2e9e64))
+
+
+## v0.107.1 (2026-12-11)
+
+### Bug Fixes
+
+- **ship-run**: Ship audit-ledger.sh executable, and check every top-level skill script is
+  ([#1637](https://github.com/Gharib89/skills/pull/1637),
+  [`f1e343a`](https://github.com/Gharib89/skills/commit/f1e343affcaa5928dd5a5f97f4825563abdedaad))
+
+
+## v0.107.0 (2026-12-10)
+
+### Features
+
+- **ship-run**: Lead ## Screenshots with the screenshot baselines a PR changed
+  ([#1632](https://github.com/Gharib89/skills/pull/1632),
+  [`bee1906`](https://github.com/Gharib89/skills/commit/bee190631889c189432ed268be5a1481db6239ae))
+
+
+## v0.106.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Accept nested Disposable directories and refuse bad patterns at preflight
+  ([#1627](https://github.com/Gharib89/skills/pull/1627),
+  [`82760c0`](https://github.com/Gharib89/skills/commit/82760c024e9d1a2ebc78c0fb894b665000a3af5d))
+
+
+## v0.105.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Show a Verification's screenshots in the PR body
+  ([#1623](https://github.com/Gharib89/skills/pull/1623),
+  [`e30d9ac`](https://github.com/Gharib89/skills/commit/e30d9ac46e2af6620ee9b7ce056177f5894621b9))
+
+
+## v0.104.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Parallel audits use an isolation recipe or a lock per shared resource
+  ([#1622](https://github.com/Gharib89/skills/pull/1622),
+  [`a1cc5ae`](https://github.com/Gharib89/skills/commit/a1cc5ae5206edce2b72d483d9bdfc06288c02d0d))
+
+
+## v0.103.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: The audit ledger, a Teardown line on Verification entries, and cleanup that reads
+  them ([#1618](https://github.com/Gharib89/skills/pull/1618),
+  [`358e98a`](https://github.com/Gharib89/skills/commit/358e98ae852726b637895e31c32082c5fa2a9382))
+
+
+## v0.102.0 (2026-12-09)
+
+### Features
+
+- **ship-run**: Base-fresh --base measures an audit against the PR's own base
+  ([#1616](https://github.com/Gharib89/skills/pull/1616),
+  [`71b61f8`](https://github.com/Gharib89/skills/commit/71b61f8082a738a3a0a0104fc89afd45544e0710))
+
+
+## v0.101.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: A report-only audit for a fork's PR, and an audit section in the verdict
+  ([#1615](https://github.com/Gharib89/skills/pull/1615),
+  [`f1d02a9`](https://github.com/Gharib89/skills/commit/f1d02a9242664f47994b24d365d75d9eeddd2057))
+
+
+## v0.100.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: An audit run keeps its base fresh and tells a flaky suite from a break
+  ([#1613](https://github.com/Gharib89/skills/pull/1613),
+  [`d0b46a4`](https://github.com/Gharib89/skills/commit/d0b46a419d32bc8d78344cbfd079be7be6e25bcb))
+
+
+## v0.99.1 (2026-12-08)
+
+### Bug Fixes
+
+- **ship-run**: A triage branch for the same issue is never the run's
+  ([#1609](https://github.com/Gharib89/skills/pull/1609),
+  [`4a73077`](https://github.com/Gharib89/skills/commit/4a73077053fe23d8c551f130582cb46676f0f2d8))
+
+
+## v0.99.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: /ship-run --audit <pr> takes a contributor PR through the merge
+  ([#1611](https://github.com/Gharib89/skills/pull/1611),
+  [`ac132a5`](https://github.com/Gharib89/skills/commit/ac132a58b19995e8d81da0dc75c3d7a3a5c5b249))
+
+
+## v0.98.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: A mutating Reverted-fix line names the recorded mutant patch
+  ([#1605](https://github.com/Gharib89/skills/pull/1605),
+  [`bdb0540`](https://github.com/Gharib89/skills/commit/bdb0540d6cf3056155271a808d97e367d44e3e0f))
+
+
+## v0.97.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: Run-file prove accepts a mutant patch when a refactor moves the subject
+  ([#1594](https://github.com/Gharib89/skills/pull/1594),
+  [`eb9bbb7`](https://github.com/Gharib89/skills/commit/eb9bbb7af01bddc9e0a4c70ca45b6d6cfadfe195))
+
+
+## v0.96.1 (2026-12-08)
+
+### Bug Fixes
+
+- **ship-run**: Base-fresh always advises merging the base in
+  ([#1592](https://github.com/Gharib89/skills/pull/1592),
+  [`a8839d7`](https://github.com/Gharib89/skills/commit/a8839d790425c575fd977cf89055a6401313b955))
+
+
+## v0.96.0 (2026-12-08)
+
+### Features
+
+- **ship-run**: Preflight drops a fallback reviewer the running account cannot use
+  ([#1591](https://github.com/Gharib89/skills/pull/1591),
+  [`b1035de`](https://github.com/Gharib89/skills/commit/b1035de056567650c7d92daf8cf2522be4a63f3f))
+
+
+## v0.95.1 (2026-12-07)
+
+### Bug Fixes
+
+- **ship-run**: Mechanics run on Windows and macOS Bash 3.2
+  ([#1590](https://github.com/Gharib89/skills/pull/1590),
+  [`a854813`](https://github.com/Gharib89/skills/commit/a854813d88d11f963cc0623c1d3d90bf9ce23726))
+
+
 ## v0.95.0 (2026-12-05)
 
 ### Features

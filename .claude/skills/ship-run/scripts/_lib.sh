@@ -21,13 +21,15 @@
 #   lib/skills.sh   skill frontmatter and the composed-skill pin check
 #   lib/runtime.sh  the runtime map: the agent runtime and its folders and markers
 #   lib/body.sh     issue and PR body text, fence-aware rewrites, body checks
-#   lib/outline.sh  the Change outline check: changed paths the body names
+#   lib/outline.sh  the Change outline check, and the PR read-back
 #   lib/jq.sh       the id list and the jq programs the review mechanics embed
 #   lib/section.sh  the one reader of a profile or Run-file `## ` section
 #   lib/profile.sh  the ship profile's path and lines
 #   lib/poll.sh     a poll loop's host read, cursor, stale head, reviewer rows
 #   lib/review.sh   derived reviewer rules, stale-base and PR-state reasons, brief
-#   lib/review-grammar.sh  the jq defs close 7 and the clean gate read Round and Stop lines with
+#   lib/review-grammar.sh  the jq defs close 7, the clean gate and summary read Round and Stop lines with,
+#                   and SHIP_SUITES, how the clean gate and gate summary read Suite: lines
+#   lib/screenshots.sh  the `ship-screenshots` branch: push a set, prune old heads
 # Host detection and loading (ship_load_host) and SHIP_AWK_FENCE stay here: the
 # contract gate holds each to this one file.
 #
@@ -70,6 +72,8 @@ source "$SHIP_SCRIPTS/lib/poll.sh"
 source "$SHIP_SCRIPTS/lib/review.sh"
 # shellcheck source=lib/review-grammar.sh
 source "$SHIP_SCRIPTS/lib/review-grammar.sh"
+# shellcheck source=lib/screenshots.sh
+source "$SHIP_SCRIPTS/lib/screenshots.sh"
 
 # Host detection from the origin remote. Sets SHIP_HOST and the host's
 # identifiers; no --host flag and no env var, because every shell call is a fresh

@@ -18,20 +18,20 @@ answers.
 A **gating call**, which [SKILL.md](../SKILL.md#the-pipeline) defines, goes
 through a mechanic, so create-then-verify, the host status on a failed write and
 the same verdict from the same host state all hold. The gating calls are
-preflight's admission, the claim and its labels (`manage-issue`), `read-issue`,
-`base-fresh`, `poll-pr` and the review round it reads (`request-review`,
-`reply-thread`, `resolve-thread`), `ci-wait`, `open-pr`, the PR's title and body
-(`update-pr-title`, `update-pr-body`, `read-pr`), `merge`, the issue close,
-`file-issue`, and `update-issue-body` with the tracker drafts, and the
-unattended lane's `list-prs` and `select`.
+preflight's admission, the claim and its labels (`manage-issue`,
+`audit-ledger`), `read-issue`, `base-fresh`, `poll-pr` and the review round it
+reads (`request-review`, `reply-thread`, `resolve-thread`), `ci-wait`,
+`open-pr`, the PR's title and body (`update-pr-title`, `update-pr-body`,
+`read-pr`), `merge`, the issue close, `file-issue`, and `update-issue-body`
+with the tracker drafts, and the unattended lane's `list-prs` and `select`.
 
 A non-gating call a mechanic already covers (`reflect`, `comment-issue`,
-`comment-pr`, `isolate`, `cleanup`) still runs through it. Any other host call
-is a **direct call** the run makes itself, logged first with `run-file call
-"<why>" --issue <issue> -- gh api ...`, which writes the line under the Run
-file's `## Direct calls`. A direct call made in two runs, where this
-run can see the other (an earlier unattended summary comment on this repo's PRs
-lists it), is raised as a Ship note: it may earn a mechanic. Verification
+`comment-pr`, `post-thread`, `isolate`, `cleanup`) still runs through it. Any
+other host call is a **direct call** the run makes itself, logged first with
+`run-file call "<why>" --issue <issue> -- gh api ...`, which writes the line
+under the Run file's `## Direct calls`. A direct call made in two runs, where
+this run can see the other (an earlier unattended summary comment on this repo's
+PRs lists it), is raised as a Ship note: it may earn a mechanic. Verification
 scaffolding sits outside the rule: a scratch issue or scratch review thread a
 `Run:` line sets up by hand, or a throwaway probe PR an acceptance criterion
 asks for, with its pushes and CI cancels, closed unmerged before the merge gate.
@@ -48,7 +48,7 @@ that block.
 
 Each prints one JSON verdict on stdout, a failing step's last 40 log lines on
 stderr, and exits `0` ok, `1` the mechanic's own not-ok answer, `2` tooling
-(`request-review` also `3`, a `Quota-check:` decline). A
+(`request-review` also `3`, a decline). A
 malformed invocation is tooling: it prints `{"error": "<usage>"}` and exits 2.
 Exit 1 is an answer, not always a fault: `nothing-ready` from `select` and a
 closed `poll-pr` window are not red. Every exit-1 and exit-2 `error` is also
@@ -72,9 +72,9 @@ are no section to `--section`, to `--preamble`'s boundary or to the `sections`
 list. A section write replaces the section's prose and, by default in both
 mechanics, carries every record in its old content through, verbatim and in
 order, below the new content. `update-pr-body --section <name> --drop-records
---body-file <file>` skips that carry, so the body file is all the section keeps;
-`update-issue-body` has none. A `## <name>` found only inside a record
-is an absent section, created at the end.
+--body-file <file>` skips that section's carry alone; `update-issue-body` has
+none. A `## <name>` found only inside a record is an absent section, created at
+the end.
 
 ## The vocabulary a read comes back in
 

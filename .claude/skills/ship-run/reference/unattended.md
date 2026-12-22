@@ -16,10 +16,9 @@ different pipeline: the same ten phases, with three things fixed by the flag.
 3. **The merge gate posts and returns**, as
    [below](#the-merge-gate-post-to-the-pr-then-return) carries it.
 
-Before any of it, **`prepare --unattended`**, which in this lane runs whether
-or not the run is in a cloud sandbox, so a local `/ship-run --unattended` still
-reproduces a fire ([Preparation](../SKILL.md#argument-and-flags) has its
-steps). Read the token through preflight's
+Before any of it, **`prepare --unattended`**
+([Preparation](../SKILL.md#argument-and-flags) has its steps), so a local
+`/ship-run --unattended` reproduces a fire. Read the token through preflight's
 `user` and repo reads, which are the proof; `gh auth status` reports the working
 token as invalid behind the sandbox proxy.
 
@@ -42,7 +41,9 @@ leave no trace on any issue.
    3, `none` disables), stop `pr-queue-full`.
 3. **Select.** `select`: the oldest open `ready-for-agent` issue with no
    assignee, no open blocker and no open sub-issue (a spec parent is never
-   shipped as one PR). No candidate: stop `nothing-ready`, the one clean no-op.
+   shipped as one PR). In a cloud sandbox it also passes over an issue carrying
+   the profile's `Skip label:` (`## Cloud lane`), whose change a run there
+   cannot verify. No candidate: stop `nothing-ready`, the one clean no-op.
    The host's blocker or sub-issue query exists and failed: stop
    `blockers-unavailable`.
 4. **Run** phases 0 to 9 on the selected issue as

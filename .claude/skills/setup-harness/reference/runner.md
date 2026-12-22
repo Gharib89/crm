@@ -41,6 +41,19 @@ repos:
 
 The `entry` is the catalog tool's `Run:` without `{files}` (the runner appends the files), prefixed with the exec command. Route each hook by `types`, `types_or` or `files`, the way `check.sh edit` expects: it hands the runner any file and the runner picks the hooks. A member-only tool is scoped with `files: ^<prefix>` and its `entry` reaches the member's pinned binary from the repo root, where the runner passes root-relative paths: `uv run --frozen --project api ruff check --fix`, `web/node_modules/.bin/eslint --fix` (not `pnpm --dir web exec`, which changes directory under those paths). A container tool (hadolint) is a `repo: local` hook with `language: docker_image` and `entry: <image>:<tag>@<digest> <binary>`, in place of `language: system`. A file kind claimed by `Paths:` routes by `files:`, never `types`.
 
+A `Rung: commit` tool, a secrets scanner ([catalog/secrets.md](../catalog/secrets.md)), is a `repo: local`, `language: system` hook run at commit alone, its `entry` the catalog `Run:` as written and `pass_filenames: false` wherever that `Run:` carries no `{files}`, since it reads the staged changes from git rather than a file list; detect-secrets, whose `Run:` takes `{files}`, keeps `pass_filenames` and drops `{files}` from its `entry` like any other hook:
+
+```yaml
+      - id: gitleaks
+        name: gitleaks
+        entry: gitleaks git --pre-commit --staged --redact
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+```
+
+The scanner binary is the one the cloud setup installs at its pin ([cloud.md](cloud.md) step 1), not a vendor hook repo, so the commit rung and the cloud run the same version. `check.sh edit` and `full` call the runner, which runs this hook too, where a staged-only scan has little to look at; that costs well under a second and is accepted, since the hook's job is the commit. Ship's local gate, written by `setup-skills`, keeps its own range scan over `base..HEAD` beside it: the hook never sees a `--no-verify` commit, a commit made before it was installed, or a secret added and then deleted on the branch, which only a scan of the range holds.
+
 A remote hook repo is used only for a tool the repo does not pin (the catalog's `Hook:` names the vendor repo), `rev` frozen to a full SHA through the install check.
 
 ## A repo with a runner

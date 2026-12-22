@@ -18,7 +18,7 @@ mechanics refuse.
 only when the raw output you would ingest dwarfs the conclusion you need: a
 multi-file map, a verification run, CI logs. When you can already point at the
 target (one or two known files, a single test node, one mechanic's projected
-JSON) work inline. A session with no subagent tools runs everything inline. The
+JSON) work inline, as without subagent tools. The
 levers, in rough order of impact:
 
 - **Delegate reading, not just review.** Send the investigation to a cheap-tier
@@ -33,8 +33,8 @@ levers, in rough order of impact:
   say) in a section-scoped `awk` or `sed -n`, for the sections a phase uses,
   rather than the whole file.
 - **Investigate inside the worktree from the start**.
-- **Targeted test nodes during the loop; the full suite only at the local
-  gate.** A failing test file is named on the full run's last lines: read it
+- **Targeted test nodes during the loop; the full suite is the local gate's or
+  CI's.** A failing test file is named on the full run's last lines: read it
   there and re-run only that file through the runner the full check calls, never
   the full run to find it. A failure naming no file: read its check's tail.
 - **Delegate noisy verification runs** to a cheap-tier subagent returning
@@ -99,13 +99,12 @@ isolated, each shell call is one plain command run with the worktree as its
 cwd**, naming no `.git` path, with no chain, loop, substitution, variable as the
 command or heredoc. Its one exception is a `run-file prove` test command passed
 as one quoted `bash -c` argument
-([self-review.md](self-review.md#evidence-lines)), which the guard admitted.
-`run-file note` takes one line per call, naming no `bash -c` or other nested
-shell in its text (say "the prove recipe", not its command); a plain command
-named as a `Criterion` proof was admitted. Text a script reads (criteria, a
-body, a reply) goes into a file written with the file-write tool and passes by
-path. Where a form works only before isolation, the prose that hands it out says
-so.
+([self-review.md](self-review.md#evidence-lines)), which the guard admitted. A
+`run-file note` line names no `bash -c` or other nested shell (say "the prove
+recipe", not its command); a plain command named as a `Criterion` proof was
+admitted. Text a script reads (criteria, a body, a reply) goes into a file
+written with the file-write tool and passes by path. Where a form works only
+before isolation, the prose that hands it out says so.
 
 ## The Run file
 
@@ -123,22 +122,24 @@ from the issue alone, `--issue <issue>`, plus the same `--scratchpad` if init
 took one. The task list is its **display**, one harness task per item: create
 all ten from init's `items` in one parallel turn, then set phase 0 to its
 `mirror`. `run-file next <n>` closes the open phase and opens `<n>`, and `open`,
-`close` and `skip` flip one phase, each returning the `mirror` its task takes. A
-Verification whose `Applies when:` you judged false takes `close 3 --result
-<name>=n/a`. One the PR adds to the profile owes a result too, since the merge
-gate judges the profile's headings: pass it to `close 3` with the rest, never to
-`skip 3`, which settles only those init named. After phase 3 has closed or been
-skipped, a Verification heading a later phase's fix adds takes the same `close 3
---result`. A **small-lane** run keeps all ten items and `skip`s each collapsed
-phase; re-running `skip <n> "<reason>"` replaces a reason a wider diff outgrew,
-though phase 3's settled results keep the first skip's reason. A harness that
-refuses the task tools has answered: run on the file alone.
+`close` and `skip` flip one phase, each returning the `mirror` its task takes.
+`run-file tasks` answers all ten with their `mirror`, the open phase's `read`,
+and preflight's `self_review_cap` and `subagent_limit`: set the list from it
+after a context summary, a resume or a rebuilt record. A Verification whose
+`Applies when:` you judged false takes `close 3 --result <name>=n/a`. One the PR
+adds to the profile, at any phase, owes a result too: `close 3` takes it even
+after phase 3 has closed or been skipped, never `skip 3`, which settles only
+those init named. A **small-lane** run keeps all ten items and `skip`s each
+collapsed phase; re-running `skip <n> "<reason>"` replaces a reason a wider diff
+outgrew, though phase 3's settled results keep the first skip's reason. A
+harness that refuses the task tools has answered: run on the file alone.
 
-**Every attested line goes through `run-file note <section> <line> --issue
-<issue>`** (`Round:`, `Stop:`, `Criterion <n>:`, `Noted:`, `Filed:`):
-it appends one line under `## <section>` and creates one the record lacks,
-where an editor or heredoc write to the file from a worktree-isolated session
-draws a guard refusal.
+**Every attested line goes through `run-file note <section> <line>
+[<section> <line>]... --issue <issue>`** (`Round:`, `Stop:`, `Criterion <n>:`,
+`Noted:`, `Filed:`), the lines one step settles in one call: it validates them
+all first, so a refusal writes none, and it creates a section the record lacks.
+An editor or heredoc write to the file from a worktree-isolated session draws a
+guard refusal.
 
 **A phase-4 report is written to a Report file before one of its findings is
 dispositioned**, `<scratch>/<role>/<role>-report.md`, or
@@ -159,6 +160,3 @@ disposition from the file, and quote the merge summary's `Self-review` item
 from it. Phase 7's [local review](review-unconverged.md#the-local-review) writes
 `<scratch>/standards/standards-report-local.md` under the same rule, a path no
 phase-4 round uses.
-
-After a refusal that names a clobbered Run file and its rebuild, re-check the
-task mirror against the file.

@@ -30,9 +30,16 @@
 #                                           cannot answer (always, on Azure DevOps, which has
 #                                           no such ruleset), which preflight warns on
 #   host_issue_get <n>                   -> {number,title,body,state,is_pr,labels[],assignees[],created_at,url}
-#   host_issue_comments <n>              -> [{author,body,created_at,writer}]
+#   host_issue_comments <n> [ungraded]   -> [{author,body,created_at,writer}]
 #                                           writer: true/false, null where the host cannot
-#                                           answer (always, on Azure DevOps)
+#                                           answer (always, on Azure DevOps). `ungraded` is for a
+#                                           caller that reads no grade: GitHub skips its
+#                                           permission call per author and sends no `writer`
+#   host_repo_recent_comments            -> [{author,body,created_at,issue}] the repository's
+#                                           newest issue and PR comments, newest first, one
+#                                           read of at most 100; issue is the number it sits
+#                                           on. [] on Azure DevOps, which has no repo-wide
+#                                           comment listing
 #   host_issue_blockers_open <n>         -> [n, ...] open blockers; non-zero exit = query unavailable
 #   host_issue_subissues_open <n>        -> [n, ...] open sub-issues; non-zero exit = unavailable
 #   host_issue_linked_prs <n>            -> {closing:[{number,state}],

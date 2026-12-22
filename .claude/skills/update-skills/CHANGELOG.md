@@ -7,6 +7,15 @@ released version. See
 
 <!-- version list -->
 
+## v0.19.0 (2026-12-22)
+
+### Features
+
+- **update-skills**: Leave pinned and deleted skills out of the plan, and survive arguments
+  ([#1694](https://github.com/Gharib89/skills/pull/1694),
+  [`4093dfa`](https://github.com/Gharib89/skills/commit/4093dfacd84178c3c0d4a2f84c368dc852e4a0b0))
+
+
 ## v0.18.0 (2026-12-05)
 
 ### Features

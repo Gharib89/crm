@@ -21,7 +21,13 @@
 # shell's "command not found". A run that reaches a host, at HEAD or reverted, is
 # exit 2, since the red it shows is the stub's 127.
 #
-#   revert-red <test> <path>... [--fix <commit>] [-- <command>...]
+#   revert-red <test> <path>... [--fix <commit> | --mutant <patch>] [--cwd <dir>] [-- <command>...]
+#
+# The checkout's installed `node_modules`, the top's and each committed folder's,
+# are copied into the temp worktree, so a JavaScript test finds its packages with
+# no install (revert-red.d/node-modules.sh says why a copy), and so is any package
+# a link in them reaches outside the checkout. The copy lands under
+# $TMPDIR, so point that at a disk where /tmp is too small for it.
 #
 # <test> and each <path> are files relative to the repo root; a directory is refused.
 # With no <command>, <test> runs under bash, so it is a `.sh` file and another
@@ -31,6 +37,9 @@
 # ignoring a leading `./` on either. That checks the command's words, not what
 # it runs: it refuses the command that names no word of <test>, which could go
 # red for another test while the line credits this one.
+# `--cwd <dir>` runs the command in <dir>, a folder relative to the repo root that
+# holds <test>, for a runner that resolves paths against its package. The word
+# that names <test> is then its path relative to <dir>.
 # A red whose log names a file the fix added as missing, a `No such file`, a
 # `Cannot find module`, a `No module named` or a like missing-file phrase,
 # proves nothing about the fix: any test that reads the file goes red without
@@ -38,11 +47,20 @@
 # red is exit 1, red false. The route out: commit the new file with the lines
 # the test reads stubbed, then commit their real body and prove that second
 # commit with `--fix <commit>`; or revert a path the fix changed and the test
-# reads instead.
-# stdout: {test, paths, red, command[, fix]}   red: true when the test failed on
-#   the reverted tree and its log names no file the fix added as missing;
-#   command: the argv that ran, `["bash", <test>]` by default; fix: the commit
-#   named, where one was given
+# reads instead; or, where the subject is new at its path because a refactor
+# moved it, prove the test with `--mutant <patch>`.
+#
+# `--mutant <patch>` takes no path out. It applies <patch>, a unified diff that
+# breaks the subject's behaviour in place, to the temp worktree at HEAD, so the
+# files the test reads all exist and a red can only be the behaviour. The patch
+# must apply at HEAD and touch every <path>, and is refused with `--fix`. A red
+# naming a mutated file as missing is refused as above, so a patch that deletes
+# the file proves nothing.
+# stdout: {test, paths, red, command[, cwd][, fix][, mutant]}   red: true when the test
+#   failed on the reverted tree and its log names no file the fix added as
+#   missing; command: the argv that ran, `["bash", <test>]` by default; cwd: the
+#   folder it ran in under the repo root, where --cwd was given; fix: the commit
+#   named, where one was given; mutant: the patch, as an absolute path
 # stderr: the test's last 40 lines when it went red, the evidence it failed (or,
 #   exit 2, when it was already red at HEAD); on a green run, one line saying the
 #   test does not prove the fix
@@ -51,26 +69,53 @@
 #       verdict, red false, is still on stdout) · 2 tooling,
 #       a bad call, a non-`.sh` test with no command, a command not naming the
 #       test, a test already red at HEAD, a `--fix` path a later commit added
-#       or whose change does not reverse at HEAD, or a tree that reached a
-#       host, none of
-#       which is a verdict
+#       or whose change does not reverse at HEAD, a `--mutant` patch that is
+#       missing, unreadable to git, given with `--fix`, does not apply at HEAD,
+#       touches the test or leaves a <path> alone, a `--cwd`
+#       that is no folder holding the test, a green test where `node_modules`
+#       holds a second copy of a reverted path's package (the test may have read
+#       that copy), an installed link to a folder that holds the checkout, a
+#       $TMPDIR whose quote or `$` would break an installed script naming the
+#       checkout, or a tree that reached a host, none of which is a verdict
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
-usage='usage: revert-red <test> <path>... [--fix <commit>] [-- <command>...]'
+# shellcheck source=revert-red.d/node-modules.sh
+source "$SHIP_SCRIPTS/revert-red.d/node-modules.sh" || ship_tooling "cannot source revert-red.d/node-modules.sh"
+usage='usage: revert-red <test> <path>... [--fix <commit> | --mutant <patch>] [--cwd <dir>] [-- <command>...]'
 ship_help "$usage" "$@"
 ship_args "$usage" "arg arg" "$@"
 test_path=$1
 shift
-paths=() fix=""
+paths=() fix="" mutant="" cwd=""
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
   if [ "$1" = --fix ]; then
     ship_flag_value "$usage" "${2:-}"
     fix=$2; shift 2
+  elif [ "$1" = --mutant ]; then
+    ship_flag_value "$usage" "${2:-}"
+    mutant=$2; shift 2
+  elif [ "$1" = --cwd ]; then
+    ship_flag_value "$usage" "${2:-}"
+    cwd=$2; shift 2
   else
     paths+=("$1"); shift
   fi
 done
-given=false command=(bash "$test_path")
+# undot <path>: the path with every leading `./` taken off.
+undot() { local p=$1; while [ "${p#./}" != "$p" ]; do p=${p#./}; done; printf '%s' "$p"; }
+case $cwd in /*) ship_tooling "--cwd $cwd is absolute: name the folder from the repo root" ;; esac
+cwd=$(undot "${cwd%/}")
+[ "$cwd" != . ] || cwd=""
+# The test's path as the command names it: from <dir> where --cwd gave one.
+named_test=$test_path
+if [ -n "$cwd" ]; then
+  named_test=$(undot "$test_path")
+  case $named_test in
+    "$cwd"/*) named_test=${named_test#"$cwd"/} ;;
+    *) ship_tooling "--cwd $cwd does not hold $test_path: name the folder under the repo root that the test's own path starts with" ;;
+  esac
+fi
+given=false command=(bash "$named_test")
 if [ $# -gt 0 ]; then
   shift
   # An empty first word runs nothing.
@@ -83,10 +128,17 @@ set -- "${paths[@]}"
 # so `--` keeps a word like `--test` or `-c` a word.
 verdict() {
   local red=$1; shift
-  jq -cn --arg t "$test_path" --argjson r "$red" --arg f "$fix" --argjson c "$(jq -nc '$ARGS.positional' --args -- "${command[@]}")" \
-    '{test: $t, paths: $ARGS.positional, red: $r, command: $c} + (if $f == "" then {} else {fix: $f} end)' --args -- "$@"
+  jq -cn --arg t "$test_path" --argjson r "$red" --arg f "$fix" --arg m "$mutant" --arg d "$cwd" --argjson c "$(jq -nc '$ARGS.positional' --args -- "${command[@]}")" \
+    '{test: $t, paths: $ARGS.positional, red: $r, command: $c} + (if $d == "" then {} else {cwd: $d} end) + (if $f == "" then {} else {fix: $f} end) + (if $m == "" then {} else {mutant: $m} end)' --args -- "$@"
 }
 
+# The patch is read from where the caller stands, so it is made absolute before
+# the cd to the repo's top.
+if [ -n "$mutant" ]; then
+  [ -z "$fix" ] || ship_tooling "--mutant and --fix both name how to prove the red: give one"
+  [ -f "$mutant" ] || ship_tooling "--mutant $mutant is no file"
+  case $mutant in /*) ;; *) mutant=$PWD/$mutant ;; esac
+fi
 # `cd ""` succeeds without moving, so the toplevel is read and checked first.
 root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ] || ship_tooling "not inside a git repository"
 cd "$root" || ship_tooling "cannot enter $root"
@@ -112,15 +164,13 @@ if ! $given; then
     *) ship_tooling "revert-red runs a .sh test under bash; for another runner pass its command after \`--\` (\`revert-red <test> <path>... -- <command>...\`); record \`Reverted-fix: <test>: n/a: <reason>\` only where no command can run it" ;;
   esac
 fi
-# undot <path>: the path with every leading `./` taken off.
-undot() { local p=$1; while [ "${p#./}" != "$p" ]; do p=${p#./}; done; printf '%s' "$p"; }
-want=$(undot "$test_path")
+want=$(undot "$named_test")
 named=false
 for w in "${command[@]}"; do
   w=$(undot "$w")
   case $w in "$want" | "$want"::*) named=true; break ;; esac
 done
-$named || ship_tooling "the command after -- must name $test_path as one of its words (or a node ID under it, $test_path::<name>), so its red is that test's"
+$named || ship_tooling "the command after -- must name $named_test as one of its words (or a node ID under it, $named_test::<name>), so its red is that test's"
 
 # A test bash cannot open exits non-zero and would read as red; a mistyped path
 # reverts nothing, so the test stays green and would read as vacuous.
@@ -135,11 +185,13 @@ for p in "$@"; do
     || ship_tooling "$p is a file at neither $from nor HEAD"
 done
 
-tmp=$(mktemp -d) || ship_tooling "cannot create a temp directory"
+tmp=$(mktemp -d) && tmp=$(cd -P "$tmp" && pwd) || ship_tooling "cannot create a temp directory"
 wt=$tmp/tree
 log=$tmp/test.log
 trap 'git -C "$root" worktree remove --force "$wt" 2>/dev/null; rm -rf "$tmp"' EXIT
 git worktree add -q --detach "$wt" HEAD || ship_tooling "cannot create a worktree at HEAD"
+
+copy_node_modules
 mkdir "$tmp/stub" || ship_tooling "cannot create a temp directory"
 hostlog=$tmp/hostlog
 : > "$hostlog" || ship_tooling "cannot create the host log"
@@ -153,7 +205,7 @@ done
 # run_test <label>: the test in the temp worktree, its output in $log, its exit
 # status in $rc. A run that reached a host is exit 2 whatever the test answered.
 run_test() {
-  (cd "$wt" && PATH="$tmp/stub:$PATH" SHIP_REVERT_HOSTLOG="$hostlog" "${command[@]}") >"$log" 2>&1
+  (cd "$wt/$cwd" && PATH="$tmp/stub:$PATH" SHIP_REVERT_HOSTLOG="$hostlog" "${command[@]}") >"$log" 2>&1
   rc=$?
   if [ -s "$hostlog" ]; then
     ship_tooling "$(echo "revert-red: $test_path reached a host $1:"; head -n 20 "$hostlog" | sed 's/^/    /')"
@@ -168,7 +220,22 @@ if [ "$rc" -ne 0 ]; then
 fi
 
 added=()
+if [ -n "$mutant" ]; then
+  touched=$(git apply --numstat -z -- "$mutant" 2>/dev/null | tr '\0' '\n' | awk -F'\t' 'NF >= 3 { print $3 }') \
+    || ship_tooling "--mutant $mutant is not a patch git can read"
+  # A patch that edits the test could turn it red without the subject breaking.
+  ! grep -qxF -- "$test_path" <<<"$touched" || ship_tooling "--mutant $mutant touches the test $test_path: a mutant breaks the subject, not the test"
+  for p in "$@"; do
+    grep -qxF -- "$p" <<<"$touched" || ship_tooling "--mutant $mutant does not touch $p: a mutant breaks each <path> it proves"
+  done
+  git -C "$wt" apply -- "$mutant" || ship_tooling "--mutant $mutant does not apply at HEAD"
+  # Any file the patch touches, not only the listed paths: a red naming one of
+  # them as missing is as empty as one naming a listed path.
+  while IFS= read -r p; do [ -z "$p" ] || added+=("$p"); done <<<"$touched"
+fi
 for p in "$@"; do
+  # A mutant takes nothing out: the files stay and the patch already broke them.
+  [ -z "$mutant" ] || break
   if ! git cat-file -e "$base:$p" 2>/dev/null; then
     # A path a later commit added is not this fix's to take out.
     if [ -n "$fix" ] && ! git cat-file -e "$fix:$p" 2>/dev/null; then
@@ -194,8 +261,14 @@ run_test "with the fix reverted"
 list=$(printf '%s, ' "$@")
 list=${list%, }
 if [ "$rc" -eq 0 ]; then
+  for p in "$@"; do
+    second_copy "$(undot "$p")"
+    [ -z "$copy" ] || ship_tooling "$test_path stays green, but $copy is an installed copy of the package that holds $p, still at HEAD's code, so the green says nothing: prove the fix with a test that imports the package's own files, or link the package as a workspace dependency"
+  done
   verdict false "$@"
-  if [ -n "$fix" ]; then
+  if [ -n "$mutant" ]; then
+    echo "revert-red: $test_path stays green with the mutant applied to $list, so it does not prove their behaviour." >&2
+  elif [ -n "$fix" ]; then
     echo "revert-red: $test_path stays green with ${fix:0:12}'s change to $list reverted, so it does not prove that fix." >&2
   else
     echo "revert-red: $test_path stays green with $list reverted, so it does not prove the fix." >&2
@@ -215,7 +288,9 @@ for p in ${added[@]+"${added[@]}"}; do
   [ -z "$stem" ] || names+=(-e "'$stem'" -e ".$stem'" -e "/$stem'")
   if grep -qF "${names[@]}" <<<"$missing_lines"; then
     verdict false "$@"
-    echo "revert-red: $test_path goes red with $list reverted, but its error names $p as missing, which says nothing about the fix's behaviour: commit $p with the lines the test reads stubbed, then commit their real body and prove that second commit with --fix <commit>; or revert a path the fix changed and the test reads." >&2
+    what="reverted"
+    [ -z "$mutant" ] || what="mutated"
+    echo "revert-red: $test_path goes red with $list $what, but its error names $p as missing, which says nothing about the fix's behaviour: commit $p with the lines the test reads stubbed, then commit their real body and prove that second commit with --fix <commit>; or revert a path the fix changed and the test reads; or, where a refactor moved the subject, break it in place with --mutant <patch>." >&2
     exit 1
   fi
 done

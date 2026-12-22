@@ -28,3 +28,10 @@ A tree the harness must not read, such as test fixtures that are bad or byte-exa
 
 - An eighth `##` heading, `## Excluded`, between `## Cloud` and `## Roots`: `Excluded: <path prefix>: <reason>`, repeatable, or `Excluded: None.`, each `<path prefix>` a repo-relative directory ending in `/`.
 - Migration: insert `## Excluded` before `## Roots`, holding the migrating run's `Excluded:` lines, or `Excluded: None.` when it records none. The migrating run asks each fixture tree ([reference/detection.md](reference/detection.md)) with neither an `Excluded:` nor a `Declined: <path prefix> as excluded` line, and removes each `Declined: <manifest> as a root` line whose manifest an answer excludes, since detection no longer reads it.
+
+## Schema 4
+
+The secrets scanner the harness wires as a commit hook is recorded, so `setup-skills` installs no second copy of it and a re-run proposes nothing for a hook already in place.
+
+- A ninth `##` heading, `## Secrets`, between `## Cloud` and `## Excluded`: `Scanner: <scanner> | None.`, `<scanner>` the `###` name of the [catalog/secrets.md](catalog/secrets.md) tool whose commit hook the runner config carries and whose install the cloud setup holds. `setup-skills` reads this line with no schema check, so it is frozen across schemas, as `Location:` and `Setup:` are.
+- Migration: insert `## Secrets` before `## Excluded`, holding `Scanner: None.`. The migrating run then detects the secrets entry as on a first run: a runner config already carrying a scanner's commit hook is the repo's own evidence, kept, its install row added where the cloud setup lacks it, and `Scanner:` names it; otherwise the hook is an Offer, and a decline with a reason is recorded `Declined: <scanner> pre-commit hook: <reason>`.

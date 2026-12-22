@@ -13,6 +13,7 @@
 - Its **members** are its workspace packages; a stack with no workspace is its own single member. Typecheck and affected tests run per member.
 - Nothing under an `Excluded:` prefix is scanned, so it yields no root, candidate root, file kind or unclaimed extension, the runner config's `exclude:` carries it ([runner.md](runner.md)), so no fix-mode tool rewrites it, and `check.sh`'s `EXCLUDED` carries it ([check-ladder.md](check-ladder.md)), so `edit` skips it, even under lint-staged, and `turn` reports no new root for it.
 - A **file kind** (shell and the like) is detected by extension, shebang, file name (`Names:`, a tracked basename at any depth, such as `azure-pipelines.yml`) or path (`Paths:`, a glob on the repo-relative path, such as `.github/workflows/*.yml`) and takes the edit and commit rungs only, never `turn`.
+- A **repo** entry (the secret scanners) claims no files: it is detected once for the whole repo, by a tracked file at any depth named by its `Names:` (a scanner's config, such as `.gitleaks.toml`) or one of its `Binaries:` on `PATH` (`command -v`), and the tool whose `Evidence:` that signal matches is the one proposed, a config file winning over a binary on `PATH`. Several tools signalled with no single config deciding (by binaries alone, or by configs of more than one tool) is asked, recommending gitleaks. With no signal, the entry proposes nothing.
 
 ## The scan
 
@@ -51,6 +52,7 @@ Shown on the present step and consumed while writing; nothing of it enters the p
 1. Roots: path, stack, lockfile or `unlocked`, members, runtime version source.
 2. Per member and role: the tool, `default` or its evidence path, and `unpinned` or `unwired: <tool> (<evidence path>)` where either applies.
 3. File kinds: extension, name or path, file count, tools, and each `Unavailable:` tool with its reason.
+   The secrets scanner a repo entry detected, with the signal (config file or binary on `PATH`) and any `Unproven:` reason.
 4. New fixture trees and new candidate roots, each with its question.
 5. Submodules: `submodule <path>, not scanned`.
 6. Unclaimed extensions and stacks.

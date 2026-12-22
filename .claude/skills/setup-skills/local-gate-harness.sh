@@ -56,7 +56,11 @@ mark() { put "$1" "$2"; }   # mark <name> deferred-to-ci|unavailable
 
 # --- gates ---------------------------------------------------------------------
 # secrets: required in every lane. Wired to the scanner setup-skills detected;
-# `unavailable` here stops the first attended run and names what to add.
+# `unavailable` here stops the first attended run and names what to add. Where
+# the harness wires that scanner as a commit hook (`Scanner:` in its profile),
+# this range scan stays: it is the backstop for what a staged scan never sees,
+# a `--no-verify` commit, commits from before the hook, and a secret added then
+# deleted on the branch.
 if command -v gitleaks >/dev/null; then
   run secrets gitleaks detect --no-banner --redact --log-opts="$base..HEAD"
 else

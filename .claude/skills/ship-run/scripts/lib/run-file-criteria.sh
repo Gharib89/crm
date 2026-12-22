@@ -2,6 +2,21 @@
 # Run-file mechanic: reading an issue's criteria. Sourced by ../run-file.sh, never run.
 # shellcheck disable=SC2154 # shares the globals of run-file.sh (SHIP_SCRIPTS)
 
+# `--criteria <file|->` takes the issue's spec text (`-` is stdin; the text
+# `null`, a failed read, is refused) and records each of its checkbox lines
+# (`-`, `*`, `+` or numbered) outside a fence as `- <n>: <text>` under
+# `## Criteria`, the full set a run owes; where a criteria heading lists
+# top-level lines but no checkbox, those, to the next heading at its level or
+# above. The run attests each as `Criterion <n>: met: <proof>` or
+# `Criterion <n>: not met: <reason>` (the last such line deciding, a line
+# anywhere in the file like `Stop:`); `gate clean` holds on an entry with no
+# line and on any `<n>`, entry or not, whose last line is not met. No criteria
+# writes no section and warns naming `run-file note Criteria`. An init
+# on an issue number with `--from-profile` and no `--criteria` reads the issue
+# and, where it holds criteria, warns on stderr naming the flag; `gate clean`
+# (so `gate summary` and `gate admit clean`) holds the same run
+# (`criteria: the Run file has no ## Criteria but issue #<n> has <k> criteria`).
+
 # The unfenced checkbox lines of an issue's text as `- <n>: <text>` entries: what
 # `init --criteria` records under `## Criteria`, and what the gate counts when
 # none was recorded. A heading naming criteria whose section holds top-level list

@@ -4,7 +4,9 @@
 
 # `close 4` reads the checkout's own diff (the working tree, untracked files
 # included, against the merge base of HEAD and origin/HEAD); it needs:
-#   `Reverted-fix: <test path>: red at <sha> reverting <path>...` (produced) or
+#   `Reverted-fix: <test path>: red at <sha> reverting|mutating <path>...` (produced;
+#     a `mutating` line may end ` with patch mutants/<digest>.patch`, read as
+#     no path) or
 #     `Reverted-fix: <test path>: n/a: <reason>` (attested) for each test file
 #     the diff adds or changes, deletions aside. A red line stands while neither
 #     the test nor a path it lists has changed since <sha> in the working tree,
@@ -43,9 +45,11 @@ is_test_path() {
   return 1
 }
 # A produced red line, by the shape `prove` writes: the head revert-red ran on
-# and the paths it reverted.
-red_re='^red at ([0-9a-f]{7,64}) reverting ([^[:space:]].*)$'
-# A red line stands while neither its test nor a path it reverted has changed
+# and the paths it reverted or, with a mutant patch, mutated.
+red_re='^red at ([0-9a-f]{7,64}) (reverting|mutating) ([^[:space:]].*)$'
+# A `mutating` line ends on the patch prove recorded, which is no mutated path.
+mutant_re='^(.*[^[:space:]]) with patch mutants/[0-9a-f]{40,64}\.patch$'
+# A red line stands while neither its test nor a path it reverted or mutated has changed
 # since its head, read against the working tree, untracked files included: a
 # later commit that touches neither keeps it.
 fresh_red() { # fresh_red <top> <test> <sha> <paths>: 0 fresh, 1 not, with why set
@@ -72,7 +76,7 @@ fresh_red() { # fresh_red <top> <test> <sha> <paths>: 0 fresh, 1 not, with why s
 # Phase 4: every test file changed has its Reverted-fix line, and the self-review
 # loop its rounds and its stop.
 gate_phase4() {
-  local base mb top tracked untracked paths p r ok why
+  local base mb top tracked untracked paths p r ok why sha rpaths
   base=$(ship_base_ref --local) || ship_tooling "close 4 reads the diff against origin/HEAD, which cannot be resolved here"
   top=$(git rev-parse --show-toplevel 2>/dev/null) || ship_tooling "close 4 reads the checkout's diff: not inside a git checkout"
   mb=$(git -C "$top" merge-base "$base" HEAD 2>/dev/null) || ship_tooling "close 4 reads the diff against $base: no merge base with HEAD"
@@ -95,7 +99,9 @@ gate_phase4() {
         "n/a: "?*) is_blank "${r#n/a: }" || ok=true ;;
         red*)
           if [[ $r =~ $red_re ]]; then
-            fresh_red "$top" "$p" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" && ok=true
+            sha=${BASH_REMATCH[1]} rpaths=${BASH_REMATCH[3]}
+            [ "${BASH_REMATCH[2]}" = mutating ] && [[ $rpaths =~ $mutant_re ]] && rpaths=${BASH_REMATCH[1]}
+            fresh_red "$top" "$p" "$sha" "$rpaths" && ok=true
           else
             [ -n "$why" ] || why="Reverted-fix line for $p is hand-written: run \`run-file prove $p <path>...\`, which writes \`red at <sha> reverting <path>...\`"
           fi ;;
@@ -123,7 +129,7 @@ EOGAPS
 # traces a review that ran and not a stamp alone (#1248). `gate clean` reads its
 # `<sha>`.
 local_review_ok() { # local_review_ok <line>: 0 in that form with its Report file non-empty
-  [[ $1 =~ ^(Past-cap|Docs-only):\ .+:\ tree\ unchanged\ at\ [0-9a-f]{7,64}:\ local\ review\ ([^:]+):\ .*[^[:space:]]$ ]] \
+  [[ $1 =~ ^(Past-cap|Docs-only):\ .+:\ tree\ unchanged\ at\ [0-9a-f]{7,64}:\ local\ review\ (([A-Za-z]:)?[^:]+):\ .*[^[:space:]]$ ]] \
     && [ -s "${BASH_REMATCH[2]}" ]
 }
 
@@ -135,11 +141,9 @@ local_review_ok() { # local_review_ok <line>: 0 in that form with its Report fil
 stop_shapes="cap at <sha>|cap|tree unchanged at <sha>|small lane|inline lane|auto-once|not landed|not reviewed|no reviewed commit|not invoked: <primary> reviewed"
 stop_reasons=${stop_shapes//|/, }
 gate_phase7() { # gate_phase7 <phase 7 row>
-  local list names profile reviewers lines out nm k r found
-  case $1 in *", one bounded pass each"*) ;; *) return 0 ;; esac
-  list=${1#*"Reviewers: "}; list=${list%%", one bounded pass each"*}
-  case $list in "" | None | None. | none | none.) return 0 ;; esac
-  names=$(printf '%s\n' "$list" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  local names profile reviewers lines out nm k r found
+  names=$(reviewer_names "$1")
+  [ -n "$names" ] || return 0
   # The profile's fallbacks, for the local review's skip; none without a profile.
   reviewers='[]'
   profile=$(ship_profile_path) && [ -f "$profile" ] && { reviewers=$(ship_reviewers "$(cat "$profile")") \
@@ -245,7 +249,7 @@ gate_phase5() {
       *) gap "criterion $n has a line gate clean cannot read: $r" ;;
     esac
   done <<EOCRIT
-$(ship_section Criteria <<<"$lines" | awk '/^- [1-9][0-9]*: / { v = substr($0, 3); sub(/:.*/, "", v); print v }')
+$(ship_section Criteria <<<"$lines" | awk '/^Retracted: [1-9][0-9]*: / { v = substr($0, 12); sub(/:.*/, "", v); gone[v] = 1 } /^- [1-9][0-9]*: / { v = substr($0, 3); sub(/:.*/, "", v); all[++k] = v } END { for (i = 1; i <= k; i++) if (!(all[i] in gone)) print all[i] }')
 EOCRIT
   cur=$(git rev-parse HEAD 2>/dev/null) || ship_tooling "close 5 reads the head the gate ran on: not inside a git checkout with a commit"
   gate_record_last "$lines"
@@ -301,22 +305,19 @@ covers() { # covers <stamp> <head>
     c=${p[1]}
   done
 }
-# A Verification's `Paths:` globs, comma-separated, as git `:(glob)` pathspecs,
-# where `*` stays inside one directory and `**` crosses them. True when no file
-# they match changed between the stamp and the head; a failed diff is a change,
-# and a glob matching no file at either head (a typo, `None.`) proves nothing.
+# A Verification's `Paths:` globs as `ship_glob_specs` pathspecs. True when no
+# file they match changed between the stamp and the head; a failed diff is a
+# change, and a glob matching no file at either head (a typo, `None.`) proves
+# nothing.
 untouched() { # untouched <stamp> <head> <paths>
-  local g s h empty globs=() specs=()
+  local g s h empty specs=()
   s=$(commit_of "$1") && h=$(commit_of "$2") || return 1
   [ -n "$3" ] && empty=$(git hash-object -t tree --stdin </dev/null 2>/dev/null) || return 1
-  IFS=, read -r -a globs <<<"$3"
-  for g in "${globs[@]}"; do
-    g=$(trim_end "${g#"${g%%[![:space:]]*}"}")
-    [ -n "$g" ] || continue
-    ! git diff --quiet "$empty" "$s" -- ":(glob)$g" 2>/dev/null \
-      || ! git diff --quiet "$empty" "$h" -- ":(glob)$g" 2>/dev/null || return 1
-    specs+=(":(glob)$g")
-  done
+  while IFS= read -r g; do
+    ! git diff --quiet "$empty" "$s" -- "$g" 2>/dev/null \
+      || ! git diff --quiet "$empty" "$h" -- "$g" 2>/dev/null || return 1
+    specs+=("$g")
+  done < <(ship_glob_specs glob "$3")
   [ "${#specs[@]}" -gt 0 ] && git diff --quiet "$s" "$h" -- "${specs[@]}" 2>/dev/null
 }
 

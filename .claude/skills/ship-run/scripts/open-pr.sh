@@ -8,7 +8,7 @@
 #
 #   open-pr <issue|none> --title "<conventional-commit subject>" --body-file <path>
 #   open-pr <issue|none> --verify
-#   open-pr <issue> --rework
+#   open-pr <issue|none> --rework
 #
 # Run from the run's branch. `none` for the issue is a task-spec run: no
 # closing link, no branch-suffix check.
@@ -35,7 +35,8 @@
 # the mechanic finds it before pushing, refuses where there is none, pushes, and
 # answers with it, creating nothing. Its title and body are rewritten through
 # update-pr-title and update-pr-body, so no --title or --body-file is taken, and
-# `created_at` is null: the PR was opened by an earlier run.
+# `created_at` is null: the PR was opened by an earlier run. `none --rework` is
+# the Audit run's push (ADR 0025) to a contributor's PR, on a branch of any name.
 #
 # Grade check. Where the issue's Run file records a `Grade: minor` or `Grade:
 # breaking`, a title whose type grades patch (anything but `feat` or a `!`) is
@@ -67,11 +68,11 @@
 # stderr is empty on a green call: the push logs to a file shown only when it
 # fails, so anything on stderr from this mechanic is a failure.
 #
-# stdout: pre-create {create, body_file, branch, base}, or {number, url, created_at, branch, base} for the PR already open on the branch; --verify and --rework {number, url, created_at, branch, base}
-# exit: 0 · 1 title grades below the recorded Grade, body lacks a template heading, the body checker refused the body, push failed, or for --rework or --verify no open PR on the branch, or for --verify a draft, another base or no closing link · 2 usage, wrong branch, the recorded grade, the profile or its PR template, the branch's PR or the host's create body or command could not be read, or the body checker could not answer
+# stdout: pre-create {create, body_file, branch, base}, or {number, url, created_at, branch, base} for the PR already open on the branch; --rework the same; --verify {number, url, created_at, branch, base} with every other field read-pr answers
+# exit: 0 · 1 title grades below the recorded Grade, body lacks a template heading, the body checker refused the body, push failed, or for --rework or --verify no open PR on the branch, or for --verify a draft, another base or no closing link · 2 usage, wrong branch, the recorded grade, the profile or its PR template, the branch's PR, its read-back or the host's create body or command could not be read, or the body checker could not answer
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" || { printf '{"error":"cannot source _lib.sh"}\n'; exit 2; }
-usage='usage: open-pr <issue|none> --title "<subject>" --body-file <path> | open-pr <issue|none> --verify | open-pr <issue> --rework'
+usage='usage: open-pr <issue|none> --title "<subject>" --body-file <path> | open-pr <issue|none> --verify | open-pr <issue|none> --rework'
 ship_help "$usage" "$@"
 ship_args "$usage" "issue|none" "$@"
 n=$1; shift
@@ -85,7 +86,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case $mode in
-  rework) [ -z "$title$file" ] && [ "$n" != none ] || ship_tooling "$usage" ;;
+  rework) [ -z "$title$file" ] || ship_tooling "$usage" ;;
   verify) [ -z "$title$file" ] || ship_tooling "$usage" ;;
   create) [ -n "$title" ] && [ -n "$file" ] || ship_tooling "$usage" ;;
 esac
@@ -121,6 +122,8 @@ if [ -n "$num" ]; then
     '{number, url, created_at: (if $mode == "rework" then null else .created_at end), branch: $b, base: $base}' <<<"$pr")
 fi
 
+# The PR body under --verify, the push log otherwise.
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 if [ "$mode" = verify ]; then
   [ -n "$num" ] || ship_fail "no open PR on $branch"
   [ "$(jq -r .draft <<<"$pr")" != true ] || ship_fail "PR #$num is a draft"
@@ -128,17 +131,22 @@ if [ "$mode" = verify ]; then
   [ "$pbase" = "$base" ] || ship_fail "PR #$num targets $pbase, not $base"
   if [ -n "$issue_arg" ]; then
     body=$(jq -r .body <<<"$pr")
-    want=$(host_pr_create_body <(printf '%s' "$body") "$issue_arg" | jq -er .body) \
+    # A file, not a process substitution: an adapter may answer without reading
+    # it to the end, and a writer still feeding a pipe then prints `Broken pipe`
+    # on the stderr a green call leaves empty.
+    printf '%s' "$body" > "$tmp" || ship_tooling "cannot write the PR body to a temp file"
+    want=$(host_pr_create_body "$tmp" "$issue_arg" | jq -er .body) \
       || ship_tooling "cannot read the host's create body"
-    [ "$want" = "$body" ] || ship_fail "PR #$num body does not close #$n"
+    # `jq` on Windows reads the body back with CRLF line ends; the host's own
+    # create body has LF, so the comparison ignores the carriage returns.
+    [ "${want//$'\r'/}" = "${body//$'\r'/}" ] || ship_fail "PR #$num body does not close #$n"
   fi
-  printf '%s\n' "$answer"
+  ship_pr_readback "$pr" | jq -ce --argjson a "$answer" '. + $a' || ship_tooling "cannot read back PR #$num"
   exit 0
 fi
 [ "$mode" != rework ] || [ -n "$num" ] || ship_fail "no open PR on $branch to rework"
 
-log=$(mktemp); trap 'rm -f "$log"' EXIT
-git push -u origin "HEAD:refs/heads/$branch" >"$log" 2>&1 || { ship_tail40 "$log"; ship_fail "git push failed"; }
+git push -u origin "HEAD:refs/heads/$branch" >"$tmp" 2>&1 || { ship_tail40 "$tmp"; ship_fail "git push failed"; }
 if [ -n "$num" ]; then
   printf '%s\n' "$answer"
   exit 0

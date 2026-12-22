@@ -12,14 +12,18 @@
 # commits a day would rewrite the drift issue daily; a hand refresh skips
 # nothing.
 #
-# A skill's base is its pin on the checkout's composes lines (ship's and
-# setup-skills'), else the lock's recorded ref. Its head is the upstream
+# A skill's base is its pin on the checkout's composes lines, else the lock's recorded ref. Its head is the upstream
 # default branch's HEAD when it has no base or its folder changed between the
 # base and HEAD, and the base itself otherwise: an upstream commit that touches
 # only other skills' folders is no drift, and a repo-level comparison would
 # report every skill in a busy upstream as drifted on every run. A skill at the
 # repo root, or with no skillPath, owns the whole repo; a compare listing 300
 # files, GitHub's cap, counts as a folder change, since the list may be cut.
+#
+# A skill about to move to HEAD whose folder is gone there is a `deleted` row
+# and gets no head, since an install at HEAD would find nothing. A folder of the
+# same name elsewhere in the upstream is a move, which the skills CLI follows by
+# name, so it keeps its head; so does a skill in a tree GitHub truncated.
 #
 # Read through GitHub's public REST API with curl rather than `gh`, so a
 # checkout whose host is Azure DevOps, with no GitHub credentials, still gets
@@ -29,7 +33,8 @@
 #
 # A GET that fails is tried again, three attempts in all.
 #
-# stdout: {"heads": {"<skill>": "<sha>"}, "unreachable": [{skill, error}]}
+# stdout: {"heads": {"<skill>": "<sha>"}, "unreachable": [{skill, error}],
+#          "deleted": [{skill, head}]}
 # exit: 0 · 1 an unreadable lock, or every upstream read failed (the count on
 #       stderr, the rows still on stdout) · 2 usage
 set -uo pipefail
@@ -89,8 +94,9 @@ rows=$(jq -r --argjson composed "$(us_composed "$root")" --argjson skip "$skip" 
   | select(.value.source as $s | $skip | index([$s]) | not)
   | [.key, .value.source, ((.value.skillPath // "") | sub("/?SKILL\\.md$"; "")), ($pins[.key] // .value.ref // "")] | join("\u001f")' <<<"$lock")
 
-# seen maps a source to its HEAD, or to "!<error>" once it failed to answer.
-out='{}' miss='[]' seen='{}'
+# seen maps a source to its HEAD, or to "!<error>" once it failed to answer;
+# trees maps one to the SKILL.md paths at its HEAD, null for a truncated tree.
+out='{}' miss='[]' gone='[]' seen='{}' trees='{}'
 while IFS=$'\037' read -r skill src dir base; do
   [ -n "$skill" ] || continue
   head=$(jq -r --arg s "$src" '.[$s] // ""' <<<"$seen")
@@ -111,16 +117,30 @@ while IFS=$'\037' read -r skill src dir base; do
     if ! get "repos/$src/compare/$base...$head"; then
       miss=$(jq -c --arg k "$skill" --arg e "$err" '. + [{skill: $k, error: $e}]' <<<"$miss"); continue
     fi
-    [ "$(jq -r --arg d "${dir:+$dir/}" '(.files | length) >= 300 or any(.files[]?.filename; startswith($d))' <<<"$body")" = true ] || at=$base
+    [ "$(jq -r --arg d "${dir:+$dir/}" '(.files | length) >= 300 or any(.files[]? | .filename, .previous_filename // empty; startswith($d))' <<<"$body")" = true ] || at=$base
   elif [ -n "$base" ]; then
     at=$base
   fi
+  if [ -n "$dir" ] && [ "$at" != "$base" ]; then
+    if ! jq -e --arg s "$src" 'has($s)' <<<"$trees" >/dev/null; then
+      if ! get "repos/$src/git/trees/$head?recursive=1"; then
+        miss=$(jq -c --arg k "$skill" --arg e "$err" '. + [{skill: $k, error: $e}]' <<<"$miss"); continue
+      fi
+      trees=$(printf '%s\n%s\n' "$trees" "$body" | jq -sc --arg s "$src" \
+        '.[0] + {($s): (.[1] | if .truncated then null else [.tree[].path | select(test("(^|/)SKILL\\.md$"))] end)}') \
+        || ship_fail "cannot read the tree of $src at $head"
+    fi
+    # read-checked: $trees is '{}' or the capture above, which fails the run when its jq does
+    if jq -e --arg s "$src" --arg p "/${dir##*/}/SKILL.md" '.[$s] | . != null and all(.[]; "/" + . | endswith($p) | not)' <<<"$trees" >/dev/null; then
+      gone=$(jq -c --arg k "$skill" --arg h "$head" '. + [{skill: $k, head: $h}]' <<<"$gone"); continue
+    fi
+  fi
   out=$(jq -c --arg k "$skill" --arg v "$at" '.[$k] = $v' <<<"$out")
 done <<<"$rows"
-jq -cn --argjson h "$out" --argjson u "$miss" '{heads: $h, unreachable: $u}'
+jq -cn --argjson h "$out" --argjson u "$miss" --argjson g "$gone" '{heads: $h, unreachable: $u, deleted: $g}'
 # No head at all, with skills asked for: the plan would read "no drift" off an
 # empty `heads`, so the exit says the reads failed. stdout keeps the rows.
-if [ "$out" = '{}' ] && [ "$miss" != '[]' ]; then
+if [ "$out" = '{}' ] && [ "$gone" = '[]' ] && [ "$miss" != '[]' ]; then
   printf 'every upstream read failed: %s skills unreachable\n' "$(jq length <<<"$miss")" >&2
   exit 1
 fi

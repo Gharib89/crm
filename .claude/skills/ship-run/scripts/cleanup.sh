@@ -24,8 +24,10 @@
 #
 # Only exact profile `Carry:` files, and ignored paths matching the optional
 # `Disposable:` patterns (comma-separated; `name/` is a directory of that name at
-# any depth and all under it, any other pattern a basename glob; no `!` and no
-# inner `/`, which keep the worktree as `probe_failed`), may be discarded with the
+# any depth and all under it, `dir/name/` that one directory counted from the
+# worktree root and all under it, written literally, any other pattern a
+# basename glob; a pattern `ship_disposable_refused` names keeps the worktree as
+# `probe_failed`, and preflight refuses the same), may be discarded with the
 # worktree. Tracked changes, untracked files that are not ignored, other ignored
 # files and unpublished commits keep everything; failed safety probes also keep
 # it. Paths and probe failures go to stderr. A `name/` pattern is literal: glob
@@ -144,15 +146,12 @@ if [ -n "$found" ]; then
       if body=$(cat "$profile"); then
         line=$(ship_profile_line Worktree Carry <<<"$body")
         [ "$line" = None. ] || IFS=',' read -r -a carry <<<"$line"
-        line=$(ship_profile_line Worktree Disposable <<<"$body")
-        [ "$line" = None. ] || IFS=',' read -r -a disp <<<"$line"
-        for i in $(seq 0 $((${#disp[@]} - 1))); do
-          p=${disp[$i]}; p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
-          disp[$i]=$p
-          case ${p%/} in
-            ''|'!'*|*/*) safe=false; badpat=true; echo "cannot parse Disposable pattern '$p'; keeping $wt" >&2 ;;
-          esac
-        done
+        while IFS= read -r p; do
+          disp+=("$p")
+          if ship_disposable_refused "$p"; then
+            safe=false; badpat=true; echo "cannot parse Disposable pattern '$p'; keeping $wt" >&2
+          fi
+        done < <(ship_disposable_patterns "$body")
       else
         safe=false; echo "cannot read Carry profile; keeping $wt" >&2
       fi
@@ -196,6 +195,7 @@ if [ -n "$found" ]; then
             for pat in "${disp[@]+"${disp[@]}"}"; do
               # shellcheck disable=SC2254 # the profile pattern is a basename glob
               case $pat in
+                */*/) case $path in "$pat"*) disposable=true ;; esac ;;
                 */) case "/$path" in *"/${pat}"*) disposable=true ;; esac ;;
                 *) case ${path##*/} in $pat) disposable=true ;; esac ;;
               esac

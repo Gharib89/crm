@@ -1,6 +1,44 @@
 #!/usr/bin/env bash
-# preflight: the Rework and Resume runs' admissions, each in place of a plain
+# preflight: the Rework, Resume and Audit runs' admissions, each in place of a plain
 # run's claim, PR and branch reasons. Sourced by ../preflight.sh, never run.
+#
+# `--audit <pr>` is the Audit run's admission (ADR 0025), keyed on a
+# contributor's PR and taking no issue argument: an issue number, `none` (a
+# task-spec run) or `--unattended` beside it is a usage error naming why
+# (`audit refused: <why>`), and so is `--rework`, `--feedback` or `--resume`.
+# It runs every check a `none` run does, reads no issue, and admits the PR
+# only while it is open; one that is not, or does not read, is one `not
+# auditable: <detail>` reason.
+#
+# `--rework` is the Rework run's admission, attended only and never on `none`
+# (both a usage error). In place of the plain run's `already claimed`,
+# `existing PR` and `existing branch` it admits the run only when the claim is
+# the signed-in identity's and exactly one open PR closes the issue, its head the
+# one `*-<n>` branch on origin; every other shape is one `not reworkable:
+# <detail>` reason. A `*-<n>` worktree on that branch, clean and at the PR's
+# head, is the one an ended attended run left: reused, not `worktree exists`.
+# Admitted with no feedback thread and no feedback comment is `no feedback`,
+# unless `--feedback` says the human gave the run text of its own. A feedback
+# thread is an unresolved review thread opened by a writer (`writer: true`) or
+# a login the profile's `## Reviewers` names (compared through
+# `SHIP_LOGIN_NORM`; a reviewer bot holds no push grade), whose latest comment
+# is not Ship's own (`ship_last` false), so a decline left open for the human
+# is not one. Azure DevOps grades no writer (`writer: null`), so there only a
+# `## Reviewers` login's thread is feedback. A
+# feedback comment is an authoritative one (`writer: true`) with no Ship marker,
+# posted after the head push: the push that put the PR's head at its sha.
+#
+# `--resume` re-admits the caller's own in-flight run, so a resumed or restarted
+# session re-enters through a fresh skill invocation, the one way it gets the
+# skill text and its frontmatter hooks back (#1536). Attended only, never on
+# `none`, and not with `--rework` or `--feedback` (each a usage error). In place
+# of `already claimed`, `existing PR`, `existing branch` and `worktree exists`
+# it admits the run only when the claim is the signed-in identity's alone, the
+# issue's Run file exists, and exactly one worktree but the main checkout is on
+# a `<type>/<slug>-<n>` branch, in ship's container or a host's it adopted,
+# clean or not: its uncommitted work is the run's own. Every other shape is one
+# `not resumable: <detail>` reason. Origin is not read for the branch, since a
+# run resumed before its first push has none there.
 # shellcheck disable=SC2034,SC2154 # variables the sourcing script sets and reads
 
 # The Rework run's admission: the one open PR closing the issue, its head the one
@@ -69,5 +107,27 @@ if $resume; then
   else
     resume_json=$(jq -cn --arg r "$rr/ship-$n/run.md" --arg w "${wts%%$'\t'*}" --arg b "${wts#*$'\t'}" \
       --argjson p "${open_prs:-[]}" '{run_file: $r, worktree: $w, branch: $b, pr: (if ($p | length) == 1 then $p[0] else null end)}')
+  fi
+fi
+
+# The Audit run's admission (ADR 0025): the contributor's PR, open. Its claim
+# and issue are the contributor's run's, so nothing of either is read here.
+audit_json=null
+if [ -n "$audit" ]; then
+  # A read missing a field the audit is admitted with, or holding it empty, is no read at all.
+  if ! pr=$(host_pr_get "$audit") \
+    || ! st=$(jq -er 'if all(.state, .head_ref, .head_sha, .base_ref; type == "string" and . != "") and has("fork")
+        then .state else null end' <<<"$pr" 2>/dev/null); then
+    reasons+=("not auditable: PR #$audit unreadable")
+  elif [ "$st" != open ]; then
+    reasons+=("not auditable: PR #$audit is $st")
+  else
+    # Ship pushes only to origin's branches, so a fork's head is report-only
+    # even with maintainer edits on: push_detail says which.
+    audit_json=$(jq -c --argjson p "$audit" --arg on ": ship pushes only to origin's branches" '{pr: $p, slug: "audit-pr-\($p)",
+        branch: .head_ref, head_sha, base_ref, push: (.fork == null),
+        push_detail: (.fork | if . == null then null
+          else "head on fork \(.repo)" + (if .maintainer_edits == false then " with maintainer edits off"
+            elif .maintainer_edits == true then $on else "" end) end)}' <<<"$pr")
   fi
 fi

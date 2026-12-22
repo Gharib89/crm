@@ -1,8 +1,7 @@
 # The small lane: the reduced spine
 
 A change that passes all three lane keys (SKILL.md, *The lanes*) skips the
-ceremony that cannot matter and keeps every check. The floor is the same in
-every repo.
+ceremony that cannot matter and keeps every check, the same floor in every repo.
 
 ## The size
 
@@ -53,8 +52,7 @@ On top of that:
 5. CI green plus every reviewer per its trigger
 6. The merge gate
 
-Adjacent finds still take their dispositions (fold, file or note): a find with
-none is lost, and filing costs one call.
+Adjacent finds still take their dispositions (fold, file or note).
 
 ## Revocable, one way
 
@@ -71,7 +69,7 @@ The **inline lane** is the small lane's tier for a fix triage already has in
 hand, entered only by `/ship-run <issue> --inline [--review]`, the usage
 line. Invoking it is the human's approval to merge this one PR on a clean gate,
 and nothing wider. With `--unattended`, or free text in place of an issue, stop
-`inline refused` before `prepare`, printing that usage line.
+`inline refused` before any call, printing that usage line.
 
 - **Keys:** the small lane's three, plus a **20-line cap**, a rule rather than a
   mark: counted by *The size*'s `--numstat` command and exclusions, folded
@@ -79,12 +77,12 @@ and nothing wider. With `--unattended`, or free text in place of an issue, stop
   `Done when:` and again before every later push. A guard, allowlist or
   deny-rule diff stays inline with `--review`, and is full lane without.
 - **Kept from above:** the floor, the local gate, subagents, adjacent finds.
-- **Reviewers:** without `--review`, request no round. Each on-request
-  reviewer, fallback included, records `Stop: <reviewer>: inline lane` with no
-  `Round:` line, and its `## Review` line reads `not reviewed: inline lane`.
-  With `--review`, each on-request reviewer that is no fallback takes the small
-  lane's one requested round, and a fallback stands in per `Fallback-for:`.
-  `auto-once` and `on-push` reviewers behave as in every lane.
+- **Reviewers:** without `--review`, request no round. Each on-request reviewer,
+  fallback included, records `Stop: <reviewer>: inline lane` with no `Round:`
+  line, and its `## Review` line reads `not reviewed: inline lane` from
+  `open-pr` on. With `--review`, each on-request reviewer that is no fallback
+  takes the small lane's one requested round, and a fallback stands in per
+  `Fallback-for:`. `auto-once` and `on-push` reviewers behave as in every lane.
 - **Merge:** phase 9 takes merge-gate.md's `on-clean-gate` branch for this PR.
 - **Named:** the first reply, the `## Review` section and the merge summary say
   `inline lane`. Phase 2 writes `Lane: inline` in the Run file: `gate clean`
@@ -97,4 +95,6 @@ touch under `--review` excepted) drops it straight to the full lane. The
 approval goes with the lane: append `Lane: small` or `Lane: full`, phase 9
 follows the profile's `Merge:` line, and each reviewer takes that lane's rounds,
 appending its `Round:` and `Stop:` lines after any `inline lane` stop, since the
-last `Stop:` decides. Say so in the next reply and in the merge summary.
+last `Stop:` decides. The next reply and the merge summary name the revocation.
+The next body write carries `Review` too: a `not reviewed: inline lane` line
+takes the exit word of that reviewer's newer `Stop:`, else a placeholder.

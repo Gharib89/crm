@@ -1,7 +1,7 @@
 ---
 name: ship-run
 description: Drive one tracker issue to a merge-ready PR in a single run, reaching the merge gate or merging when the repo opts in and the gate is clean. Use when the user wants to ship an issue, or to run the unattended lane.
-argument-hint: "[issue-number] [--unattended | --resume | [--rework [\"<feedback>\"]] [--inline [--review]]]"
+argument-hint: "[issue-number] [--unattended | --resume | [--rework [\"<feedback>\"]] [--inline [--review]]] | --audit <pr>"
 hooks:
   PreToolUse:
     - matcher: Bash
@@ -9,9 +9,9 @@ hooks:
         - type: command
           command: 'g="$CLAUDE_PROJECT_DIR/.claude/skills/ship-run/hooks/merge-form-guard.sh"; [ -f "$g" ] || g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/ship-run/hooks/merge-form-guard.sh"; [ -f "$g" ] || exit 0; exec bash "$g"'
 metadata:
-  version: 0.95.0
+  version: 0.121.0
   profile-schema: "5"
-  composes: mattpocock/skills#f3fc5632f401156837ee3872f14fe33ccf1024ea:tdd mattpocock/skills#a496f5513d4a4cf889bc48e189e579f4b0bdf6aa:codebase-design mattpocock/skills#c55ee46073ed923f86ce59a5eb3b6d895095d1b7:writing-for-agents mattpocock/skills#58af1d77d729302e277e034758973e42561a63f8:code-review upstash/context7#9169e8b29fd744758e1fe2d3a2e826177b61b7a9:find-docs humanlayer/skills#ca7c8088db69e315a8b2deea43820270457f8f3c:show-me
+  composes: mattpocock/skills#7dd7987c1ed67ba8703b93955830fc755546ec21:tdd mattpocock/skills#a496f5513d4a4cf889bc48e189e579f4b0bdf6aa:codebase-design mattpocock/skills#c55ee46073ed923f86ce59a5eb3b6d895095d1b7:writing-for-agents mattpocock/skills#6634aff3416b6cd9cc6ac825ab68349096ff35eb:code-review upstash/context7#9169e8b29fd744758e1fe2d3a2e826177b61b7a9:find-docs humanlayer/skills#ca7c8088db69e315a8b2deea43820270457f8f3c:show-me
 ---
 
 # ship-run
@@ -40,21 +40,24 @@ which ship produced it.
 - `--unattended`: the **unattended run**, no human present, detailed in
   [reference/unattended.md](reference/unattended.md). With no `<issue>` it
   first runs the unattended lane: prepare, PR cap, select.
-- `--inline [--review]`: the **inline lane**; before `prepare`, read
+- `--inline [--review]`: the **inline lane**; before any call, read
   [small-lane.md](reference/small-lane.md#the-inline-lane) for its rules.
 - `--rework ["<feedback>"]`: the **rework run**, reworking the PR an earlier
   run left at the merge gate; before `run-file init`, read
   [rework.md](reference/rework.md). Attended only; `--inline` composes.
 - `--resume`: the one way back in, never "continue", which reloads neither
   skill nor hooks; read [resume.md](reference/resume.md).
+- `--audit <pr>`: the **audit run** of a contributor's PR, attended only;
+  before `run-file init`, read [audit.md](reference/audit.md).
 
 Without `--unattended` the run is **attended**: any needed human action stops
-and asks, and the claim holds while it waits. **Preparation**, before `run-file
-init` in every run but the no-issue lane's inner one: `prepare` (`--unattended`
-in that lane). In a **cloud sandbox**, or with that
-flag, it runs `tooling --install` then the profile's `## Cloud lane`
-`Bootstrap:`, elsewhere a no-op. A `failed` step stops the run, no claim, with
-its tail: `tooling` as `host-unreachable`, `bootstrap` as `bootstrap-failed`.
+and asks, and the claim holds while it waits. **Preparation**, before
+`run-file init`, only in a **cloud sandbox** (`Cloud-sandbox marker` in
+[runtime-map.md](reference/runtime-map.md)) or with `--unattended`, the no-issue
+lane's inner run aside: `prepare [--unattended]` runs `tooling --install` then
+the profile's `## Cloud lane` `Bootstrap:`. A `failed` step stops the run, no
+claim, with its tail: `tooling` as `host-unreachable`, `bootstrap` as
+`bootstrap-failed`.
 
 ## Compose, don't reinline
 
@@ -72,22 +75,20 @@ Work the phases in order, keeping the main thread on orchestration and
 decisions. **First**, read
 [reference/context-discipline.md](reference/context-discipline.md): defaults
 that keep a long run from bloating the window, and what it still requires. Then
-the run's **first write**: after `prepare`, an issue's `read-issue` and
+the run's **first write**: after any `prepare`, an issue's `read-issue` and
 before phase 0, `run-file init <issue|slug> --from-profile` initializes the Run
 file holding the ten-item checklist; an issue's run adds `--criteria -`,
 per [implement.md](reference/implement.md#phase-1-criteria-the-run-owes). Each
 phase below flips it with `run-file next`, `open`, `close` or `skip`, and closes
 once its `Done when:` holds, not before. After a context summary,
-read the Run file, then the open phase's step and the `read` its last flip
-printed.
+read the Run file, set the task list from `run-file tasks --issue <issue>`, then
+take the open phase's step and the `read` in that answer.
 
 **A turn never ends on a plan line.** It ends on a stop from the table below
 (the merge gate included) or on a wait its last line names: a background job or
 subagent whose notification resumes the run, where the [run
 contract](#the-run-contract) lets it. A line saying what comes next is
-followed by doing it in the same turn. When that job or subagent comes back,
-announce its end in one line before the next step, so the human sees the run
-move on.
+followed by doing it in the same turn.
 
 **A phase runs the mechanic it names**, rather than re-deriving what that
 mechanic wraps. **Every gating call goes through a mechanic**, a host call a
@@ -125,9 +126,9 @@ file with its disposition.
 **3 · Verify.** Run each applicable verification, per
 [verify.md](reference/verify.md).
 **Done when:** `run-file close 3` took a `--result` for every Verification,
-each applicable one `pass`, `deferred-to-ci` or `unexercised`; any other result
-is recorded, then takes its named stop. Or `run-file skip 3` recorded what
-skipped it.
+each applicable one `pass`, `deferred-to-ci`, `owed` or `unexercised`; any other
+result is recorded, then takes its named stop. Or `run-file skip 3` recorded
+what skipped it.
 
 **4 · Sync docs, then self-review.** Docs-sync, the `writing-for-agents` pass,
 then the self-review loop, per
@@ -137,25 +138,26 @@ in the Run file (a review agent cut twice at its time limit aside), every
 finding carries a disposition, `close 4` took the evidence lines, and docs-sync
 landed or is skipped in one line.
 
-**5 · Local gate.** `base-fresh`, `carry-check`, then the gate, per
+**5 · Local gate.** `base-fresh`, any `carry-check`, then the gate, per
 [verify.md](reference/verify.md#phase-5-the-local-gate).
 **Done when:** `base-fresh` answered `fresh: true` and `fetched: true` (`false`:
-the fetch failed; re-run), `carry-check` `ok: true`, and the recorded verdict
-reads `verdict: pass` with `gates.secrets` present.
+the fetch failed; re-run), `carry-check` `ok: true` where `Carry:` names files,
+and the recorded verdict reads `verdict: pass` with `gates.secrets` present.
 
 **6 · Open PR.** `open-pr`, then `reflect`, per
 [pr-body.md](reference/pr-body.md#opening-it).
-**Done when:** `read-pr` shows an open, non-draft PR carrying the headings the
-body owes, and `reflect` posted.
+**Done when:** `open-pr --verify` exited 0, the last read-back carries every
+heading the body owes, and `reflect` answered `reflected: true`.
 
 **7 · Reviewers.** A bounded round loop per reviewer under `## Reviewers`, per
 [review-loop.md](reference/review-loop.md).
 **Done when:** every reviewer carries an exit word, every thread `poll-pr`
 returned is replied to and resolved per `Resolve:`, every section the rounds
-grew is rewritten, the title matches `Grade:`, any local review a cap, docs-only
-or not-landed round earned is dispositioned (its `Past-cap:` or `Docs-only:`
-line recorded where one applies), `close 7` took each reviewer's
-`Round:` and `Stop:` lines, and `read-pr` shows a `## Review` line per reviewer.
+grew is rewritten, no Verification stays `owed`, the title matches `Grade:`, any
+local review a cap, docs-only or not-landed round earned is dispositioned (its
+`Past-cap:` or `Docs-only:` line recorded where one applies), `close 7` took
+each reviewer's `Round:` and `Stop:` lines, and `read-pr` shows a `## Review`
+line per reviewer.
 
 **8 · CI.** `ci-wait <pr> --save <issue|slug>`, overlapping phase 7, per
 [verify.md](reference/verify.md#phase-8-ci).
@@ -186,7 +188,7 @@ findings, fixing, re-running, is autonomous. Two guardrails hold around that:
 | `preflight` refused: its `reasons` (the canary's `guard not live` among them; [runtime-map.md](reference/runtime-map.md) for `runtime unknown`), or `read-issue` failed | each reason, verbatim (`host-unreachable` for a failed read) | no claim |
 | Issue too vague to plan | `ambiguous` | no claim |
 | Another run claimed it after preflight | `contested: <others>`, `held: another run of this identity holds it` | `contested`: no claim; `held`: the other run's |
-| A `--rework` or `--resume` run not admitted | `not reworkable: <detail>`, `not resumable: <detail>`, `no feedback` | unchanged |
+| A `--rework`, `--resume` or `--audit` run not admitted | `not reworkable: <detail>`, `not resumable: <detail>`, `no feedback`, `audit refused: <why>`, `not auditable: <detail>` | unchanged |
 | Change outgrows one PR, or needs a redesign the issue did not scope | `needs-split` | attended: ask; unattended: hand back |
 | A find shows the issue is mis-specified | `mis-specified` | attended: ask; unattended: hand back |
 | Verification prerequisite missing | `hand-off` (attended waits, claim holds) / `blocked-verification` | attended: hold; unattended: hand back |
@@ -196,7 +198,7 @@ findings, fixing, re-running, is autonomous. Two guardrails hold around that:
 | The branch fell behind its base before the merge | `stale-base: behind <n> on <base>` | attended: holds while you merge the base in; unattended: hand back |
 | The PR is closed at the merge gate | `pr-closed: <state>` | attended: ask; unattended: hand back |
 | The PR's head moved after the merge gate read it | `head-moved: <current> != <gated>` | attended: holds while the gate re-reads the new head; unattended: not reached, the lane runs no merge |
-| `merge` refused before the host call | `no-gate-record: ...`, `checks-unsettled: ...`, `clean-gate-held: ...`, `cloud-sandbox: ...`, `codex-runtime: ...`, `base-retargeted: ...` | attended: holds while its `remedy` is applied; unattended: not reached, the lane runs no merge |
+| `merge` refused before its call, or an attended `handoff` non-null | `no-gate-record: ...`, `checks-unsettled: ...`, `clean-gate-held: ...`, `cloud-sandbox: ...`, `codex-runtime: ...`, `base-retargeted: ...` | attended: holds while its `remedy` is applied; unattended: not reached, the lane runs no merge |
 | `--inline` with `--unattended` or free text | `inline refused` | no claim |
 | `prepare` failed its Cloud lane `Bootstrap:` | `bootstrap-failed` | no claim |
 | Open PRs at or above the profile's `PR cap:` | `pr-queue-full` | no claim |

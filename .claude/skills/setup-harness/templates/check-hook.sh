@@ -74,29 +74,41 @@ if [ "$rung" = turn ]; then
   # A throwaway index seeded from the real one, so the fingerprint costs
   # milliseconds and the real index is never touched. `git add` still writes
   # each changed file's blob to the object store, where gc reclaims it.
+  # `cp -p` keeps the index's mtime: git re-reads a file no older than its
+  # index, so a newer copy hides a same-size edit made in the second of its add.
   state=$(git rev-parse --git-path setup-harness-turn)
   tmp=$(mktemp) || exit 0
-  cp "$(git rev-parse --git-path index)" "$tmp" 2>/dev/null || rm -f "$tmp"
+  cp -p "$(git rev-parse --git-path index)" "$tmp" 2>/dev/null || rm -f "$tmp"
   fp=$(GIT_INDEX_FILE=$tmp git add -A 2>/dev/null && GIT_INDEX_FILE=$tmp git write-tree 2>/dev/null)
+  head=$(git rev-parse -q --verify HEAD)
   last=$(cat "$state" 2>/dev/null)
   # Unchanged since the last check, continuation or not: re-running would
   # only repeat its answer, and blocking again would loop Claude on a failure
   # it has not touched.
-  if [ -n "$fp" ] && [ "${last%% *}" = "$fp" ]; then
-    [ "${last#* }" = pass ] || say "harness: turn rung still ${last#* }, unchanged since the last check"
-    exit 0
+  if [ -n "$fp" ]; then
+    case $last in
+      "$fp pass") exit 0 ;;
+      "$fp failing" | "$fp over-budget $head")
+        last=${last#* }
+        say "harness: turn rung still ${last%% *}, unchanged since the last check"
+        exit 0 ;;
+    esac
   fi
 fi
 
 errf=$(mktemp) || exit 0
 out=$(CHECK_DEADLINE=$(( $(date +%s) + budget )) "./$CHECK" "$rung" "$@" 2>"$errf")
 code=$?
-# Only a pass or a failure is the tree's answer: an over-budget or unavailable
-# rung may answer differently on the same tree, so it is checked again.
+# An over-budget rung could finish on a quieter machine, but it never blocks and
+# the next rung still catches the defect, so a retry is not worth the whole
+# budget again. Its record carries HEAD: a commit empties the change set the rung
+# checks and leaves the fingerprint as it was. An unavailable rung is not
+# recorded: installing the tool fixes it without changing the tree.
 if [ "$rung" = turn ] && [ -n "$fp" ]; then
   case $code in
     0) printf '%s pass\n' "$fp" > "$state" ;;
     1) printf '%s failing\n' "$fp" > "$state" ;;
+    3) printf '%s over-budget %s\n' "$fp" "$head" > "$state" ;;
   esac
 fi
 case $code in

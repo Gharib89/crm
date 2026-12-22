@@ -51,7 +51,9 @@ host_pr_get() {
     head_sha: .head.sha, head_ref: .head.ref, base_ref: .base.ref, draft, created_at,
     state: (if .merged then "merged" elif .state == "open" then "open" else "closed" end),
     mergeable: (if .mergeable_state == "dirty" then "conflict"
-                elif .mergeable == true then "clean" else "unknown" end)}'
+                elif .mergeable == true then "clean" else "unknown" end),
+    fork: (if .head.repo.full_name == .base.repo.full_name then null
+           else {repo: (.head.repo.full_name // "a deleted fork"), maintainer_edits: (.maintainer_can_modify // false)} end)}'
 }
 
 # `tojson`, because gh's --jq prints a null result as an empty line, not `null`,
@@ -97,7 +99,8 @@ host_pr_checks() { # <pr> <head_sha>
 
 # The re-runnable job behind a check: an Actions job's id is its check run's id,
 # so the latest check run of that name on the head names the job, and the job
-# says how many times it has run (run_attempt, 1 until a re-run). A check run
+# names its workflow run and that run's attempt (run_attempt, 1 until a re-run of
+# any job of the run: a re-run copies the others into the new attempt). A check run
 # some other app wrote is no Actions job, and its id would 404 on the jobs
 # routes, so it answers nulls rather than failing: there is nothing to re-run,
 # which is not the host being down. Nor is one that did not fail: its name can
@@ -105,17 +108,17 @@ host_pr_checks() { # <pr> <head_sha>
 # why the check failed, so a log that cannot be read (expired, still running)
 # leaves log_tail null and does not fail the call.
 host_check_job() { # <pr> <head_sha> <name>
-  local cr id attempt log esc bel
+  local cr id job log esc bel
   esc=$(printf '\033') bel=$(printf '\007')
   # paged: the check_name filter leaves that one check's reruns, and max_by(.id) wants the newest
   cr=$(api "$R/commits/$2/check-runs" -X GET -f "check_name=$3" -f per_page=100 \
     --jq '.check_runs | max_by(.id) // empty | {id, actions: (.app.slug == "github-actions"), failed: (.conclusion | IN(null, "success", "neutral", "skipped") | not)}') || return 1
   [ -n "$cr" ] || return 1
   if ! jq -e '.actions and .failed' <<<"$cr" >/dev/null; then
-    printf '{"job_id":null,"attempt":null,"log_tail":null}\n'; return 0
+    printf '{"run_id":null,"attempt":null,"log_tail":null}\n'; return 0
   fi
   id=$(jq -r .id <<<"$cr")
-  attempt=$(api "$R/actions/jobs/$id" --jq .run_attempt) || return 1
+  job=$(api "$R/actions/jobs/$id" --jq '{run_id, attempt: .run_attempt}') || return 1
   # A job log carries colour codes, which the endpoint refuses to hand over
   # unless asked; they are stripped (CSI, then OSC ended by BEL; the C locale,
   # since `[@-~]` is no byte range in a UTF-8 one) so the tail is
@@ -123,12 +126,14 @@ host_check_job() { # <pr> <head_sha> <name>
   if log=$(api "$R/actions/jobs/$id/logs" --allow-escape-sequences 2>/dev/null); then
     log=$(printf '%s\n' "$log" | tail -n 40 | LC_ALL=C sed -e "s/$esc\][^$bel]*$bel//g" -e "s/$esc\[[0-9;?]*[@-~]//g")
   else log=; fi
-  jq -n --argjson id "$id" --argjson a "$attempt" --arg l "$log" \
-    '{job_id: $id, attempt: $a, log_tail: (if $l == "" then null else $l end)}'
+  jq -n --argjson j "$job" --arg l "$log" \
+    '$j + {log_tail: (if $l == "" then null else $l end)}'
 }
-# Re-runs the one job, not the whole workflow run, so a leg's other jobs keep
-# their results. Nothing on success, the status on failure, like every write.
-host_check_rerun() { _gh_write -X POST "$R/actions/jobs/$1/rerun"; } # <job_id>
+# Re-runs the workflow run's failed jobs and the jobs that depend on them; the
+# rest keep their results. Not one job at a time: the first such re-run puts the
+# whole run in progress, and GitHub refuses the next with a 403. Nothing on
+# success, the status on failure, like every write.
+host_check_rerun() { _gh_write -X POST "$R/actions/runs/$1/rerun-failed-jobs"; } # <run_id>
 
 # `on_head` is keyed to the current head (a review on an older commit does not
 # count), which poll-pr's default head rule reads; `all` carries every round
@@ -141,8 +146,12 @@ _gh_reviews_projection="$SHIP_REVIEW_CLIP"'
       state: (if .state == "APPROVED" then "approved" elif .state == "CHANGES_REQUESTED" then "changes" else "comment" end),
       commit_id: (.commit_id // null), submitted_at, body: ((.body // "") | clip($r.id))};
     {on_head: [.[] | select(.commit_id == $sha) | row], all: [.[] | row], total: length}'
+# The two paged collections a poll pass reads more than once, one raw object per
+# line: each reader projects its own fields.
+_gh_pr_reviews_raw()  { ship_pass_read reviews api "$R/pulls/$1/reviews" --paginate --jq '.[]'; }
+_gh_pr_comments_raw() { ship_pass_read comments api "$R/issues/$1/comments?per_page=100" --paginate --jq '.[]'; }
 host_pr_reviews() { # <pr> <head_sha> [<full-ids-json>]
-  api "$R/pulls/$1/reviews" --paginate --jq '.[]' \
+  _gh_pr_reviews_raw "$1" \
     | jq -s --arg sha "$2" --argjson full "${3:-[]}" "$_gh_reviews_projection"
 }
 
@@ -199,7 +208,7 @@ _gh_threads_ccr() { # <pr>
           ship_last: ($by[.comment_ids | max | tostring] // {} | .login == $me and (.body // "" | contains($m))),
           author: $root.login, writer: null, body: $root.body, url: $root.url}]'
 }
-host_pr_threads() {
+host_pr_threads() { # <pr> [ungraded]
   local out rc
   out=$(_gh_threads_gql "$1"); rc=$?
   case $rc in
@@ -207,7 +216,7 @@ host_pr_threads() {
     3) out=$(_gh_threads_ccr "$1") || return 1 ;;
     *) return 1 ;;
   esac
-  _gh_writers <<<"$out"
+  _gh_writers "${2:-}" <<<"$out"
 }
 
 # The awaited login's own account of a round it has not delivered. A reviewer
@@ -237,9 +246,8 @@ host_pr_pushed_at() { # <pr> <head_ref> <head_sha>
 }
 
 host_pr_reviewer_blocked() { # <pr> <login>
-  { api "$R/issues/$1/comments" --paginate --jq '.[] | {login: .user.login, body, at: .created_at}'
-    api "$R/pulls/$1/reviews"   --paginate --jq '.[] | {login: .user.login, body, at: .submitted_at}'
-  } | jq -s --arg l "$2" "$_gh_blocked_select"
+  { _gh_pr_comments_raw "$1"; _gh_pr_reviews_raw "$1"; } \
+    | jq -s --arg l "$2" 'map({login: .user.login, body, at: (.submitted_at // .created_at)}) | '"$_gh_blocked_select"
 }
 
 # What GitHub itself enforces on <branch>, read-only. Two sources, both needed:
