@@ -21,12 +21,10 @@ target (one or two known files, a single test node, one mechanic's projected
 JSON) work inline, as without subagent tools. The
 levers, in rough order of impact:
 
-- **Delegate reading, not just review.** Send the investigation to a cheap-tier
-  subagent ("map how X, Y, Z connect; return signatures, call sites and data
-  shapes") and read only the exact lines you will edit: a file you only need to
-  *understand* stays out of main context. Ask neutral, current-state questions
-  that want file and line pointers back, and keep the intended change in the
-  main thread.
+- **Delegate reading, not just review.** Send multi-file mapping to a cheap-tier
+  subagent, as neutral, current-state questions that want file and line
+  pointers back. Keep the intended change in the main thread, and read there
+  only the exact lines you will edit.
 - **One reference file per call.** Files chained in one `cat` can pass the
   persist limit, costing a re-read each.
 - **Read the profile by `##` section**, naming the heading (`## Reviewers`,
@@ -38,8 +36,9 @@ levers, in rough order of impact:
   there and re-run only that file through the runner the full check calls, never
   the full run to find it. A failure naming no file: read its check's tail.
 - **Delegate noisy verification runs** to a cheap-tier subagent returning
-  `pass | fail` plus the failing lines. Mechanics project their own output:
-  run them inline.
+  `pass | fail` plus the failing lines, except one that judges images, which
+  stays on the judgment tier. Mechanics project their own output: run
+  them inline.
 
 **Every subagent prompt names the scratch directory that subagent writes in**,
 `<scratch>/<role>/`, `<scratch>` being the directory `run-file init` printed and

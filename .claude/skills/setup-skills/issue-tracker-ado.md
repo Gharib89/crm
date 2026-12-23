@@ -21,6 +21,8 @@ Issues and specs for this repo live as Azure Boards work items. Use the `az` CLI
 
 Azure DevOps numbers work items per organization and pull requests per organization in separate spaces, so `#42` is a work item unless the maintainer says PR. Commit messages and PR descriptions can mention `#42` to link the work item.
 
+A criterion states an outcome someone can observe, not a command to run. No issue asks for `scripts/check.sh full` to pass unless it changes that script: the local gate and CI together already cover what it runs.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

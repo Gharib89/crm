@@ -144,7 +144,8 @@ EOGAPS
        elif $rhead_same | not then "local gate: recorded head differs" else empty end,
        if $verdict != "" and $verdict != "pass" then "local gate: " + $verdict else empty end,
        if $gates == null or $gates == {} then "local gate: missing gate results"
-       else $gates | to_entries[] | select(.value != "pass" and .value != "deferred-to-ci") | "local gate " + .key + ": " + .value end,
+       # A skipped check could not run here: named in the gates, it holds nothing but secrets.
+       else $gates | to_entries[] | select((.value | IN("pass", "deferred-to-ci") | not) and (.value != "skipped" or .key == "secrets")) | "local gate " + .key + ": " + .value end,
        if $gates != null and $gates != {} and $gates.secrets == null then "local gate: missing secrets result" else empty end,
        # A deferral names no leg, so a check outside Legs: that is not green may be the one covering it.
        ((($gates // {}) | to_entries[] | select(.value == "deferred-to-ci")) as $g

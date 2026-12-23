@@ -13,7 +13,8 @@
 #           with no scanner on PATH one line naming
 #           `scripts/cloud-ship-bootstrap.sh --local`
 #   exit:   0 every gate passed · 1 a gate failed · 2 tooling
-#   gate status: pass | fail | deferred-to-ci | unavailable
+#   gate status: pass | fail | skipped | deferred-to-ci | unavailable
+#     skipped: the check did not run here; it blocks nothing and proves nothing
 #   verdict: pass | fail | unavailable; fail wins over unavailable
 #   `secrets` is required in every lane. Base defaults to origin/HEAD.
 #
@@ -49,7 +50,7 @@ gates='{}' checks='{}'
 log=$(mktemp) err=$(mktemp); trap 'rm -f "$log" "$err"' EXIT
 # A gate written twice keeps the worse status, so no later write can mask a failure.
 # shellcheck disable=SC2016 # jq's own $a and $b
-worse='def worse($a; $b): [$a // "pass", $b] | max_by({"pass": 0, "deferred-to-ci": 1, "unavailable": 2, "fail": 3}[.]);'
+worse='def worse($a; $b): [$a // "pass", $b] | max_by({"pass": 0, "skipped": 1, "deferred-to-ci": 2, "unavailable": 3, "fail": 4}[.]);'
 put()  { gates=$(jq -c --arg k "$1" --arg v "$2" "$worse"' .[$k] = worse(.[$k]; $v)' <<<"$gates"); }
 run()  { local name=$1; shift; if "$@" >"$log" 2>&1; then put "$name" pass; else put "$name" fail; tail -n 40 "$log" >&2; fi; }
 mark() { put "$1" "$2"; }   # mark <name> deferred-to-ci|unavailable
@@ -68,20 +69,29 @@ else
   echo 'secrets: gitleaks not on PATH; scripts/cloud-ship-bootstrap.sh --local installs it' >&2
 fi
 
+# The checks left to CI, one per line: <check>|<CI leg>, the check named as
+# check.sh reports it, the leg as the ship profile's `## CI` names it. `full`
+# runs every other check. A check stays here unless its leg runs on every PR.
+DEFERRED=''
+
 run deps  __DEPS__                       # every lane: a fresh worktree has no dependencies yet
 if [ "$lane" = small ]; then
   run tests __RUNNER__ "$small"          # the one node, run directly: check.sh has no rung for it
 else
   # No CHECK_DEADLINE: `full` is measured only, and a deadline would have
   # check.sh skip whatever it had not reached.
-  (unset CHECK_DEADLINE; exec __CHECK__ full) >"$log" 2>"$err"; rc=$?
+  set -- full
+  while IFS='|' read -r name _; do
+    [ -z "$name" ] || { mark "$name" deferred-to-ci; set -- "$@" --skip "$name"; }
+  done <<<"$DEFERRED"
+  (unset CHECK_DEADLINE; exec __CHECK__ "$@") >"$log" 2>"$err"; rc=$?
   # 0 to 3 all carry the one JSON line (2 is a check unavailable, 3 over
   # budget), so an unavailable tool still names its own check; a stdout outside
   # the contract (the usage path, not a git repo) leaves nothing to map, which
   # the jq guard catches. A status outside the gate vocabulary reads as
   # unavailable.
   if [ "$rc" -le 3 ] && parsed=$(jq -sce 'select(length == 1) | .[0].checks | objects
-      | map_values(if . == "skipped" then "pass" elif . == "pass" or . == "fail" or . == "unavailable" then . else "unavailable" end)' \
+      | map_values(if IN("pass", "fail", "skipped", "unavailable") then . else "unavailable" end)' \
       "$log" 2>/dev/null); then
     checks=$parsed
     [ "$rc" -eq 0 ] || tail -n 40 "$err" >&2
