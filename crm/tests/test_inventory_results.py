@@ -468,6 +468,21 @@ def test_evidence_is_never_copied_through_a_link_out_of_the_folder(
     assert list(outside.iterdir()) == []
 
 
+def test_record_refuses_a_linked_results_file(packages, results, log, tmp_path):
+    link = tmp_path / "elsewhere" / "results.json"
+    try:
+        link.symlink_to(results)
+    except OSError:
+        pytest.skip("this account cannot create symlinks")
+    before = results.read_bytes()
+
+    error = _refused(_record(packages, link, REQ, "pass", "--evidence", log))
+
+    assert f"is a link; give the file it points to, {results.resolve()}" in error
+    assert results.read_bytes() == before
+    assert not (link.parent / "evidence").exists()
+
+
 def test_verify_judges_a_recorded_file_like_the_same_content_written_by_hand(
     packages, results, log
 ):

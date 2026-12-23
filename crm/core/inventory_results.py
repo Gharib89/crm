@@ -205,8 +205,14 @@ def record_result(
 
     Raises:
         InventoryError: a pass has no evidence, the requirement is unknown, an input is
-            unreadable or malformed, or the evidence folder is a link out of the folder.
+            unreadable or malformed, the evidence folder is a link out of the folder, or
+            *results_file* is a link, whose evidence `verify` would look for in another folder
+            than through the file itself.
     """
+    if results_file.is_symlink():
+        raise InventoryError(
+            f"{results_file} is a link; give the file it points to, {results_file.resolve()}"
+        )
     if outcome == "pass" and not evidence:
         raise InventoryError("a pass needs evidence: give at least one --evidence file")
     packages = read_packages(packages_dir)
@@ -256,7 +262,7 @@ def record_result(
             )
         for path, (_, body) in copies.items():
             atomic_write(folder / path, body)
-        atomic_write(results_file.resolve(), content)
+        atomic_write(results_file, content)
     return {
         **row,
         "kind": found.kind,

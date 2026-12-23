@@ -877,7 +877,7 @@ requirement is still `not_tested`, and `verify` ignores the mark.
 
 Both exit **0** when the file was written and **1**, changing nothing, when an input is refused: an
 unknown requirement id (the error names it), an unreadable or malformed file, a results file
-recorded against another packages output, or a convert output of another inventory. A
+that is a symbolic link (name the file itself) or was recorded against another packages output, or a convert output of another inventory. A
 `--results` or `--evidence` file that does not exist is a usage error (exit **2**).
 
 ## Verify work packages

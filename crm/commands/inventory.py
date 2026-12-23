@@ -738,10 +738,9 @@ def inventory_results_record_cmd(
     no copy replaces a different one, and the row stores its path and hash. The new row replaces
     the requirement's earlier checks (the not_tested row `init` wrote included) or, with
     --negative-control, its earlier controls, and `replaced` lists their outcomes; their evidence
-    files stay on disk. A pass with no
-    evidence, a requirement id PACKAGES lacks, or a results file that is malformed or recorded
-    against another packages output exits 1 and changes nothing. Returns the row, with the
-    requirement's kind and member.
+    files stay on disk. A pass with no evidence, a requirement id PACKAGES lacks, or a results
+    file that is a link, malformed or recorded against another packages output exits 1 and changes
+    nothing. Returns the row, with the requirement's kind and member.
     """
     for flag, values in {
         "--error": errors,
