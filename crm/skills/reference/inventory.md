@@ -139,7 +139,8 @@ it needs no profile and no network.
   reads for OData v2 sites; for an OData v2 write it also reads the write metadata: each
   `attribute` record's `schema_name` and `date_behavior` and each `relationship`
   record's `navigation_property`. A CRM 2011 extract or an older one has none (`diff`
-  skips each where one side lacks it), so extract the convert target from the v9 org,
+  skips each where one side lacks it), so extract the convert target from the v9 org with
+  the stock components included (calls name stock tables such as `contact`),
   and re-extract a target whose `attribute` records lack `schema_name`, whose date
   attributes lack `date_behavior` or whose one-to-many relationships lack
   `navigation_property`.

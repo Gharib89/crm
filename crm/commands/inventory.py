@@ -646,8 +646,8 @@ def inventory_verify_cmd(
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="An inventory extracted from the target org: its entity set and attribute names,"
     " and for a write its schema names, date behaviours and navigation properties, are the"
-    " Web API names the OData v2 rewrite writes. Without it each v2 call is a manual-review"
-    " entry.",
+    " Web API names the OData v2 rewrite writes. Extract it with --include-system: the default"
+    " scope leaves stock tables out. Without it each v2 call is a manual-review entry.",
 )
 @click.option(
     "--repo",

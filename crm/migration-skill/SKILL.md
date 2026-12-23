@@ -81,7 +81,9 @@ rest.
    `crm inventory assess`, `packages` and `convert` read the **cloud** extract,
    not the 2011 one: it records the code actually deployed, and the OData v2 rewrite needs
    the entity set names, and for a write the schema names, date behaviours and
-   navigation properties, that only a v9 extract records. Done when Workflow steps 3
+   navigation properties, that only a v9 extract records. Give `convert` the
+   conversion target, a second cloud extract with the stock components included
+   (`reference/inventory.md`). Done when Workflow steps 3
    and 4 hold against the cloud inventory and every component reconciles with
    the repository or is an unknown.
 7. **Patch, build and verify on the cloud dev or test org.** Workflow steps
@@ -124,7 +126,8 @@ is missing stays open.
    packages with `crm inventory packages`, passing the `assess` file as
    `--findings` so each package lists its compatibility findings. Run
    `crm inventory convert` to write the patches and the `ledger.json` of what it
-   could not patch. Write each package task's six fields as
+   could not patch, against a conversion target extracted with the stock
+   components included (`reference/inventory.md`). Write each package task's six fields as
    `reference/remediation.md` lists them. Done when that page's Done-when
    holds.
 5. **Patch and build.** Make small changes, each tracing to one package task,

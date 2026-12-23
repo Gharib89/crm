@@ -26,6 +26,11 @@ stage, and record the org's version beside the folder
   scope leaves stock components out, so audit a managed component customized in
   place that stayed under its managed owner (CRM 2011 moves a customized one to the
   `Active` solution, which the default keeps), or a step registered on a managed assembly, with a full-scope extract.
+- **Extract the conversion target with the stock components included**, in a folder of its
+  own. It is the inventory `crm inventory convert` reads Web API names from, and legacy
+  calls name stock tables such as `contact`, which the default scope leaves out. Extract
+  the v9 or online target after its solutions are imported, and keep this extract out of
+  the stage diffs, whose scope differs.
 - **Extract a Dataverse online ribbon with custom rules or labels with
   `--solution`, or treat it as unread.** A whole-org online run records a partial
   `ribbon_diff`.

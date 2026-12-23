@@ -50,6 +50,10 @@ spans lines are manual review for every row. Read `ledger.json`:
   keeps the repository file's CRLF endings and BOM, read from the map's `text_form`, so
   `git apply` takes it as written. A map from before that field gives an LF diff: re-run
   `map-source`.
+- **`target_warnings`** (also `meta.warnings`) says why the target inventory cannot support
+  the OData v2 rewrite. Read it first: on a warning, fix the target inventory as it says and
+  re-run convert before working the ledger. Each `reason` that names `target_warnings` is an
+  effect of that one cause, not a call to rewrite by hand.
 - **`adapters`** lists each package that needs `crm-odata-v2-adapter.js`. Run convert with
   `--adapter-resource <name>` (its web resource name in the target; `{package}` expands per
   package): `crm webresource push --ledger` uploads the adapter only under a recorded name

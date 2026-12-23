@@ -62,7 +62,10 @@ A task missing a field names it as an unknown.
 
 Run `crm inventory convert` after `assess` and `packages`. The `crm` skill's
 convert page (`inventory-convert.md`) owns which calls it rewrites and how
-`ledger.json` reads. Work from the ledger:
+`ledger.json` reads. Its conversion target is the full-scope extract
+`reference/inventory.md` describes. Clear `target_warnings` before you work the ledger:
+fix the target inventory and convert again, or, where no better extract can be had,
+record each warning as an unknown. Then work from the ledger:
 
 - **A `patched` entry is a proposal** until the package's verification
   requirements pass. Review it, apply it and prove the tree carries it (below),
