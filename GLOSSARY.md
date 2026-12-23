@@ -644,6 +644,13 @@ A place where a compatibility rule with a transform matched legacy code but the 
 could not prove an equivalent rewrite, recorded with its file, line, rule and reason and left unchanged. It may also carry a `snippet` of the statement, the rule's `replacement` and, for a `getUserRoles()` call, a `return_use`: optional fields a reader that ignores unknown fields can skip.
 _Avoid_: TODO, warning, low-confidence rewrite.
 
+**Residual site**:
+A place where a compatibility rule still matches a file's text after code conversion, counted per
+file and rule on the patched text, or on the extracted text of a file with no patch. A rule with
+no transform has residual sites too, and so does a site no manual-review entry explains. A site
+that two rules match counts once for each.
+_Avoid_: leftover, remaining issue, manual-review entry (a site a transform refused, with its reason).
+
 **Side-by-side run**:
 Running an original script and its edited version, offline, against the same recording
 stand-in with the same inputs, and comparing what each function did

@@ -86,7 +86,13 @@ spans lines are manual review for every row. Read `ledger.json`:
 - **`call_graph`** counts, per package, the helpers threaded, the `Xrm.Page` functions
   no handler reaches (`unreachable`) and the helpers a name used outside their file
   holds back (`boundary`); the last two are manual-review entries.
-- A component with no ledger entry had no transformable finding.
+- **`residual_sites`** is the true remaining work: per file and rule, the sites the rule still
+  finds after the patches, a rule with no transform included. Measure progress by it, since a
+  site can be left with no `manual-review` entry. `sites` `null` means not counted (`reason`
+  says why): treat it as open work. Rules overlap on a site, so compare per rule, never as one
+  total. Form, page and ribbon registrations are not in it: read their `manual-review` entries.
+- A component with no entry had no transformable finding; its `residual_sites` rows still count
+  what the other rules found.
 
 ### Plug-in projects
 

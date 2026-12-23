@@ -1211,7 +1211,7 @@ Each flagged file gives one `blocker` per rule. Its evidence is the file's repos
 `match_count`. A file that cannot be read, is not UTF-8 or parses with errors in any
 branch is one `unknown` for the file, naming no rule, with the reason, and the project's other files still report. These rules detect and
 record only: they name no transform, so [convert](#convert-code) reads no `.cs` file and writes
-no patch or ledger entry for them. The sandbox refactor stays work for a human or an agent.
+no patch or ledger entry for them (their [residual sites](#residual-sites) row reads `null`). The sandbox refactor stays work for a human or an agent.
 
 ## Readiness checklist
 
@@ -1438,7 +1438,36 @@ Under `--out`, per work package and component:
 | `<package id>/<stem>.diff` | unified diff against the extracted text, normalized (no BOM, LF) |
 | `<package id>/<stem>.patched.js` | the patched text |
 | `<package id>/<stem>.repo.diff` | diff against the repository file, only when `--source-map` marks the web resource `matched` by hash |
-| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type` |
+| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)) |
+
+### Residual sites
+
+`entries` lists what the transforms did and refused. `residual_sites` lists what is left. A
+**residual site** is a place where a compatibility rule still matches a file's text after the emit
+gate. The list has one row for each file and rule that has a content finding (one with `locations`)
+in the findings file, also when the rule has no transform (DOM access, ActiveX) and the file has no
+entry:
+
+```json
+{"kind": "web_resource", "key": "new_/scripts/account.js",
+ "file": "artifacts/web_resource/<stem>.content.js", "rule": "web-resource-xrm-page",
+ "packages": ["pkg-0123456789ab"], "sites": 2}
+```
+
+- `sites` counts the rule's own detection, the one `assess` ran, on the patched text, or on the
+  extracted text of a file with no patch. A file the run fully converted has `sites` 0 for the
+  rules it cleared. Most rules match a comment or a string too, as they do in `assess`.
+- `sites` is `null`, with a `reason`, when nothing could be counted: the file changed since
+  extraction, or convert has no pattern for the rule (a Solution Checker rule, or a rule
+  that reads plug-in source in the repository). Read it as unknown, not as zero.
+- A component in several work packages has one row, which lists them all in `packages`.
+- Two rules can match the same site (`web-resource-xrm-page` and `web-resource-context-settings`
+  on `Xrm.Page.context.getUserId()`), so do not add the counts of different rules together.
+- The form, page and ribbon registration rules flag a registration, not a place in code. They have no row
+  here; their manual-review entries say what is left.
+
+The command's output sums the rows per rule under `residual_sites`: `sites`, the `files` that hold
+them and the files `uncounted`. Without `--json` it prints one `residual <rule>` line per rule.
 
 ### Plug-in projects
 
