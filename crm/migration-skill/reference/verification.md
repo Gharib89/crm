@@ -154,8 +154,8 @@ crm --json inventory results record PACKAGES --results RESULTS --requirement req
   --actual "unit suite failed on the seeded regression: 1 failed, 41 passed"
 ```
 
-Done when every requirement still `not_tested` is one nobody could run yet, and the
-final report names each with its reason.
+Done when every requirement whose check could not run is recorded `blocked`, and the
+final report names each one still `not_tested` and why nobody ran it.
 
 ## Run the gate and report its verdicts
 
