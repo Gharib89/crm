@@ -305,7 +305,8 @@ def test_a_library_project_in_an_encoding_no_parser_reads_keeps_the_reference(
     shared = _project("Contoso.Shared").replace("utf-8", "gb2312")
     assert "gb2312" in shared
     world, ledger = _convert(tmp_path, {CLIENT: text, LIBRARY: shared})
-    assert f"it references {LIBRARY}" in _kept(world, ledger)
+    reason = "the project declares an encoding that is not supported"
+    assert f"it references {LIBRARY}: {reason}" in _kept(world, ledger)
 
 
 @pytest.mark.parametrize("broken", ["&", "<Unclosed>"])

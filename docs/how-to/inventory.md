@@ -1221,7 +1221,8 @@ project that is not a class library (a `ProjectTypeGuids` entry or an `OutputTyp
 `Library`) as a whole-file manual review, which `assess` does not.
 
 An assembly the map leaves unmapped is not read from the repository: it gets an `unknown` for this rule, whose reason
-names `--source-map` and `--repo`, and is never `clear` (`readiness` counts it on the gate). A project that is missing, not UTF-8 or not well-formed XML, or whose
+names `--source-map` and `--repo`, and is never `clear` (`readiness` counts it on the gate). A project that is missing, not UTF-8, declares an encoding the XML parser does not support or is not
+well-formed XML, or whose
 `TargetFrameworkVersion` is declared under a condition or is not a version, is `unknown` with the
 reason. An SDK-style project, which declares `TargetFramework` instead, is never flagged: convert
 refuses it too.
@@ -1648,7 +1649,8 @@ elsewhere in the project (a build event that copies it). Any ILMerge use is flag
 step kept, and so is a `ProjectReference` whose path only a build resolves (an MSBuild property, an
 item list or a wildcard) or that names something that is not a C# project under `--repo`, which is
 not retargeted. A project that is not a class library, is already SDK-style, sets
-`ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not well-formed, or is
+`ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not well-formed,
+declares an encoding the XML parser does not support, or is
 missing or not UTF-8 under `--repo`, is left untouched, with one whole-file entry (no `line`).
 
 The ledger entry has `kind` `plugin_assembly`, the assembly's component key, one entry per work

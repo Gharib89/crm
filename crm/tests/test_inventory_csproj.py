@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from crm.core.inventory_csproj import SDK_PACKAGE_VERSION, plan_csproj
+from crm.core.inventory_csproj import SDK_PACKAGE_VERSION, detect_csproj, plan_csproj
 
 OLD_STYLE = """﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -284,3 +284,19 @@ def test_a_conditional_or_repeated_framework_declaration_is_a_whole_file_review(
     plan = plan_csproj(text)
     assert plan.patched is None
     assert "TargetFrameworkVersion" in plan.review[0].reason and plan.review[0].line is None
+
+
+@pytest.mark.parametrize(
+    ("targets", "old_style"),
+    [("", False), ('<Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />', True)],
+)
+def test_an_sdk_element_marks_an_sdk_style_project_unless_the_old_targets_are_imported(
+    targets: str, old_style: bool
+) -> None:
+    """An old-style project can add an SDK beside its own build targets."""
+    text = (
+        '<Project><Sdk Name="Contoso.Sdk" /><PropertyGroup><TargetFrameworkVersion>v4.0'
+        f"</TargetFrameworkVersion></PropertyGroup>{targets}</Project>"
+    )
+    assert (plan_csproj(text).patched is not None) is old_style
+    assert detect_csproj(text).below_floor is old_style

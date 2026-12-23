@@ -127,6 +127,16 @@ def _read(text: str) -> Element | str:
     return root
 
 
+def _is_sdk_style(root: Element) -> bool:
+    """Whether an SDK builds the project. An ``Sdk`` element beside an import of the old C# targets
+    only adds to an old-style project.
+    """
+    return root.get("Sdk") is not None or (
+        root.find("Sdk") is not None
+        and not any(_SDK_IMPORT.search(i.get("Project", "")) for i in root.iter("Import"))
+    )
+
+
 def _declared_version(root: Element) -> tuple[str | None, str | None]:
     """The one unconditional ``TargetFrameworkVersion`` text (None: absent), or None and why not."""
     declared = [
@@ -216,7 +226,7 @@ def detect_csproj(text: str) -> Detection:
     root = _read(text)
     if isinstance(root, str):
         return Detection(reason=root)
-    if root.get("Sdk") is not None:
+    if _is_sdk_style(root):
         return Detection()
     declared, problem = _declared_version(root)
     if problem is not None:
@@ -286,7 +296,7 @@ def plan_csproj(
     root = _read(text)
     if isinstance(root, str):
         return _whole(root)
-    if root.get("Sdk") is not None:
+    if _is_sdk_style(root):
         return _whole("already SDK-style: the retarget reads old-style projects only")
     props = {p.tag.lower(): p for g in root.iter("PropertyGroup") for p in g}
     if "projecttypeguids" in props:
