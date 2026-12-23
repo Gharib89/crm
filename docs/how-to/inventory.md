@@ -1349,8 +1349,14 @@ so a site in a nested function and any `async` handler are manual review. A func
 manual review, with its form handlers left unflagged, when the library defines it twice or
 refers to it elsewhere, reads `arguments` or already uses `formContext`; when it has an
 `executionContext`-like first parameter and form `parameters`; when another registration already
-passes the context or sits on a form outside the work package or one this run does not patch; or
-when it is not a `function` declaration or a `name = function` assignment.
+passes the context, sits in a form's `InternalHandlers`, or is on a form outside the work package
+or one this run does not patch; or when it is not a `function` declaration, a `name = function`
+assignment or a `key: function` value of an object literal assigned to a name
+(`var Ns = { onChange: function () {} }` is `Ns.onChange`). A method of a literal that has a
+duplicate key, a computed key or a spread, or whose object is written again later, stays manual
+review. The platform's own handlers, in an event's `InternalHandlers`, are left as they are. A form
+with a handler anywhere else, or in a comment, is refused whole, and its entry names that handler
+and its line.
 
 A **ribbon command** function takes the context the same way, from `PrimaryControl` instead of
 `executionContext` ([Learn](https://learn.microsoft.com/power-apps/developer/model-driven-apps/pass-data-page-parameter-ribbon-actions#form-and-grid-context-in-ribbon-actions)),
@@ -1377,7 +1383,7 @@ registers (a handler this run leaves alone) or another web resource, ribbon (or 
 sitemap of the inventory mentions (the scan reads raw text with `\u` escapes decoded, so it can
 only over-report: a caller there cannot be updated). `Xrm.Page` that no registered handler reaches
 (a function nothing calls, or code outside any function) is manual review too, as is `Xrm.Page`
-in an arrow function, callback or object method this pass does not track (not counted). The ledger's top-level `call_graph` counts,
+in an arrow function, callback or other function this pass does not track (not counted). The ledger's top-level `call_graph` counts,
 per work package, the helpers `threaded`, the functions and top-level sites `unreachable` and
 the helpers held back at a `boundary` (a name used outside the file).
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from crm.cli import cli
@@ -310,7 +311,7 @@ def _registered(key: str, *, target: bool = True):
     from crm.core.inventory_convert import _Form
     from crm.core.inventory_form_handlers import HandlerTag
 
-    tag = HandlerTag("onLoad", LIB, True, False, "", 1, None, 0)
+    tag = HandlerTag("onLoad", LIB, True, False, "", 1, None, False, 0)
     return _Form(key, f"{key}.xml", b"", [tag], "", target, [(LIB.lower(), "onLoad")])
 
 
@@ -360,3 +361,124 @@ def test_the_functions_a_form_that_cannot_be_mapped_still_registers_are_named():
     text = b"<f><x><InternalHandlers>" + handler + b"</InternalHandlers></x></f>"
     assert form_handler_tags(text) is None
     assert form_handler_names(text) == [("l", "a")]
+
+
+def _internal(*handlers: str) -> str:
+    return f"<InternalHandlers>{''.join(handlers)}</InternalHandlers>"
+
+
+def test_a_form_with_internal_handlers_is_patched_and_the_platform_block_is_unchanged(tmp_path):
+    platform = _internal(
+        _handler("Mscrm.Main.onload", library="Main_system_library.js"),
+        _handler("Mscrm.Main.late", library="Main_system_library.js", passExecutionContext="false"),
+    )
+    custom = f"<Handlers>{_handler('onLoad')}</Handlers>"
+    xml = _xml(
+        f'<event name="onload">{platform}{custom}</event>',
+        f'<event name="onsave">{custom.replace("onLoad", "onSave")}{platform}</event>',
+    )
+    js = BASIC_JS + "function onSave() {\n  return Xrm.Page.data;\n}\n"
+    run = _pipeline(tmp_path, {LIB: js}, {"Main": xml})
+    form = _form_entry(run)
+    assert form["status"] == "patched" and form["edits"] == 2 and form["manual_review"] == []
+    flagged = custom.replace('enabled="true" />', 'enabled="true" passExecutionContext="true" />')
+    assert _text(run, form) == xml.replace(custom, flagged).replace(
+        custom.replace("onLoad", "onSave"), flagged.replace("onLoad", "onSave")
+    )
+
+
+def test_a_function_the_platform_block_also_registers_keeps_its_signature(tmp_path):
+    platform = _internal(_handler("onLoad"))
+    xml = _xml(
+        f'<event name="onload">{platform}<Handlers>{_handler("onLoad")}</Handlers></event>',
+    )
+    run = _pipeline(tmp_path, {LIB: BASIC_JS}, {"Main": xml})
+    assert not list(run["out"].rglob("*.patched*"))
+    (review,) = _form_entry(run)["manual_review"]
+    assert "InternalHandlers" in review["reason"]
+
+
+def test_a_refused_form_names_the_element_that_broke_the_mapping(tmp_path):
+    good = _event("onload", _handler("onLoad"))
+    stray = _handler("stray")
+    cases = {
+        "misplaced": (f"<cell>{_internal(stray)}</cell>", ["line 4", "<cell>/<InternalHandlers>"]),
+        "comment": (f"<!-- {stray} -->", ["line 4", "comment"]),
+        "flag": (
+            _event("onsave", _handler("stray", passExecutionContext="\nfalse\n")),
+            ["line 4", "passExecutionContext"],
+        ),
+    }
+    for case, (extra, expected) in cases.items():
+        run = _pipeline(tmp_path / case, {LIB: BASIC_JS}, {"Main": _xml(good, extra)})
+        form = _form_entry(run)
+        assert form["status"] == "manual-review" and form["files"] == {}, case
+        (review,) = form["manual_review"]
+        for part in ["stray", *expected]:
+            assert part in review["reason"], (case, review["reason"])
+
+
+LITERAL_JS = (
+    "var Ns = {\n"
+    "  onChange: function () {\n    return Xrm.Page.getAttribute('a');\n  },\n"
+    "  'onSave': function (e) {\n    return Xrm.Page.getAttribute('b');\n  }\n"
+    "};\n"
+)
+
+
+def test_a_method_of_an_object_literal_is_converted_under_its_dotted_name(tmp_path):
+    xml = _xml(_event("onchange", _handler("Ns.onChange")), _event("onsave", _handler("Ns.onSave")))
+    run = _pipeline(tmp_path, {LIB: LITERAL_JS}, {"Main": xml})
+    assert _text(run, _js(run)) == (
+        "var Ns = {\n"
+        "  onChange: function (executionContext) {"
+        " var formContext = executionContext.getFormContext();\n"
+        "    return formContext.getAttribute('a');\n  },\n"
+        "  'onSave': function (executionContext, e) {"
+        " var formContext = executionContext.getFormContext();\n"
+        "    return formContext.getAttribute('b');\n  }\n"
+        "};\n"
+    )
+    assert _form_entry(run)["edits"] == 2 and _form_entry(run)["manual_review"] == []
+
+
+def test_a_method_of_a_literal_assigned_to_a_dotted_name_is_converted(tmp_path):
+    js = (
+        "var Org = window.Org || {};\n"
+        "Org.Acct = { onLoad: function () {\n  return Xrm.Page.data;\n} };\n"
+    )
+    xml = _xml(_event("onload", _handler("Org.Acct.onLoad")))
+    run = _pipeline(tmp_path, {LIB: js}, {"Main": xml})
+    assert "return formContext.data;" in _text(run, _js(run))
+    assert _form_entry(run)["status"] == "patched"
+
+
+METHOD = "function () { return Xrm.Page.data; }"
+
+
+@pytest.mark.parametrize(
+    "js",
+    [
+        f"var Ns = {{ onChange: {METHOD}, onChange: {METHOD} }};",
+        f"var Ns = {{ onChange: {METHOD}, 'onChange': other }};",
+        f"var Ns = {{ onChange: {METHOD}, 'on\\u0043hange': other }};",
+        f"var Ns = {{ onChange: {METHOD}, ['on' + x]: other }};",
+        f"var Ns = {{ onChange: {METHOD}, ...other }};",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs.onChange = {METHOD};",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs.onChange = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs['onChange'] = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs[name] = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nvar Ns = other;",
+        f"function swap() {{ Ns = other; }}\nvar Ns = {{ onChange: {METHOD} }};",
+        f"Org.Ns = {{ onChange: {METHOD} }};\nOrg = other;",
+    ],
+)
+def test_a_literal_whose_method_may_be_replaced_is_manual_review(tmp_path, js):
+    name = "Org.Ns.onChange" if js.startswith("Org") else "Ns.onChange"
+    xml = _xml(_event("onchange", _handler(name)))
+    run = _pipeline(tmp_path, {LIB: js + "\n"}, {"Main": xml})
+    assert not list(run["out"].rglob("*.patched*"))
+    assert _js(run)["status"] == "manual-review"
+    assert name in _js(run)["manual_review"][0]["reason"]
+    assert _form_entry(run)["status"] == "manual-review"

@@ -810,8 +810,93 @@ _NESTED = frozenset(
 _NAMES = frozenset(("identifier", "property_identifier", "shorthand_property_identifier"))
 
 
+def _static_name(node: Node | None) -> bytes | None:
+    """The name a property key or subscript index spells, None when only a run would tell."""
+    if node is None or node.text is None or b"\\" in node.text:
+        return None
+    if node.type in ("string", "template_string"):
+        return None if b"${" in node.text else node.text[1:-1]
+    keys = ("property_identifier", "shorthand_property_identifier", "number")
+    return node.text if node.type in keys else None
+
+
+def _literal_name(literal: Node | None) -> bytes | None:
+    """The name the object *literal* is assigned to where it is written, else None."""
+    up = literal.parent if literal is not None and literal.type == "object" else None
+    if up is None:
+        return None
+    if up.type == "variable_declarator":
+        name, held = up.child_by_field_name("name"), up.child_by_field_name("value")
+    elif up.type == "assignment_expression":
+        name, held = up.child_by_field_name("left"), up.child_by_field_name("right")
+    else:
+        return None
+    if name is None or held != literal or name.type not in ("identifier", "member_expression"):
+        return None
+    return name.text
+
+
+def _function_around(node: Node) -> Node | None:
+    up = node.parent
+    while up is not None and up.type not in _NESTED:
+        up = up.parent
+    return up
+
+
+def _literal_problem(nodes: list[Node], fn: Node, name: str) -> str | None:
+    """Why *fn*, called *name*, may not be what its object literal holds under that name.
+
+    None for a function that is no literal's method. A write to the literal's object counts when
+    it comes later in the file or sits in another function, which may run later. A later write
+    to the method by name is not looked for here: callers already refuse a name used twice.
+    """
+    pair = fn.parent
+    literal = pair.parent if pair is not None and pair.type == "pair" else None
+    held = _literal_name(literal)
+    if literal is None or held is None:
+        return None
+    keys: list[bytes | None] = []
+    for member in literal.named_children:
+        if member.type == "shorthand_property_identifier":
+            keys.append(_static_name(member))
+        elif member.type != "comment":
+            field = "name" if member.type == "method_definition" else "key"
+            keys.append(_static_name(member.child_by_field_name(field)))
+    if None in keys:
+        return f"the object literal of {name} has a computed key or a spread"
+    if len(set(keys)) != len(keys):
+        return f"the object literal of {name} has a duplicate key"
+    parts = held.split(b".")
+    owners = {b".".join(parts[: i + 1]) for i in range(len(parts))}
+    for n in nodes:
+        up = n.parent
+        if n.text not in owners or up is None or n.type not in ("identifier", "member_expression"):
+            continue
+        target = n
+        if up.type == "subscript_expression" and up.child_by_field_name("object") == n:
+            if _static_name(up.child_by_field_name("index")) is not None:
+                continue
+            target, up = up, up.parent
+        if up is None:
+            continue
+        written = (
+            up.child_by_field_name("name") == target and up.child_by_field_name("value") is not None
+            if up.type == "variable_declarator"
+            else up.type in _ASSIGNS and up.child_by_field_name("left") == target
+        )
+        if written and (
+            up.start_byte > literal.start_byte or _function_around(up) != _function_around(literal)
+        ):
+            line = n.start_point.row + 1
+            return f"the object that holds {name} is also written at line {line}"
+    return None
+
+
 def _definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
-    """Each named function of the file by name: ``(function node, node naming it)`` pairs."""
+    """Each named function of the file by name: ``(function node, node naming it)`` pairs.
+
+    A function that is a value in an object literal is named by the object and its key.
+    """
     found: dict[bytes, list[tuple[Node, Node]]] = {}
     for n in nodes:
         if n.type == "function_declaration":
@@ -831,6 +916,17 @@ def _definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
                 found.setdefault(left.text, []).append(
                     (right, left.child_by_field_name("property") or left)
                 )
+        elif n.type == "pair":
+            key, value = n.child_by_field_name("key"), n.child_by_field_name("value")
+            held, last = _literal_name(n.parent), _static_name(key)
+            if (
+                key is not None
+                and held is not None
+                and last is not None
+                and value is not None
+                and value.type == "function_expression"
+            ):
+                found.setdefault(held + b"." + last, []).append((value, key))
     return found
 
 
@@ -904,6 +1000,14 @@ def _receiver_unsafe(nodes: list[Node], head: bytes) -> bool:
     return count > 1
 
 
+def _string_index(node: Node) -> bytes | None:
+    """The property a subscript with a string index (``ns["leaf"]``) names, else None."""
+    index = node.child_by_field_name("index") if node.type == "subscript_expression" else None
+    if index is None or index.type not in ("string", "template_string"):
+        return None
+    return (index.text or b"")[1:-1]
+
+
 def _call_name(call: Node) -> tuple[bytes, Node] | None:
     """The dotted name *call* invokes and the node holding its last part, else None."""
     fn = call.child_by_field_name("function")
@@ -969,11 +1073,9 @@ def _thread_helpers(
         if n.type in _NAMES and n.text in by_last and n.id not in accounted:
             for name in by_last[n.text or b""]:
                 refs.setdefault(name, []).append(n)
-        elif n.type == "subscript_expression":
-            index = n.child_by_field_name("index")
-            if index is not None and index.type in ("string", "template_string"):
-                for name in by_last.get((index.text or b"")[1:-1], []):
-                    refs.setdefault(name, []).append(n)
+        elif (index := _string_index(n)) is not None:
+            for name in by_last.get(index, []):
+                refs.setdefault(name, []).append(n)
     callees: dict[bytes | None, set[bytes]] = {}
     for callee, found in calls.items():
         for _, owner, _ in found:
@@ -1005,6 +1107,8 @@ def _thread_helpers(
             reason = f"{text} reads arguments, whose positions formContext would shift"
         elif any(n.type in _NAMES and n.text == b"formContext" for n in inside):
             reason = f"formContext is already used in {text}"
+        elif (problem := _literal_problem(nodes, fn, text)) is not None:
+            reason = problem
         elif b"." in name and _receiver_unsafe(nodes, name.split(b".")[0]):
             reason = f"the receiver of {text} is bound inside a function or twice"
         units[name] = (fn, body or fn, reason, sites, problems)
@@ -1174,7 +1278,10 @@ def _plan_handler_context(
         inside = _walk(fn)
         taken = {n.start_byte for _, n in defs}
         other = [
-            n for n in nodes if n.type in _NAMES and n.text == last and n.start_byte not in taken
+            n
+            for n in nodes
+            if (n.type in _NAMES and n.text == last and n.start_byte not in taken)
+            or _string_index(n) == last
         ]
         first = params.named_children[0] if params is not None and params.named_children else None
         has_context = (
@@ -1198,6 +1305,8 @@ def _plan_handler_context(
         elif other:
             at = other[0].start_point.row + 1
             reason = f"{name} is also referenced at line {at}: its callers pass the old positions"
+        elif (problem := _literal_problem(nodes, fn, name)) is not None:
+            reason = problem
         elif params is None or body is None or body.type != "statement_block":
             reason = f"{name} has no block body to take the context"
         elif fn.type == "function_expression" and fn.child_by_field_name("name") is not None:
