@@ -38,8 +38,8 @@ spans lines are manual review for every row. The exception is a context call thr
 - **In a page** it is rewritten only when the dependency graph shows the page on a form (a
   dashboard is not one) and no other opener of it, because `parent.Xrm` works only in a form
   container. The graph misses a page opened through `navigateTo`, by a name built at run
-  time or from a component the extract left out (a managed one, without `--include-system`),
-  and convert does not read a script the page loads from outside the inventory, which
+  time or from a component the extract left out (one outside the `--solution` scope, or a
+  managed one in a whole-org extract without `--include-system`), and convert does not read a script the page loads from outside the inventory, which
   could replace `parent` or `Xrm`: check for these before you apply the patch. A `reason` about
   coverage, or a file that is unreadable or changed, is missing evidence: extract again before
   you judge the page (the whole org with `--include-system`, when it names a managed
