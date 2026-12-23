@@ -47,6 +47,7 @@ SCRIPTS = {
     "template": f"$.ajax({{ url: `{SVC}/new_TickSet(guid'${{id}}')` }});\n",
     "comment": f"// {SVC}/new_CommentSet\n" + _get(f'"{SVC}/AccountSet?$select=Name"'),
     "long-chain": f'var root = "{SVC}";\nvar html = "a"' + ' + "b"' * 3000 + ";\n",
+    "long-url": f'$.ajax({{ url: "{SVC}/new_LongSet?"' + ' + "b"' * 3000 + " });\n",
     "context": "var u = Xrm.Page.context.getClientUrl();\n",
 }
 PAGE = (
@@ -56,8 +57,8 @@ PAGE = (
 )
 
 MISSING = (
-    "contact, new_ajax, new_either, new_held, new_join, new_or, new_page, new_split, new_tick,"
-    " new_var"
+    "contact, new_ajax, new_either, new_held, new_join, new_long, new_or, new_page, new_split,"
+    " new_tick, new_var"
 )
 """Every table the scripts name that `COMPLETE` lacks, as the warning lists them."""
 

@@ -1205,8 +1205,8 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
     or nothing per variable: a followed variable is rewritten only when every read of it sits
     in a call that converts, and every such call wants the same text from it.
 
-    The plan's tables come from every expression an endpoint literal flows into, so a URL that
-    no ``open`` call takes (``$.ajax``) names its table too.
+    The plan's tables come from every ``+`` chain an endpoint literal is part of, directly or
+    through a variable, so a URL that no ``open`` call takes (``$.ajax``) names its table too.
     """
     stack = [root]
     strings: list[Node] = []

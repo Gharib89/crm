@@ -1459,7 +1459,8 @@ not one per call:
 | has neither problem, but lacks tables that the source's OData v2 calls name | the warning lists them by logical name: check that the extract is of the right org, was made without `--solution`, and is newer than the import of the solutions that hold them |
 
 The table list covers each OData v2 URL whose table name convert can follow to literals in the same
-file through variables and `+`, a call it does not rewrite (`$.ajax`) included. Any other name is not in the
+file through variables and `+`, a call it does not rewrite (`$.ajax`) included. The endpoint path
+(`/XRMServices/2011/OrganizationData.svc`) must sit whole in one literal. Any other name is not in the
 list, for example one built at run time, joined in another file, read from an object property, or behind a
 variable the follow stops at (assigned twice, a function parameter).
 
