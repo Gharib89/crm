@@ -1335,16 +1335,20 @@ opts in with an optional `transform` id in the rules file; `web-resource-xrm-pag
 `global-context`. A component is converted only when its finding's rule names a transform.
 
 Each transform reads JavaScript web resources (type 3), parsed with tree-sitter, so a string or
-comment is never rewritten. A shadowed or locally bound `Xrm`, a qualified `window.Xrm` or
-`parent.Xrm`, an optional chain and a call spanning lines become **manual-review entries** with
+comment is never rewritten. A shadowed or locally bound `Xrm`, a qualified one such as
+`window.Xrm`, an optional chain and a call spanning lines become **manual-review entries** with
 file, line, rule and reason, and are left unchanged. An HTML web resource (type 1) is read by
-`odata-v2` alone, in its inline scripts; every other transform sends it to manual review.
+`odata-v2`, `global-context`, `context-settings` and `server-url`, in its inline scripts; every
+other transform sends it to manual review.
+
+Context calls through `parent.Xrm`, and in a page, have
+[rules of their own](#context-calls-through-parentxrm-and-in-html-pages).
 
 | Rule | Transform | Rewritten | Manual review |
 |---|---|---|---|
 | `web-resource-xrm-page` | `global-context` | `Xrm.Page.context.<m>()` to `Xrm.Utility.getGlobalContext().<m>()` for `getClientUrl`, `getVersion`, `getQueryStringParameters`, `isOutlookClient`, `isOutlookOnline`, `prependOrgName` | an alias, any other use of `Xrm.Page.context`, an unknown method |
 | `web-resource-context-settings` | `context-settings` | a direct call on `Xrm.Page.context` or `Xrm.Utility.getGlobalContext()`: `getUserName`, `getUserId`, `getUserLcid` to `userSettings.userName`, `.userId`, `.languageId`; `getTimeZoneOffsetMinutes()` to `userSettings.getTimeZoneOffsetMinutes()`; `getOrgLcid`, `getOrgUniqueName`, `getIsAutoSaveEnabled` to `organizationSettings.languageId`, `.uniqueName`, `.isAutoSaveEnabled` | a call with arguments; every `getUserRoles()` call (manual review) |
-| `web-resource-get-server-url` | `server-url` | `<ctx>.getServerUrl()` to `<ctx>.getClientUrl()` (only the method name changes) when `<ctx>` is `Xrm.Page.context`, `Xrm.Utility.getGlobalContext()` or the standalone page form `GetGlobalContext()` | any other receiver (`foo.getServerUrl()`), a file that declares or binds its own `GetGlobalContext`, a call with arguments, a non-call read of `getServerUrl`. The equivalence of the two methods on a 2011 org is the rule's judgment (no Microsoft Learn page names `getServerUrl`): `inventory verify` proves the behaviour |
+| `web-resource-get-server-url` | `server-url` | `<ctx>.getServerUrl()` to `<ctx>.getClientUrl()` (only the method name changes) when `<ctx>` is `Xrm.Page.context`, `Xrm.Utility.getGlobalContext()` or the standalone page form `GetGlobalContext()` | any other receiver (`foo.getServerUrl()`), a file that declares or binds its own `GetGlobalContext` (`window.GetGlobalContext = ...` included), a call with arguments, a non-call read of `getServerUrl`. The equivalence of the two methods on a 2011 org is the rule's judgment (no Microsoft Learn page names `getServerUrl`): `inventory verify` proves the behaviour |
 | `web-resource-grid-row` | `grid-row` | `<row>.getData().getEntity()` to `<row>.data.entity` | `getData()` or `getEntity()` alone (the file does not prove the receiver) |
 | `web-resource-xrm-mobile-offline` | `mobile-offline` | `Xrm.Mobile.offline.<m>(...)` to `Xrm.WebApi.offline.<m>(...)` for `createRecord`, `retrieveRecord`, `retrieveMultipleRecords`, `updateRecord`, `deleteRecord` | `isOfflineEnabled` and any other use |
 | `web-resource-entity-save` | `entity-save` | `<x>.data.entity.save()` to `<x>.data.save()` | `save(saveOption)` with an argument |
@@ -1426,9 +1430,9 @@ checks every position against a plain scan of the page, so a page the two disagr
 against the page's own web resource name (a leading `/WebResources/` is dropped); an address on another host or above the
 root, or a name matching only by file name in another folder, is not the library. An inline classic script is parsed with the
 JavaScript grammar and its calls are rewritten inside the `<script>` body. The page gets one patch: the adapter tag goes
-before whichever rewritten script comes first. The page's registration is all or nothing: when the adapter cannot be
-registered (no flag, a different package, an unreadable tag layout), the page's inline rewrite is dropped too and both
-entries are manual review, because a rewritten call without the adapter would throw. Assess matches an adapter
+before whichever script with a rewritten OData v2 call comes first. The page's registration is all or nothing: when the adapter cannot be
+registered (no flag, a different package, an unreadable tag layout), the page's inline OData rewrite is dropped too and both
+entries are manual review, because a rewritten call without the adapter would throw. The page's context rewrites stay. Assess matches an adapter
 `<script src>` only to a web resource in the inventory, so the finding clears once the adapter is uploaded and
 extracted. The ledger's `adapters` entry records
 the name under `web_resource` when the flag is given. Upload the adapter under that name and publish the solution ([`crm webresource push --ledger`](webresource.md#push-a-work-package-from-the-convert-ledger) pushes it with the package's patched web resources); convert never
@@ -1438,7 +1442,8 @@ touches the org.
 the call changes the element type for whatever reads the list, and is always a manual-review
 entry. `data.save` is asynchronous and
 takes a `saveOptions` object. A component whose findings name several transforms gets all their
-edits in one patch, the transforms running in findings order, one ledger entry per rule.
+edits in one patch, the transforms running in findings order (in an HTML page `odata-v2` runs last), one
+ledger entry per rule.
 
 `form-handler-context` rewrites a handler and its registrations together or not at all. The context
 is the first argument the platform passes, so the form's positional `parameters` keep their order
@@ -1500,7 +1505,49 @@ Under `--out`, per work package and component:
 | `<package id>/<stem>.diff` | unified diff against the extracted text, normalized (no BOM, LF) |
 | `<package id>/<stem>.patched.js` | the patched text |
 | `<package id>/<stem>.repo.diff` | diff against the repository file, only when `--source-map` marks the web resource `matched` by hash |
-| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
+| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; an entry whose calls use a [deprecated or unsupported form](#context-calls-through-parentxrm-and-in-html-pages) has `notes`, a list of texts, absent when there are none; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
+
+### Context calls through `parent.Xrm` and in HTML pages
+
+`global-context`, `context-settings` and `server-url` accept `parent.Xrm` and `window.parent.Xrm`
+and keep the qualifier: `parent.Xrm.Page.context.getServerUrl()` becomes
+`parent.Xrm.Utility.getGlobalContext().getClientUrl()`. Any other qualifier (`top.Xrm`,
+`opener.Xrm`, `parent.parent.Xrm`) is a manual-review entry, and so is a call in a file, or a
+page, that binds its own `parent`, or sets `window.parent` or `parent.Xrm`.
+
+In a script a qualified call is rewritten wherever the script loads. In a page four more rules hold:
+
+- A qualified call is rewritten only when the dependency graph shows the page on a form and no other
+  opener of it, because Microsoft documents `parent.Xrm` as working only in a form container. A
+  page a dashboard, the site map, a ribbon or another web resource opens keeps a manual-review entry
+  that names the opener, and one no form holds keeps an entry that says so. The graph does not see a
+  page opened through `navigateTo` or by a name built at run time, or one opened from a component a
+  narrowed extract left out (a default one leaves out managed components; `--include-system` keeps
+  them), so check for those before you apply the patch. No page's
+  qualified calls are rewritten while the evidence is incomplete, and the entry's reason names what
+  is missing. Re-run the extract when the `form`, `ribbon`, `sitemap` or `web_resource` coverage is
+  not `complete`, or when a file of one is missing or changed since extraction. A `--solution`
+  extract also needs every named solution's ribbon diff: a managed solution's cannot be read, so
+  extract the whole org with `--include-system` instead. Check by hand a form, ribbon or site map the inventory holds no
+  content for, or that holds a malformed URL, and a form whose XML does not parse. A web resource
+  with no content does not stop the others.
+- An unqualified `Xrm.Page.context` call is rewritten only when the page loads
+  `ClientGlobalContext.js.aspx`. On Dataverse online 9.2 that script sets `window.Xrm` when the
+  host page has one, but Microsoft does not support it: `GetGlobalContext()` is the documented call.
+- A script web resource the page loads that may set `Xrm`, `parent` or `GetGlobalContext` for the
+  page (a top-level declaration, an assignment with no `var` around it, or `window.Xrm = ...`
+  anywhere) sends the page's calls on that name to manual review. One the inventory holds no
+  content for, or whose file is missing or changed since extraction, does so for all three names.
+  A script address that matches no web resource by its path (one with the organization's name or
+  host in it, or a page with a `<base>`) is matched by file name. A script from outside the
+  inventory is not checked.
+- Form access (`parent.Xrm.Page.getAttribute(...)`) is a manual-review entry at its own line, and so
+  is a call in an event attribute such as `onclick`. The page's other calls are still patched.
+
+A ledger entry can carry `notes`: that Microsoft lists `parent.Xrm` itself as
+[deprecated](https://learn.microsoft.com/power-platform/important-changes-coming#some-client-apis-are-deprecated),
+or that the page relies on an unqualified `Xrm`. A note is a later step
+to plan; the sites still to fix are the entry's `manual_review` items.
 
 ### Target inventory warnings
 

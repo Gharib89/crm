@@ -1,4 +1,4 @@
-"""HTML page half of the OData v2 transforms of `crm inventory convert` (ADR 0034, #1182).
+"""HTML page half of `crm inventory convert`: OData v2 and context calls (ADR 0034).
 
 A web resource page (type 1) loads libraries with ``<script src>`` and may carry inline scripts.
 This module locates each script tag in the page text with the standard library's `html.parser`,
@@ -12,13 +12,21 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from crm.core.code_parse import error_count, parse
-from crm.core.inventory_transforms import Edit, Plan, Unproven
+from crm.core.code_text import live_code
+from crm.core.inventory_transforms import (
+    PARENT_XRM_NOTE,
+    Edit,
+    Plan,
+    Unproven,
+    page_bindings,
+    walk,
+)
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -29,6 +37,8 @@ HTML_PAGE = 1
 _OPEN = re.compile(r"<script\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>", re.IGNORECASE)
 _CLOSE = re.compile(r"</script\s*>", re.IGNORECASE)
 _SCHEME = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
+_PARENT_XRM = re.compile(r"\bparent\s*\.\s*Xrm\b[\w$.()\s]*\Z")
+"""A call chain on ``parent.Xrm`` that runs to the end of the text."""
 _CLASSIC = frozenset(
     ("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
 )
@@ -45,6 +55,11 @@ class ScriptTag:
     src: str | None
     javascript: bool
     line: int
+
+    @property
+    def inline(self) -> bool:
+        """True for a classic script whose body runs: a tag with a ``src`` ignores its body."""
+        return self.src is None and self.javascript
 
 
 class _Reader(HTMLParser):
@@ -167,18 +182,101 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
     cleared = 0
     adapter = ()
     tables: frozenset[str] = frozenset()
+    notes: dict[str, None] = {}
     for tag in tags:
-        if tag.src is not None or not tag.javascript:
+        if not tag.inline:
             continue
         low, high = tag.body
         sub = plan(parse(language, text[low:high]))
         shift = text.count(b"\n", 0, low)
         edits += [Edit(e.start + low, e.end + low, e.text) for e in sub.edits]
-        unproven += [Unproven(u.line + shift, u.reason) for u in sub.unproven]
+        unproven += [replace(u, line=u.line + shift, column=None) for u in sub.unproven]
         cleared += len(sub.edits) if sub.cleared is None else sub.cleared
         adapter += sub.adapter
         tables |= sub.tables
-    return Plan(tuple(edits), tuple(unproven), cleared=cleared, adapter=adapter, tables=tables)
+        notes.update(dict.fromkeys(sub.notes))
+    return Plan(
+        tuple(edits),
+        tuple(unproven),
+        cleared=cleared,
+        adapter=adapter,
+        tables=tables,
+        notes=tuple(notes),
+    )
+
+
+def page_names(text: bytes, language: str) -> frozenset[bytes]:
+    """The `SCOPE_NAMES` a page's inline classic scripts bind, ``window.Xrm = ...`` included."""
+    names: frozenset[bytes] = frozenset()
+    for tag in script_tags(text) or ():
+        if tag.inline:
+            names |= page_bindings(walk(parse(language, text[tag.body[0] : tag.body[1]])))
+    return names
+
+
+def loaded_names(text: bytes, page: str) -> frozenset[str]:
+    """The lowercase names of the web resources the script tags of *page* load."""
+    found = (resolve_src(page, t.src) for t in script_tags(text) or () if t.src is not None)
+    return frozenset(name.lower() for name in found if name is not None)
+
+
+def may_load(text: bytes, page: str, known: Collection[str]) -> frozenset[str]:
+    """The web resources of *known* (lowercase names) the script tags of *page* may load.
+
+    An address that resolves to none of them (one with the organization's name or host in it, or
+    a page with a ``<base>``) stands for every one of the same file name, so it is never read as
+    a script that sets nothing.
+    """
+    names: set[str] = set()
+    for tag in script_tags(text) or ():
+        if tag.src is None:
+            continue
+        exact = (resolve_src(page, tag.src) or "").lower()
+        file = unquote(re.split(r"[?#]", tag.src)[0]).rpartition("/")[2].lower()
+        names |= {exact} if exact in known else {k for k in known if posixpath.basename(k) == file}
+    return frozenset(names)
+
+
+def loads_client_context(text: bytes) -> bool:
+    """True when a script tag of the page loads ``ClientGlobalContext.js.aspx``."""
+    return any(
+        re.split(r"[?#]", t.src)[0].rpartition("/")[2].lower() == "clientglobalcontext.js.aspx"
+        for t in script_tags(text) or ()
+        if t.src is not None
+    )
+
+
+def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | str:
+    """*plan* with a site for each live match of *pattern* outside the page's inline classic
+    scripts (an event attribute, a ``javascript:`` address, a script of another type).
+
+    A ``parent.Xrm`` among those sites earns its ledger note. Returns the reason instead when
+    *pattern* matches only text no browser runs, so that finding is not silent.
+    """
+    page = text.decode("utf-8")
+    code, _ = live_code(HTML_PAGE, page)
+    bodies = [t.body for t in script_tags(text) or () if t.inline]
+    live = list(pattern.finditer(code))
+    if not (live or plan.edits or plan.unproven) and pattern.search(page):
+        return "the rule matches only a comment, a string or the markup, not code the page runs"
+    outside: list[Unproven] = []
+    framed = False
+    for m in live:
+        at = len(page[: m.start()].encode("utf-8"))
+        if any(low <= at < high for low, high in bodies):
+            continue
+        outside.append(
+            Unproven(
+                text.count(b"\n", 0, at) + 1,
+                "the call is outside the page's inline scripts (an attribute or a script of another"
+                " type), which convert does not rewrite",
+            )
+        )
+        framed = framed or bool(_PARENT_XRM.search(page[max(0, m.end() - 200) : m.end()]))
+    noted = framed and PARENT_XRM_NOTE not in plan.notes
+    notes = (PARENT_XRM_NOTE, *plan.notes) if noted else plan.notes
+    sites = sorted((*plan.unproven, *outside), key=lambda u: u.line)
+    return replace(plan, unproven=tuple(sites), notes=notes)
 
 
 def inline_errors(text: bytes, language: str) -> int | None:
@@ -188,11 +286,7 @@ def inline_errors(text: bytes, language: str) -> int | None:
     tags = script_tags(text)
     if tags is None:
         return None
-    return sum(
-        error_count(parse(language, text[t.body[0] : t.body[1]]))
-        for t in tags
-        if t.src is None and t.javascript
-    )
+    return sum(error_count(parse(language, text[t.body[0] : t.body[1]])) for t in tags if t.inline)
 
 
 def inline_hits(text: bytes, tags: list[ScriptTag], pattern: re.Pattern[str]) -> dict[int, int]:
@@ -203,7 +297,7 @@ def inline_hits(text: bytes, tags: list[ScriptTag], pattern: re.Pattern[str]) ->
     """
     hits: dict[int, int] = {}
     for i, tag in enumerate(tags):
-        if tag.src is not None or not tag.javascript:
+        if not tag.inline:
             continue
         low, high = tag.body
         shift = text.count(b"\n", 0, low)
@@ -253,7 +347,8 @@ def plan_page_adapter(
 ) -> Edit | str | None:
     """The insert that loads *adapter* just before the first script this run rewrote.
 
-    *current* is the page after its inline rewrite and *original* before it; *rewrote* holds the
+    *current* is the page after its inline OData rewrite and *original* before it, its context
+    calls already rewritten in both; *rewrote* holds the
     lowercase names of the libraries rewritten in this run. Returns None when the adapter is
     already loaded ahead of that script (the page needs nothing), and else the reason it cannot
     be inserted. An empty *adapter* names no script, so only the reasons that do not depend on

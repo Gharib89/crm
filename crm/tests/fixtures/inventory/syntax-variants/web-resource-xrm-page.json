@@ -22,8 +22,9 @@
       "variant": "qualified-window-xrm",
       "source": "var c = parent.Xrm.Page.context.getClientUrl();",
       "detected": true,
-      "edits": 0,
-      "unproven": 1
+      "edits": 1,
+      "unproven": 0,
+      "rewritten": "var c = parent.Xrm.Utility.getGlobalContext().getClientUrl();"
     },
     "comment-in-chain": {
       "variant": "comment-node",

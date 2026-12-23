@@ -108,7 +108,7 @@ CASES: dict[str, tuple[str, str | None, str, int]] = {
         "function f(Xrm) { return Xrm.Page.context.getServerUrl(); }\n"
         "var a = window.Xrm.Page.context.getServerUrl();\n"
         f"var b = {CTX}?.getServerUrl();\nvar c = {CTX}.getServerUrl?.();\n"
-        "var p = parent.Xrm.Page.context.getServerUrl();\n"
+        "var p = top.Xrm.Page.context.getServerUrl();\n"
         'var d = Xrm["Page"].context.getServerUrl();\n'
         f"var e = {CTX}.getServerUrl(1);\nvar f = {CTX}.getServerUrl;\n"
         f"var g = {GC}\n  .getServerUrl(\n);\n"

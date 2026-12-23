@@ -8,9 +8,10 @@ when installed, says how a migration plan works the ledger.
 
 Run `crm inventory convert` after `assess` and `packages`; it writes only into a new
 `--out` folder (`--help` has the inputs). A finding gets a patch only when its rule
-names a transform. Every transform reads JavaScript web resources only (the form
-handler one also patches form XML), and one file's rules all land in one patch (one
-ledger entry per rule). Plug-in projects are the one C# step (below). Which rows of
+names a transform. Every transform reads JavaScript web resources. The `Xrm.Page.context`,
+`getServerUrl()` and OData v2 rows below also read an HTML page's inline scripts, and the
+form handler row patches form XML. All of one file's rules land in one patch (one ledger
+entry per rule). Plug-in projects are the one C# step (below). Which rows of
 Microsoft's client API deprecation table convert:
 
 | Rewritten (`patched`) | Manual review, code untouched |
@@ -30,22 +31,49 @@ Microsoft's client API deprecation table convert:
 | a registered form handler gets `executionContext` and `formContext`, its `Xrm.Page.<member>` becomes `formContext.<member>`, each helper it calls (any depth) gains a `formContext` parameter that every call passes, and the form XML sets `passExecutionContext` on every registration | `Xrm.Page` in a nested callback, code no handler reaches, a helper whose name is used outside its file, a callback or recursive use, an `async` handler, a handler with another caller or an already-passing registration |
 | a ribbon command function on a form gets a `primaryControl` parameter and the ribbon diff adds `PrimaryControl` as the action's first `CrmParameter` (the others keep their order) | a grid, subgrid, home page or application command, a function that is also a form handler or has a `CustomRule`, a differing command or an effective-ribbon action no diff carries as another caller, an already-passing action |
 
-A shadowed `Xrm`, `window.Xrm` or `parent.Xrm`, an optional chain and a call that
-spans lines are manual review for every row. Read `ledger.json`:
+A shadowed `Xrm`, a qualified one such as `window.Xrm`, an optional chain and a call that
+spans lines are manual review for every row. The exception is a context call through
+`parent.Xrm` or `window.parent.Xrm`, rewritten with its qualifier kept:
+
+- **In a page** it is rewritten only when the dependency graph shows the page on a form (a
+  dashboard is not one) and no other opener of it, because `parent.Xrm` works only in a form
+  container. The graph misses a page opened through `navigateTo`, by a name built at run
+  time or from a component the extract left out (one outside the `--solution` scope, or a
+  managed one in a whole-org extract without `--include-system`), and convert does not read a script the page loads from outside the inventory, which
+  could replace `parent` or `Xrm`: check for these before you apply the patch. A `reason` about
+  coverage, or a file that is unreadable or changed, is missing evidence: extract again before
+  you judge the page (the whole org with `--include-system`, when it names a managed
+  solution's ribbon diff), and check
+  by hand a component the `reason` still names. Otherwise the
+  `reason` names the opener, or says that no form holds the page: decide there whether the
+  page moves onto a form or changes to `ClientGlobalContext.js.aspx` and `GetGlobalContext()`.
+- **In a script** nothing checks where it loads: confirm each page that loads it is on a form.
+- **An unqualified `Xrm` in a page** is rewritten only when the page loads
+  `ClientGlobalContext.js.aspx`; Microsoft does not support it, so prove the page in a browser.
+- **Form access from a page** (`parent.Xrm.Page.getAttribute`) and a context call outside its
+  inline scripts (an `onclick` attribute) are `manual_review` items at their own lines while
+  the page's other context calls are patched, so a `patched` entry can hold open items.
+
+Read `ledger.json`:
 
 - **`patched`** entries carry a diff per component: a proposal to review and apply,
   never proof the component works.
 - **`manual-review`** entries (file, line, rule, reason; `snippet`, `replacement` and
   `return_use` where known) are code the transform could not prove equivalent: an
-  alias, a getUserRoles call, an HTML web resource the OData transform does not read,
-  or a rewrite the emit gate rejected. `snippet` is the statement at the site,
-  `replacement` the rule's documented fix, so finish the edit from them rather than
-  rediscovering the constraint. On a `getUserRoles()` entry, `return_use` says how the
+  alias, a getUserRoles call, form access from an HTML page, a page whose rule only
+  reads scripts (one whole-file entry), or a rewrite the emit gate rejected. `snippet`
+  is the statement at the site, `replacement` the rule's documented fix, so finish the
+  edit from them rather than rediscovering the constraint. In an HTML page follow
+  `reason` instead: the `Xrm.Page` rule's `replacement` describes form handlers and
+  ribbon commands, which a page has none of. On a `getUserRoles()` entry, `return_use` says how the
   list is read: `assigned`, `returned` and `argument` need the value's later reads
   traced; `member` needs each read checked against the `{id, name}` lookups (a GUID
   comparison from `.indexOf(id)` or `[0]` changes to `.id`; a `.length` count does
   not); `discarded` can be deleted; `other` needs the site read by hand and each use
   traced as for `assigned`.
+- **`notes`** on an entry says its calls rely on an API Microsoft lists as deprecated
+  (`parent.Xrm`) or does not support (an unqualified `Xrm` in a page). Report the
+  replacement it names as a later step; the entry's `manual_review` items stay open.
 - The repository diff exists only for a web resource the source map matched by hash. It
   keeps the repository file's CRLF endings and BOM, read from the map's `text_form`, so
   `git apply` takes it as written. A map from before that field gives an LF diff: re-run
@@ -62,11 +90,11 @@ spans lines are manual review for every row. Read `ledger.json`:
   (`reference/webresource-ribbon.md`), and each form that loads a
   patched script lists the adapter just before its first patched library, in one patch
   with any handler fix, and the entry records the name as `web_resource`. An HTML page
-  gets an adapter `<script src>` just before its first rewritten script, a patched
-  library or a rewritten inline script, in one patch. Without the flag, or where the
+  gets an adapter `<script src>` just before its first script with a rewritten OData v2
+  call, a library or an inline script, in one patch. Without the flag, or where the
   registration cannot be proven (adapter listed after, no patched script, packages
   differ, the page's script tags unreadable), the form, page or ribbon command is a
-  manual-review entry and the page's inline rewrite is dropped with it, because a
+  manual-review entry and the page's inline OData rewrite is dropped with it, because a
   rewritten call without the adapter throws. A ribbon command gets an action calling
   `CrmODataV2.load` from the adapter just before its first patched action, one per
   command, in one patch with any `PrimaryControl` fix. A `CustomRule` that calls a

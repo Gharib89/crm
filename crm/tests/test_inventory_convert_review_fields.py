@@ -145,7 +145,7 @@ LONG_SOURCE = f'check({CTX}.getUserRoles(), "{LONG_ARG}");\n'
 SHORT_PAD_NAME = "new_/scripts/pad.js"
 PAD_SOURCE = f"\n   check({CTX}.getUserRoles());   \n"
 WHOLE_NAME = "new_/html/page.htm"
-WHOLE_SOURCE = "<script>Xrm.Page.context.getUserId()</script>"
+WHOLE_SOURCE = "<script>Xrm.Utility.alertDialog()</script>"
 
 
 @pytest.fixture(scope="module")

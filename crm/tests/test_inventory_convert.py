@@ -69,7 +69,7 @@ def _write_inventory(folder: Path) -> Path:
         _record(MIXED_NAME, MIXED_JS, folder),
         _record(
             "new_/html/page.htm",
-            "<script>Xrm.Page.context.getUserId()</script>",
+            "<script>row.getData().getEntity()</script>",
             folder,
             code=1,
             ext="htm",
@@ -186,7 +186,7 @@ def test_other_uses_of_the_context_become_manual_review_entries_and_stay_untouch
 
 def test_a_web_resource_type_the_transform_does_not_read_goes_to_manual_review(world):
     world.run()
-    entry = _entry(world.out, "new_/html/page.htm")
+    entry = _entry(world.out, "new_/html/page.htm", "web-resource-grid-row")
     assert entry["status"] == "manual-review" and entry["files"] == {}
     assert entry["manual_review"][0]["line"] is None
 
@@ -391,9 +391,7 @@ def test_an_artifact_changed_since_extraction_is_manual_review(world):
 
 
 def test_cli_converts_and_reports_counts(world):
-    """The 5 manual-review entries are the HTML page, one whole-file entry per
-    owner rule joined to its group, and 2 in mixed.js.
-    """
+    """The 3 manual-review entries are the HTML page and 2 in mixed.js."""
     args = ["--json", "inventory", "convert", str(world.inventory)]
     args += ["--findings", str(world.findings), "--packages", str(world.packages)]
     args += ["--source-map", str(world.source_map), "--out", str(world.out)]
@@ -401,7 +399,7 @@ def test_cli_converts_and_reports_counts(world):
     assert res.exit_code == 0, res.output
     data = json.loads(res.output)["data"]
     assert data["patched"] == 3 and data["out"] == str(world.out)
-    assert data["manual_review"] == 5
+    assert data["manual_review"] == 3
 
 
 def test_cli_exits_1_for_a_non_empty_out(world, tmp_path):
@@ -460,7 +458,10 @@ def test_global_context_before_and_after(before, after):
         "import {Xrm} from 'x'; x = Xrm.Page.context.getClientUrl();",
         "for (Xrm of list) { x = Xrm.Page.context.getClientUrl(); }",
         "x = window.Xrm.Page.context.getClientUrl();",
-        "x = parent.Xrm.Page.context.getClientUrl();",
+        "x = top.Xrm.Page.context.getClientUrl();",
+        "x = parent?.Xrm.Page.context.getClientUrl();",
+        "var parent = f(); x = window.parent.Xrm.Page.context.getClientUrl();",
+        "function g(window) { return window.parent.Xrm.Page.context.getClientUrl(); }",
         "x = Xrm.Page?.context.getClientUrl();",
         "x = Xrm?.Page.context.getClientUrl();",
         "x = Xrm.Page.context?.getClientUrl();",

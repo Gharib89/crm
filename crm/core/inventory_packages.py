@@ -39,7 +39,7 @@ from crm.core.inventory import (
     require_new_folder,
 )
 from crm.core.inventory_assess import Finding as AssessFinding
-from crm.core.inventory_assess import FindingsFile, uncovered_entries
+from crm.core.inventory_assess import FindingsFile, read_verified, uncovered_entries
 from crm.core.inventory_source_map import SourceMap
 from crm.core.inventory_usage_filter import derive_usage, keeps, package_usage, rank
 from crm.core.usage import Usage
@@ -602,15 +602,20 @@ def _after_webresources(path: str) -> str:
     return path[low.index("/webresources/") + len("/webresources/") :]
 
 
-def _texts(folder: Path, record: Record) -> list[tuple[str, str]]:
+def _texts(folder: Path, record: Record, verified: bool) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for artifact in record.artifacts:
         if artifact.content != "text":
             continue
-        try:
-            data = (folder / artifact.path).read_bytes()
-        except OSError as exc:
-            raise InventoryError(f"cannot read artifact {artifact.path}: {exc}") from exc
+        if verified:
+            data = read_verified(artifact, folder)
+            if isinstance(data, str):
+                raise InventoryError(data)
+        else:
+            try:
+                data = (folder / artifact.path).read_bytes()
+            except OSError as exc:
+                raise InventoryError(f"cannot read artifact {artifact.path}: {exc}") from exc
         out.append((artifact.path, data.decode("utf-8", errors="replace")))
     return out
 
@@ -697,7 +702,7 @@ def _web_resource(refs: _Refs, source: str, key: str, text: str) -> None:
         )  # fmt: skip
 
 
-def _references(inv: Inventory, folder: Path) -> _Refs:
+def _references(inv: Inventory, folder: Path, verified: bool = False) -> _Refs:
     names = {r.key.lower(): r.key for r in inv.records if r.kind == "web_resource"}
     org = urlsplit(inv.source.org_url)
     partial = inv.scope.mode == "solutions" or inv.scope.system == "excluded"
@@ -713,7 +718,7 @@ def _references(inv: Inventory, folder: Path) -> _Refs:
         if record.kind not in ("form", "ribbon", "ribbon_diff", "sitemap", "web_resource"):
             continue
         source = _id(record.kind, record.key)
-        texts = _texts(folder, record)
+        texts = _texts(folder, record, verified)
         if record.kind == "form":
             _form(refs, source, record, texts)
         edge_type = {
@@ -742,9 +747,16 @@ def _nodes(inv: Inventory) -> dict[str, Record]:
     return nodes
 
 
-def reference_edges(inv: Inventory, folder: Path) -> set[Edge]:
-    """The edges naming a reference: artifact references and the platform's dependency records."""
-    return _references(inv, folder).edges | _structural(inv, _nodes(inv))
+def reference_edges(inv: Inventory, folder: Path, *, verified: bool = False) -> set[Edge]:
+    """The edges naming a reference: artifact references and the platform's dependency records.
+
+    *verified* also refuses an artifact that changed since extraction, for a caller that takes a
+    missing edge as proof.
+
+    Raises:
+        InventoryError: an artifact cannot be read, or fails the *verified* check.
+    """
+    return _references(inv, folder, verified).edges | _structural(inv, _nodes(inv))
 
 
 def _structural(inv: Inventory, nodes: Mapping[str, Record]) -> set[Edge]:
