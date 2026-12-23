@@ -44,6 +44,9 @@ top=$(git rev-parse --show-toplevel 2>/dev/null)
 VENV=$top/.venv
 [ -x "$VENV/bin/python" ] || VENV=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)/.venv
 export PYTHONPATH=$top
+# The skill evals run `crm` by name; without this they find an installed release
+# binary, or nothing in a cloud session.
+export PATH=$VENV/bin:$PATH
 # Files the edit rung covers, as shell globs on the file name; any other file
 # is `skipped`.
 EDIT_GLOBS='*.py *.pyi *.sh *.yml *.yaml *.md'
