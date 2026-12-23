@@ -254,6 +254,43 @@ def test_a_build_file_msbuild_imports_by_itself_is_read(tmp_path: Path, name: st
     _assert_dropped(*_convert(tmp_path / "nearest", nearest))
 
 
+CONTEXT = (
+    "namespace S { public class Ctx : Microsoft.Xrm.Client.CrmOrganizationServiceContext { } }\n"
+)
+
+
+@pytest.mark.parametrize("library", ["old-style", "sdk-style"])
+def test_a_library_that_uses_the_namespace_keeps_the_reference_of_its_users(
+    tmp_path: Path, library: str
+) -> None:
+    """The compiler asks for the assembly of a base type wherever an inherited member is used."""
+    shared = _project("Contoso.Shared", extra_reference=CLIENT_REF)
+    if library == "sdk-style":
+        shared = f'<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{CLIENT_REF}</ItemGroup></Project>'
+    files = {
+        CLIENT: _uses("Contoso.Client", "Contoso.Middle").replace(COMPILE, COMPILE + CLIENT_REF),
+        "src/Contoso.Middle/Contoso.Middle.csproj": _uses("Contoso.Middle", "Contoso.Shared"),
+        LIBRARY: shared,
+        "src/Contoso.Shared/AccountPlugin.cs": CONTEXT,
+    }
+    reason = _kept(*_convert(tmp_path, files))
+    assert f"it references {LIBRARY}: src/Contoso.Shared/AccountPlugin.cs names" in reason
+
+
+def test_a_library_that_does_not_use_the_namespace_holds_no_reference(tmp_path: Path) -> None:
+    text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
+    shared = _project("Contoso.Shared", extra_reference=CLIENT_REF)
+    _assert_dropped(*_convert(tmp_path, {CLIENT: text, LIBRARY: shared}))
+
+
+def test_a_library_that_is_not_read_keeps_the_reference(tmp_path: Path) -> None:
+    text = _uses("Contoso.Client", "Contoso.Gone").replace(COMPILE, COMPILE + CLIENT_REF)
+    _, ledger = _convert(tmp_path, {CLIENT: text})
+    kept, outside = _entry(ledger, CLIENT)["manual_review"]
+    assert "Microsoft.Xrm.Client" in kept["reason"] and "Contoso.Gone" in kept["reason"]
+    assert "not retargeted" in outside["reason"]
+
+
 def test_a_compiled_file_with_syntax_errors_keeps_the_reference(tmp_path: Path) -> None:
     source = "class A { void M( { Xrm Client\n"
     reason = _kept(*_convert(tmp_path, {"src/Contoso.Client/AccountPlugin.cs": source}))

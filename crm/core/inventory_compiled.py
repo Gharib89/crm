@@ -20,6 +20,7 @@ from pathlib import Path
 
 from crm.core.inventory_csproj import blank_comments, compile_inputs, item_path
 from crm.core.inventory_plugin_source import names_namespace
+from crm.core.inventory_source_map import ProjectReferences, reached_projects
 
 _TOOLSET = re.compile(
     r"\$\((?:MSBuildExtensionsPath(?:32|64)?|MSBuildToolsPath|MSBuildBinPath|VSToolsPath)\)"
@@ -129,6 +130,35 @@ def _text(path: Path) -> str | None:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return data.decode("cp1252", errors="replace")
+
+
+def assembly_use(
+    repo: Path,
+    files: RepositoryFiles,
+    references: Mapping[str, ProjectReferences],
+    project: str,
+    assembly: str,
+) -> str | None:
+    """Why *project* may need its reference to *assembly*, whose namespaces start with its name;
+    None when it does not. *references* is `repository_references` of *repo*.
+
+    A library it reaches that uses the assembly counts: the compiler asks for the assembly of a
+    base type wherever a member inherited from it is used (CS0012), and the library's own reference
+    does not reach the project. A library that does not name the assembly cannot use it.
+    """
+    reached = (project, *reached_projects(references, project))
+    for at in reached:
+        text = _text(repo / at)
+        if text is None:
+            return f"{at} cannot be read"
+        if assembly.lower() in text.lower():
+            use = namespace_use(repo, files, at, text, assembly)
+            if use is not None:
+                return use if at == project else f"it references {at}: {use}"
+    for at in reached:
+        for ref, why in references[at].outside if at in references else ():
+            return f"it references {ref}, which {why}"
+    return None
 
 
 def namespace_use(

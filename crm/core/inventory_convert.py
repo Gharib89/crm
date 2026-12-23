@@ -73,7 +73,7 @@ from crm.core.inventory_assess import (
     read_verified,
     ribbon_actions,
 )
-from crm.core.inventory_compiled import RepositoryFiles, namespace_use, repository_files
+from crm.core.inventory_compiled import RepositoryFiles, assembly_use, repository_files
 from crm.core.inventory_csproj import XRM_CLIENT, line_of, plan_csproj
 from crm.core.inventory_form_handlers import (
     HandlerTag,
@@ -123,7 +123,9 @@ from crm.core.inventory_ribbon import (
     unproven_rules,
 )
 from crm.core.inventory_source_map import (
+    ProjectReferences,
     mapped_projects,
+    reached_projects,
     read_source_map,
     repository_references,
     require_inventory,
@@ -1731,21 +1733,15 @@ def _retargets(
     `packages` groups the assemblies that share a library, so a library has one work package; with
     a packages folder made otherwise it can have several, and is then `UNPACKAGED`.
     """
-    scanned = repository_references(repo)
-    references = {rel: refs for rel, (refs, _) in scanned.items()}
+    references = repository_references(repo)
     files = repository_files(repo)
     libraries: dict[str, set[str]] = {}
     planned: list[tuple[str, str, str, list[str]]] = []
     for key, rel in sorted(projects.items()):
         packages = held.get(f"plugin_assembly:{key}", [UNPACKAGED])
         planned.append(("plugin_assembly", key, rel, packages))
-        seen, todo = {rel}, [*references.get(rel, ())]
-        while todo:
-            ref = todo.pop()
-            if ref not in seen and ref in references:
-                seen.add(ref)
-                libraries.setdefault(ref, set()).update(packages)
-                todo += references[ref]
+        for ref in reached_projects(references, rel):
+            libraries.setdefault(ref, set()).update(packages)
     for rel in sorted(libraries.keys() - set(projects.values())):
         found = sorted(libraries[rel])
         planned.append(("project", rel, rel, found if len(found) == 1 else [UNPACKAGED]))
@@ -1756,13 +1752,8 @@ def _retargets(
             for pkg in packages
         ]
         for row in rows:
-            row.used_by = tuple(sorted(p for p, refs in references.items() if rel in refs))
-        refs, unread = scanned.get(rel, ((), ()))
-        outside = [
-            *((r, "is not a C# project under --repo") for r in refs if r not in references),
-            *((r, "names a path only a build resolves") for r in unread),
-        ]
-        _plan_project(rows, out, repo, rel, files, outside)
+            row.used_by = tuple(sorted(p for p, refs in references.items() if rel in refs.projects))
+        _plan_project(rows, out, repo, rel, files, references)
         entries.extend(rows)
     return entries
 
@@ -1773,10 +1764,10 @@ def _plan_project(
     repo: Path,
     rel: str,
     files: RepositoryFiles,
-    outside: Iterable[tuple[str, str]],
+    references: Mapping[str, ProjectReferences],
 ) -> None:
-    """Fill *entries*, one per work package, from the plan of the project *rel*. *files* is the
-    repository's `repository_files` and *outside* each reference that is not followed, with why.
+    """Fill *entries*, one per work package, from the plan of the project *rel*. *files* and
+    *references* are the repository's `repository_files` and `repository_references`.
     """
     try:
         raw = (repo / rel).read_bytes()
@@ -1788,7 +1779,7 @@ def _plan_project(
             entry.manual_review = [ManualReview(rel, None, CSPROJ_TRANSFORM, reason)]
         return
     use = (
-        namespace_use(repo, files, rel, text, XRM_CLIENT)
+        assembly_use(repo, files, references, rel, XRM_CLIENT)
         if XRM_CLIENT.lower() in text.lower()
         else None
     )
@@ -1796,6 +1787,7 @@ def _plan_project(
     decoded = "\n".join(
         " ".join(unquote(html.unescape(line)).splitlines()) for line in text.splitlines()
     )
+    outside = references[rel].outside if rel in references else ()
     review = [ManualReview(rel, r.line, CSPROJ_TRANSFORM, r.reason) for r in plan.review] + [
         ManualReview(
             rel,

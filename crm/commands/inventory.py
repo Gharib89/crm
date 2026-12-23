@@ -873,10 +873,10 @@ def inventory_convert_cmd(
     rewritten to SDK-style `net462` with the `Microsoft.CrmSdk.CoreAssemblies` package in
     place of SDK 5.0 references (`Microsoft.CrmSdk.Workflow` for the workflow assembly),
     signing kept, and a `Microsoft.Xrm.Client` reference removed when no file the project
-    compiles names that namespace; one in use, an ILMerge use, or a
-    project that is not a class library, is a manual-review entry. A library project those
-    projects reference is retargeted once, its entry listing the projects that use it. The
-    build stays outside convert. `ledger.json` (its own schema_version)
+    compiles names that namespace and no project it references uses it; one in use, an
+    ILMerge use, or a project that is not a class library, is a manual-review entry. A
+    library project those projects reference is retargeted once, its entry listing the
+    projects that use it. The build stays outside convert. `ledger.json` (its own schema_version)
     records each patch with the SHA-256 of the original and the patched text, and
     each manual-review entry (file, line, rule, reason) where a rule matches but the
     rewrite is not proven. A patch is written only if the patched code parses with no

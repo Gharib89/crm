@@ -1631,14 +1631,17 @@ projects use it. Without `--repo` no project is read, and `--repo` without
 
 No `Microsoft.CrmSdk` 9 package carries `Microsoft.Xrm.Client`, so convert reads the files the
 project's `Compile` items list, linked and generated ones included, and removes the reference
-when none of them names that namespace in code (a comment or a string is not a use). A use through
-reflection is therefore not seen: the note says to restore the reference if the code has one.
+when none of them names that namespace in code (a comment or a string is not a use) and no project
+it references, directly or through another, uses it: a library class that derives from a
+`Microsoft.Xrm.Client` type makes the compiler ask its users for that assembly. A use through
+reflection, or through the types of a prebuilt library, is not seen: the note says to restore the
+reference if the code has one.
 
 These are **manual-review entries**. A `Microsoft.Xrm.Client` reference that a compiled file uses is
-kept as written, and the reason names the file. It is also kept when the compiled files cannot be
+kept as written, and the reason names the file, or the referenced project that uses it. It is also kept when the compiled files cannot be
 settled: a listed file that is absent or does not parse, a build task that adds compiled files, a
 path with an MSBuild property only a build resolves, a wildcard that starts outside `--repo` or meets a symbolic link or a folder that
-cannot be listed, an import that may add files (the nearest `Directory.Build.props` and
+cannot be listed, a referenced project convert does not follow, an import that may add files (the nearest `Directory.Build.props` and
 `Directory.Build.targets` included), or the assembly named elsewhere in the project (a build event
 that copies it). Any ILMerge use is flagged with the merge step kept, and so is a
 `ProjectReference` whose path only a build resolves (an MSBuild property, an item list or a

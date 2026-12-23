@@ -145,8 +145,8 @@ project that references it: one that is not a plug-in (a console tool) has no pa
 check that it still builds against the library's new framework.
 
 - `notes` say what the retarget decided: a `Microsoft.Xrm.Client` reference removed because
-  no compiled file names the namespace (restore it if the code loads the assembly by
-  reflection), and that `net462` is the supported floor while Microsoft advises 4.8.
+  no compiled file names the namespace and no referenced project uses it (restore it if the
+  code loads the assembly by reflection, or a build fails with `CS0012` on it), and that `net462` is the supported floor while Microsoft advises 4.8.
 - `patched` entries with `manual-review` lines: a `Microsoft.Xrm.Client` reference in use, or
   whose use could not be ruled out (the reason names the file or the cause), an ILMerge
   step, or a reference to a project outside `--repo` or whose path only a build resolves. Each

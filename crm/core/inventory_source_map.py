@@ -635,14 +635,46 @@ def _projects(root: Path, paths: Iterable[str]) -> dict[str, _Project]:
     return projects
 
 
-def repository_references(repo: Path) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
-    """Each C# project under *repo*, plug-in or not, to the projects it references.
-
-    First the paths, one that is no key here being no C# project of the checkout, then the
-    references as written that only a build resolves: a property, an item list or a wildcard.
+@dataclass(frozen=True)
+class ProjectReferences:
+    """What one C# project references: *projects* of the checkout, and each reference *outside*
+    them with why it is not one.
     """
+
+    projects: tuple[str, ...]
+    outside: tuple[tuple[str, str], ...]
+
+
+def repository_references(repo: Path) -> dict[str, ProjectReferences]:
+    """Each C# project under *repo*, plug-in or not, to what it references."""
     projects = _projects(repo, _walk(repo))
-    return {rel: (p.references, p.unread_references) for rel, p in projects.items()}
+    return {
+        rel: ProjectReferences(
+            tuple(r for r in p.references if r in projects),
+            (
+                *(
+                    (r, "is not a C# project under --repo")
+                    for r in p.references
+                    if r not in projects
+                ),
+                *((r, "names a path only a build resolves") for r in p.unread_references),
+            ),
+        )
+        for rel, p in projects.items()
+    }
+
+
+def reached_projects(references: Mapping[str, ProjectReferences], project: str) -> list[str]:
+    """The projects *project* references, directly or through another, itself left out."""
+    found: list[str] = []
+    todo = [project]
+    while todo:
+        at = references.get(todo.pop())
+        for ref in at.projects if at else ():
+            if ref != project and ref not in found:
+                found.append(ref)
+                todo.append(ref)
+    return found
 
 
 def _scan(root: Path) -> _Repo:

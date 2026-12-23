@@ -239,7 +239,8 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The paths a project's ``Compile`` items include and those it imports, as written.
 
     Items under every condition count, and an ``Exclude`` is not applied. A task that outputs into
-    ``Compile`` adds the item list ``@(Compile)``, whose files only a build knows.
+    ``Compile`` adds the item list ``@(Compile)``, whose files only a build knows. An SDK-style
+    project compiles every C# file below it.
     """
     root = _read(text)
     if isinstance(root, str):
@@ -253,6 +254,8 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     )
     if any(el.get("ItemName", "").strip().lower() == "compile" for el in root.iter("Output")):
         items += ("@(Compile)",)
+    if root.get("Sdk") is not None:
+        items += ("**/*.cs",)
     return items, tuple(el.get("Project", "") for el in root.iter("Import"))
 
 
@@ -337,8 +340,9 @@ def plan_csproj(
     if client and client_use is None:
         notes.append(
             f"removed the {XRM_CLIENT} reference: no file the project compiles names that"
-            " namespace. A use through reflection is not seen: restore the reference if the code"
-            " has one"
+            " namespace, and no project it references uses it. A use through reflection or through"
+            " the types of a prebuilt library is not seen: restore the reference if the code has"
+            " one"
         )
 
     out = Element("Project", {"Sdk": "Microsoft.NET.Sdk"})
