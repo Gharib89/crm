@@ -457,7 +457,8 @@ def test_an_object_that_is_only_read_by_member_keeps_its_methods_convertible(tmp
     js = (
         "if (typeof Org === 'undefined') { Org = {}; }\n"
         "Org.Acct = {\n  max: 5,\n"
-        "  onLoad: function () {\n    return Xrm.Page.data + Org.Acct.max;\n  }\n};\n"
+        "  onLoad: function () {\n    return Xrm.Page.data + Org.Acct.max;\n  },\n"
+        "  each: function () {\n    this.max = 1;\n    list(function () { f(this); });\n  }\n};\n"
         "Org.Acct.min = 1;\nOrg['Acct'].mid = typeof Org.Acct;\n"
     )
     run = _pipeline(
@@ -495,6 +496,8 @@ METHOD = "function () { return Xrm.Page.data; }"
         f"var Ns = {{ onChange: {METHOD} }};\nObject.assign(Ns, other);",
         f"var Ns = {{ onChange: {METHOD} }};\nNs[name](1);",
         f"var Ns;\nif (old) {{ Ns = other; }} else {{ Ns = {{ onChange: {METHOD} }}; }}",
+        f"var Ns = {{ onChange: {METHOD}, run: function (k) {{ this[k](1); }} }};",
+        f"var Ns = {{ onChange: {METHOD}, run: function (k) {{ var me = this; me[k](1); }} }};",
         f"function swap() {{ Org = other; }}\nOrg.Ns = {{ onChange: {METHOD} }};",
         f"function init(Org) {{ Org.Ns = {{ onChange: {METHOD} }}; }}",
         f"function init() {{ var Ns = {{ onChange: {METHOD} }}; }}",

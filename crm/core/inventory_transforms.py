@@ -888,7 +888,8 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
 
     The proof is an allowlist: past the literal's own assignment, the file may only reach the
     object to read or set a member it names. A write, an alias, an argument (``Object.assign``)
-    or a computed key could each put another function under a method's name. An object further
+    or a computed key could each put another function under a method's name, and so could the
+    ``this`` of its methods (not of a callback inside one). An object further
     left in a dotted name (``Org`` in ``Org.Acct``) may be set up in any way before a literal at the
     top level; inside a function that name may be a local or a parameter, so it gets no such leave.
     """
@@ -906,6 +907,14 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
     home, up = _function_around(literal), literal.parent
     if home is not None and up is not None and up.type == "variable_declarator":
         return "its object literal is local to a function"
+    for n in _walk(literal):
+        owner = _function_around(n) if n.type == "this" and not _reads_known_member(n) else None
+        while owner is not None and owner.type == "arrow_function":
+            owner = _function_around(owner)
+        member = owner.parent if owner is not None and owner.type != "method_definition" else owner
+        if member is not None and member.parent == literal:
+            line = n.start_point.row + 1
+            return f"this at line {line} may reach or replace any of its methods"
     *owners, last = (part.strip() for part in held.split(b"."))
     for part in (last, *owners):
         for use in uses.get(part, []):

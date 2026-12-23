@@ -1355,7 +1355,7 @@ assignment or a `key: function` value of an object literal assigned to a name
 (`var Ns = { onChange: function () {} }` is `Ns.onChange`). A method of a literal that has a
 duplicate key, a computed key or a spread, that is local to a function, or whose object the file
 uses other than to read or set a named member (a second write, an alias, `Object.assign`,
-`Ns[key]`), stays manual review. The platform's own handlers, in an event's `InternalHandlers`, are left as they are. A form
+`Ns[key]`, or the same through `this` in a method), stays manual review. The platform's own handlers, in an event's `InternalHandlers`, are left as they are. A form
 with a handler anywhere else, or in a comment, is refused whole, and its entry names that handler
 and its line (a form whose XML does not parse, the parse error).
 
