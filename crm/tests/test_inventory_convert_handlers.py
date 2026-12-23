@@ -460,6 +460,8 @@ def test_an_object_that_is_only_read_by_member_keeps_its_methods_convertible(tmp
         "  onLoad: function () {\n    return Xrm.Page.data + Org.Acct.max;\n  },\n"
         "  each: function () {\n    this.max = 1;\n    list(function () { f(this); });\n  }\n};\n"
         "Org.Acct.min = 1;\nOrg['Acct'].mid = typeof Org.Acct;\n"
+        "Org.Acct.go = function () {\n  list(function () { f(this); });\n};\n"
+        "function other(k) {\n  this[k](1);\n}\nOther.run = other;\n"
     )
     run = _pipeline(
         tmp_path, {LIB: js}, {"Main": _xml(_event("onload", _handler("Org.Acct.onLoad")))}
@@ -499,6 +501,18 @@ METHOD = "function () { return Xrm.Page.data; }"
         f"var Ns = {{ onChange: {METHOD}, run: function (k) {{ this[k](1); }} }};",
         f"var Ns = {{ onChange: {METHOD}, run: function (k) {{ var me = this; me[k](1); }} }};",
         f"function swap() {{ Org = other; }}\nOrg.Ns = {{ onChange: {METHOD} }};",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs.run = function (k) {{ this[k](1); }};",
+        f"var Ns = {{ onChange: {METHOD} }};\nwindow['Ns'].run = function () {{ f(this); }};",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs.run = Ns.run || function (k) {{ this[k](1); }};",
+        f"var Ns = {{ onChange: {METHOD} }};\nfunction run(k) {{ this[k](1); }}\nNs.run = run;",
+        f"var Ns = {{ onChange: {METHOD} }};\nvar run = function () {{ f(this); }};\nNs.go = run;",
+        f"function run(k) {{ this[k](1); }}\nvar Ns = {{ onChange: {METHOD}, run: run }};",
+        f"function run(k) {{ this[k](1); }}\nvar Ns = {{ onChange: {METHOD}, run }};",
+        f"var Ns = {{ onChange: {METHOD}, run: (function (k) {{ this[k](1); }}) }};",
+        f"var Ns = {{ onChange: {METHOD}, run: wrap(function (k) {{ this[k](1); }}) }};",
+        f"var ns = window.Ns = {{ onChange: {METHOD} }};\nns[name] = other;",
+        f"var ns = (Ns = {{ onChange: {METHOD} }});",
+        f"wire(Ns = {{ onChange: {METHOD} }});",
         f"function init(Org) {{ Org.Ns = {{ onChange: {METHOD} }}; }}",
         f"function init() {{ var Ns = {{ onChange: {METHOD} }}; }}",
     ],

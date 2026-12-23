@@ -883,15 +883,66 @@ def _reads_known_member(use: Node) -> bool:
     )
 
 
-def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]]) -> str | None:
+def _loose_this(nodes: list[Node]) -> list[tuple[Node, list[bytes], Node]]:
+    """Each ``this`` that does more than name one member, the names its function is bound to, and
+    that function. An arrow function has the ``this`` of the function around it.
+    """
+    found: list[tuple[Node, list[bytes], Node]] = []
+    for n in nodes:
+        if n.type != "this" or _reads_known_member(n):
+            continue
+        fn = _function_around(n)
+        while fn is not None and fn.type == "arrow_function":
+            fn = _function_around(fn)
+        if fn is None:
+            continue
+        up = fn.parent
+        while up is not None and up.type == "parenthesized_expression":
+            up = up.parent
+        bound = [fn.child_by_field_name("name")]
+        if up is not None and up.type in ("variable_declarator", *_ASSIGNS):
+            left = up.child_by_field_name("name") or up.child_by_field_name("left")
+            bound.append(left.child_by_field_name("property") or left if left else None)
+        found.append((n, [b.text for b in bound if b is not None and b.text], fn))
+    return found
+
+
+def _is_member_value(value: Node, literal: Node, last: bytes) -> bool:
+    """True when *value*, wrapped or not, is set as a member of *literal*, the object *last*."""
+    node, up = value, value.parent
+    while up is not None and up.type not in _NESTED:
+        if up == literal:
+            return True
+        if up.type in ("object", "array", "statement_block", "program"):
+            return False
+        if up.type in _ASSIGNS and up.child_by_field_name("right") == node:
+            left = up.child_by_field_name("left")
+            owner = left.child_by_field_name("object") if left is not None else None
+            while owner is not None and owner.type == "parenthesized_expression":
+                owner = owner.named_child(0)
+            if owner is not None:
+                name = _prop(owner) or _static_name(owner.child_by_field_name("index"))
+                if last in (name, owner.text):
+                    return True
+        node, up = up, up.parent
+    return False
+
+
+def _literal_problem(
+    literal: Node,
+    held: bytes,
+    uses: Mapping[bytes, list[Node]],
+    methods: list[tuple[Node, list[bytes], Node]],
+) -> str | None:
     """Why the object *literal* may not be what the name *held* means at run time, else None.
 
     The proof is an allowlist: past the literal's own assignment, the file may only reach the
     object to read or set a member it names. A write, an alias, an argument (``Object.assign``)
     or a computed key could each put another function under a method's name, and so could the
-    ``this`` of its methods (not of a callback inside one). An object further
-    left in a dotted name (``Org`` in ``Org.Acct``) may be set up in any way before a literal at the
-    top level; inside a function that name may be a local or a parameter, so it gets no such leave.
+    ``this`` of its methods (*methods*, from `_loose_this`), those set as members outside the
+    literal included, but not of a callback inside one. An object further left in a dotted name
+    (``Org`` in ``Org.Acct``) may be set up in any way before a literal at the top level; inside
+    a function that name may be a local or a parameter, so it gets no such leave.
     """
     keys: list[bytes | None] = []
     for member in literal.named_children:
@@ -907,15 +958,21 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
     home, up = _function_around(literal), literal.parent
     if home is not None and up is not None and up.type == "variable_declarator":
         return "its object literal is local to a function"
-    for n in _walk(literal):
-        owner = _function_around(n) if n.type == "this" and not _reads_known_member(n) else None
-        while owner is not None and owner.type == "arrow_function":
-            owner = _function_around(owner)
-        member = owner.parent if owner is not None and owner.type != "method_definition" else owner
-        if member is not None and member.parent == literal:
-            line = n.start_point.row + 1
-            return f"this at line {line} may reach or replace any of its methods"
+    statement = up.parent if up is not None else None
+    while statement is not None and statement.type == "parenthesized_expression":
+        statement = statement.parent
+    if (
+        up is not None
+        and up.type == "assignment_expression"
+        and (statement is None or statement.type != "expression_statement")
+    ):
+        return "the assignment of its object literal is also used as a value"
     *owners, last = (part.strip() for part in held.split(b"."))
+    for this, names, fn in methods:
+        values = [fn, *(use for name in names for use in uses.get(name, []))]
+        if any(_is_member_value(value, literal, last) for value in values):
+            line = this.start_point.row + 1
+            return f"this at line {line} may reach or replace any of its methods"
     for part in (last, *owners):
         for use in uses.get(part, []):
             if _reads_known_member(use) or (use.parent == up and use.end_byte < literal.start_byte):
@@ -929,13 +986,13 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
 
 def _literal_problems(nodes: list[Node]) -> dict[int, str]:
     """Why each object-literal method of `_definitions` that is not proven cannot be, by node id."""
-    uses = _named_uses(nodes)
+    uses, methods = _named_uses(nodes), _loose_this(nodes)
     problems: dict[int, str] = {}
     for literal in nodes:
         held = _literal_name(literal)
         if held is None:
             continue
-        problem = _literal_problem(literal, held, uses)
+        problem = _literal_problem(literal, held, uses, methods)
         for pair in literal.named_children:
             value = pair.child_by_field_name("value")
             if value is None or value.type != "function_expression":
