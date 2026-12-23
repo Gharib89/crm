@@ -233,7 +233,7 @@ def test_a_wildcard_over_a_folder_that_cannot_be_listed_keeps_the_reference(
     listing = os.scandir
 
     def scandir(path: str) -> object:
-        if str(path).endswith("Contoso.Client/Gen"):
+        if Path(path).as_posix().endswith("Contoso.Client/Gen"):
             raise PermissionError(13, "Permission denied", str(path))
         return listing(path)
 
