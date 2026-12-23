@@ -10,6 +10,7 @@ builds, runs or writes anything in the repository, and touches no org.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -29,6 +30,7 @@ from crm.core.inventory import (
     read_inventory,
     text_form,
 )
+from crm.core.inventory_csproj import blank_comments, item_path
 from crm.core.inventory_extract import WEB_RESOURCE_EXT
 
 SCHEMA_VERSION = 1
@@ -68,7 +70,9 @@ _FORM_LIBRARY = re.compile(
 )
 _HTML_REF = re.compile(r"\b(src|href)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _ASSEMBLY_NAME = re.compile(r"<AssemblyName>\s*([^<\s]+)\s*</AssemblyName>", re.IGNORECASE)
-_PROJECT_REF = re.compile(r"<ProjectReference\b[^>]*?\bInclude\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
+_PROJECT_REF = re.compile(
+    r"<ProjectReference\b[^>]*?\bInclude\s*=\s*([\"'])((?:(?!\1).)*)\1", re.IGNORECASE | re.DOTALL
+)
 _PACKAGE_REF = re.compile(
     r"<PackageReference\b([^>]*?)(?:/>|>(.*?)</PackageReference>)", re.IGNORECASE | re.DOTALL
 )
@@ -431,6 +435,8 @@ class _Project:
     assembly: str
     references: tuple[str, ...]
     packages: tuple[tuple[str, str | None], ...]
+    unread_references: tuple[str, ...] = ()
+    """The references, as written, whose path only a build resolves."""
 
 
 @dataclass(frozen=True)
@@ -492,12 +498,15 @@ def _project(root: Path, rel: str) -> _Project:
         else _project_name(rel)
     )
     folder = posixpath.dirname(rel)
-    references = sorted(
-        {
-            posixpath.normpath(posixpath.join(folder, ref.replace("\\", "/")))
-            for ref in _PROJECT_REF.findall(text)
-        }
-    )
+    references: set[str] = set()
+    unread: set[str] = set()
+    for _, include in _PROJECT_REF.findall(blank_comments(text)):
+        for ref in filter(None, map(str.strip, html.unescape(include).split(";"))):
+            path = item_path(ref, folder)
+            if path is None or re.search(r"[*?]", path):
+                unread.add(ref)
+            else:
+                references.add(path)
     packages: set[tuple[str, str | None]] = set()
     for attrs, body in _PACKAGE_REF.findall(text):
         name = _attr(attrs, "Include")
@@ -518,7 +527,8 @@ def _project(root: Path, rel: str) -> _Project:
     return _Project(
         path=rel,
         assembly=assembly,
-        references=tuple(references),
+        references=tuple(sorted(references)),
+        unread_references=tuple(sorted(unread)),
         packages=tuple(sorted(packages, key=lambda p: (p[0].lower(), p[0], p[1] or ""))),
     )
 
@@ -608,24 +618,69 @@ def _header(tokens: list[str], start: int) -> tuple[tuple[str, ...], int]:
     return tuple(bases), i
 
 
-def _scan(root: Path) -> _Repo:
-    """Scan the checkout at *root* for its files, projects and C# type declarations.
+def _projects(root: Path, paths: Iterable[str]) -> dict[str, _Project]:
+    """Read every C# project among *paths*, the files of the checkout at *root*.
 
     A ProjectReference spelled in another letter case names the same file on Windows: the
     checkout's own spelling wins, else the first spelling in sort order.
     """
-    repo = _Repo()
-    paths = list(_walk(root))
-    for rel in paths:
-        if rel.lower().endswith(".csproj"):
-            repo.projects[rel] = _project(root, rel)
+    projects = {rel: _project(root, rel) for rel in paths if rel.lower().endswith(".csproj")}
     spelled: dict[str, str] = {}
-    for ref in sorted(r for p in repo.projects.values() for r in p.references):
+    for ref in sorted(r for p in projects.values() for r in p.references):
         spelled.setdefault(ref.lower(), ref)
-    spelled.update({rel.lower(): rel for rel in repo.projects})
-    for rel, project in repo.projects.items():
+    spelled.update({rel.lower(): rel for rel in projects})
+    for rel, project in projects.items():
         refs = sorted({spelled.get(ref.lower(), ref) for ref in project.references})
-        repo.projects[rel] = replace(project, references=tuple(refs))
+        projects[rel] = replace(project, references=tuple(refs))
+    return projects
+
+
+@dataclass(frozen=True)
+class ProjectReferences:
+    """What one C# project references: *projects* of the checkout, and each reference *outside*
+    them with why it is not one.
+    """
+
+    projects: tuple[str, ...]
+    outside: tuple[tuple[str, str], ...]
+
+
+def repository_references(repo: Path) -> dict[str, ProjectReferences]:
+    """Each C# project under *repo*, plug-in or not, to what it references."""
+    projects = _projects(repo, _walk(repo))
+    return {
+        rel: ProjectReferences(
+            tuple(r for r in p.references if r in projects),
+            (
+                *(
+                    (r, "is not a C# project under --repo")
+                    for r in p.references
+                    if r not in projects
+                ),
+                *((r, "names a path only a build resolves") for r in p.unread_references),
+            ),
+        )
+        for rel, p in projects.items()
+    }
+
+
+def reached_projects(references: Mapping[str, ProjectReferences], project: str) -> list[str]:
+    """The projects *project* references, directly or through another, itself left out."""
+    found: list[str] = []
+    todo = [project]
+    while todo:
+        at = references.get(todo.pop())
+        for ref in at.projects if at else ():
+            if ref != project and ref not in found:
+                found.append(ref)
+                todo.append(ref)
+    return found
+
+
+def _scan(root: Path) -> _Repo:
+    """Scan the checkout at *root* for its files, projects and C# type declarations."""
+    paths = list(_walk(root))
+    repo = _Repo(projects=_projects(root, paths))
     by_folder: dict[str, list[str]] = {}
     for rel in repo.projects:
         by_folder.setdefault(posixpath.dirname(rel), []).append(rel)

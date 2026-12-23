@@ -139,13 +139,24 @@ keyed by the assembly, one per work package, `rule` and `transform` both
 `.patched.csproj` by copying it over the project, or apply the diff, which keeps the
 project's CRLF endings and BOM.
 
-- `patched` entries with `manual-review` lines: a `Microsoft.Xrm.Client` or
-  `Microsoft.Xrm.Sdk.Workflow` reference (the `Microsoft.CrmSdk.CoreAssemblies` package
-  carries neither) or an ILMerge step stays as written.
+A library project those projects reference gets one entry of its own, `kind` `project` and
+keyed by its path. Apply it together with the projects in its `used_by`, which lists every
+project that references it: one that is not a plug-in (a console tool) has no patch, so
+check that it still builds against the library's new framework.
+
+- `notes` say what the retarget decided: a `Microsoft.Xrm.Client` reference removed because
+  no compiled file names the namespace and no referenced project uses it (restore it if the
+  code loads the assembly by reflection, or a build fails with `CS0012` on it), and that `net462` is the supported floor while Microsoft advises 4.8.
+- `patched` entries with `manual-review` lines: a `Microsoft.Xrm.Client` reference in use, or
+  whose use could not be ruled out (the reason names the file or the cause), an ILMerge
+  step, or a reference to a project outside `--repo` or whose path only a build resolves. Each
+  stays as written.
 - A whole-file `manual-review` entry with no patch: the project is not a class library,
   is already SDK-style, or is unreadable.
 - The build stays outside convert. A Linux host with the .NET SDK is enough (a pilot
-  built 9 of 9 converted projects that way).
+  built 9 of 9 converted projects that way). Add no
+  `Microsoft.NETFramework.ReferenceAssemblies` line: the SDK adds that package itself. If a
+  build fails with `MSB3644`, the restore feed does not serve it: fix the feed, not the project.
 
 ## Checking the repository carries the patches (`crm inventory check-applied`)
 

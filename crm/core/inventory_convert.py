@@ -19,7 +19,8 @@ and writes, under *out* only, per work package:
   cannot support the OData v2 rewrite (`check_target`),
 - with a source map and the repository, ``<project>.diff`` and ``<project>.patched.csproj``
   for each plug-in assembly the map matches to one project: the SDK-style retarget
-  (`inventory_csproj`), its ledger entry keyed by the assembly and held in its work packages.
+  (`inventory_csproj`), its ledger entry keyed by the assembly and held in its work packages;
+  and the same once for each library project those projects reference, keyed by its path.
 
 The emit gate writes a patch only if the patched code parses with no more error
 nodes than the original and re-running the rule's detection finds exactly the
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import html
 import json
 import re
 import unicodedata
@@ -41,6 +43,7 @@ from dataclasses import asdict, dataclass, field
 from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
+from urllib.parse import unquote
 from xml.etree.ElementTree import ParseError
 
 from crm.core.code_parse import error_count, parse
@@ -70,7 +73,8 @@ from crm.core.inventory_assess import (
     read_verified,
     ribbon_actions,
 )
-from crm.core.inventory_csproj import plan_csproj
+from crm.core.inventory_compiled import RepositoryFiles, assembly_use, repository_files
+from crm.core.inventory_csproj import XRM_CLIENT, line_of, plan_csproj
 from crm.core.inventory_form_handlers import (
     HandlerTag,
     form_handler_names,
@@ -118,7 +122,14 @@ from crm.core.inventory_ribbon import (
     ribbon_function_names,
     unproven_rules,
 )
-from crm.core.inventory_source_map import mapped_projects, read_source_map, require_inventory
+from crm.core.inventory_source_map import (
+    ProjectReferences,
+    mapped_projects,
+    reached_projects,
+    read_source_map,
+    repository_references,
+    require_inventory,
+)
 from crm.core.inventory_transforms import (
     ADAPTER_TRANSFORM,
     HANDLER_TRANSFORM,
@@ -264,9 +275,11 @@ class Entry:
     ledger, not written on the entry itself.
     """
     notes: tuple[str, ...] = ()
-    """What to know of the calls read, such as a replacement that is itself deprecated; written
-    only when there is one.
+    """What to know of the calls read, such as a replacement that is itself deprecated, or of a
+    project's retarget, such as a reference removed; written only when there is one.
     """
+    used_by: tuple[str, ...] = ()
+    """The C# projects of the repository that reference this one, written only when one does."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -284,6 +297,7 @@ class Entry:
             "manual_review": [m.to_dict() for m in self.manual_review],
             **(self.web_resource or {}),
             **({"notes": list(self.notes)} if self.notes else {}),
+            **({"used_by": list(self.used_by)} if self.used_by else {}),
         }
 
 
@@ -970,7 +984,8 @@ def convert(
     """Plan, gate and write the conversion of every component carrying a transformable finding.
 
     With *repo*, the application repository the source map was made from, each plug-in
-    assembly the map matches to one project also gets the SDK-style retarget of that project.
+    assembly the map matches to one project also gets the SDK-style retarget of that project,
+    and so does, once, each library project it references, directly or through another.
     *adapter_resource* is the web resource name the OData v2 adapter will have in the target org
     (``{package}`` expands to the work package id): a form listing a rewritten library gets the
     adapter listed ahead of it, and without the name it is a manual-review entry.
@@ -1644,8 +1659,7 @@ def convert(
             if e.package == pkg and e.transform == ODATA_TRANSFORM and e.status == "patched":
                 e.files["adapter"] = f"{pkg}/{ADAPTER_NAME}"
     if repo is not None:
-        for key, rel in sorted(projects.items()):
-            entries.extend(_project_entries(out, repo, key, rel, held))
+        entries.extend(_retargets(out, repo, projects, held))
     entries.sort(key=lambda e: (e.package, e.kind, e.key))
     residual = _residual_sites(inventory_dir, findings, rules, records, held, converted)
     warnings = check_target(target, tables) if target is not None else None
@@ -1710,14 +1724,51 @@ def _residual_sites(
     return tuple(rows)
 
 
-def _project_entries(
-    out: Path, repo: Path, key: str, rel: str, held: Mapping[str, list[str]]
+def _retargets(
+    out: Path, repo: Path, projects: Mapping[str, str], held: Mapping[str, list[str]]
 ) -> list[Entry]:
-    """One ledger entry per work package holding assembly *key*, from its project *rel*."""
-    entries = [
-        Entry(pkg, "plugin_assembly", key, CSPROJ_TRANSFORM, CSPROJ_TRANSFORM, "manual-review")
-        for pkg in held.get(f"plugin_assembly:{key}", [UNPACKAGED])
-    ]
+    """The entries of each assembly's project in *projects*, and one entry per library project they
+    reference, directly or through another library.
+
+    `packages` groups the assemblies that share a library, so a library has one work package; with
+    a packages folder made otherwise it can have several, and is then `UNPACKAGED`.
+    """
+    references = repository_references(repo)
+    files = repository_files(repo)
+    libraries: dict[str, set[str]] = {}
+    planned: list[tuple[str, str, str, list[str]]] = []
+    for key, rel in sorted(projects.items()):
+        packages = held.get(f"plugin_assembly:{key}", [UNPACKAGED])
+        planned.append(("plugin_assembly", key, rel, packages))
+        for ref in reached_projects(references, rel):
+            libraries.setdefault(ref, set()).update(packages)
+    for rel in sorted(libraries.keys() - set(projects.values())):
+        found = sorted(libraries[rel])
+        planned.append(("project", rel, rel, found if len(found) == 1 else [UNPACKAGED]))
+    entries: list[Entry] = []
+    for kind, key, rel, packages in planned:
+        rows = [
+            Entry(pkg, kind, key, CSPROJ_TRANSFORM, CSPROJ_TRANSFORM, "manual-review")
+            for pkg in packages
+        ]
+        for row in rows:
+            row.used_by = tuple(sorted(p for p, refs in references.items() if rel in refs.projects))
+        _plan_project(rows, out, repo, rel, files, references)
+        entries.extend(rows)
+    return entries
+
+
+def _plan_project(
+    entries: list[Entry],
+    out: Path,
+    repo: Path,
+    rel: str,
+    files: RepositoryFiles,
+    references: Mapping[str, ProjectReferences],
+) -> None:
+    """Fill *entries*, one per work package, from the plan of the project *rel*. *files* and
+    *references* are the repository's `repository_files` and `repository_references`.
+    """
     try:
         raw = (repo / rel).read_bytes()
         source = normalize_text(raw)
@@ -1726,21 +1777,38 @@ def _project_entries(
         reason = f"project unreadable: {getattr(exc, 'strerror', None) or exc}"
         for entry in entries:
             entry.manual_review = [ManualReview(rel, None, CSPROJ_TRANSFORM, reason)]
-        return entries
-    plan = plan_csproj(text)
-    review = [ManualReview(rel, r.line, CSPROJ_TRANSFORM, r.reason) for r in plan.review]
+        return
+    use = (
+        assembly_use(repo, files, references, rel, XRM_CLIENT)
+        if XRM_CLIENT.lower() in text.lower()
+        else None
+    )
+    plan = plan_csproj(text, use)
+    decoded = "\n".join(
+        " ".join(unquote(html.unescape(line)).splitlines()) for line in text.splitlines()
+    )
+    outside = references[rel].outside if rel in references else ()
+    review = [ManualReview(rel, r.line, CSPROJ_TRANSFORM, r.reason) for r in plan.review] + [
+        ManualReview(
+            rel,
+            line_of(decoded, re.split(r"[\\/]", unquote(ref))[-1]),
+            CSPROJ_TRANSFORM,
+            f"references the project {ref}, which {why}: it is not retargeted",
+        )
+        for ref, why in outside
+    ]
     if plan.patched is None:
         for entry in entries:
             entry.manual_review = list(review)
-        return entries
+        return
     patched = plan.patched.encode("utf-8")
     for entry in entries:
         entry.manual_review = list(review)
+        entry.notes = plan.notes
         entry.status, entry.edits = "patched", 1
         entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(patched)
         entry.repo_path = rel
         entry.files = _write_project(out, entry.package, rel, source, patched, text_form(raw))
-    return entries
 
 
 def _write_project(

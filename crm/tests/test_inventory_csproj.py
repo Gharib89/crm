@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from crm.core.inventory_csproj import CORE_ASSEMBLIES_VERSION, plan_csproj
+from crm.core.inventory_csproj import SDK_PACKAGE_VERSION, detect_csproj, plan_csproj
 
 OLD_STYLE = """﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -108,7 +108,7 @@ def test_sdk_hintpath_references_become_core_assemblies_package() -> None:
     (package,) = root.iter("PackageReference")
     assert package.attrib == {
         "Include": "Microsoft.CrmSdk.CoreAssemblies",
-        "Version": CORE_ASSEMBLIES_VERSION,
+        "Version": SDK_PACKAGE_VERSION,
     }
     assert plan.patched is not None and "HintPath" not in plan.patched
 
@@ -174,16 +174,19 @@ def test_xrm_client_reference_is_manual_review_and_kept() -> None:
     assert "Microsoft.Xrm.Client, Version=5.0.0.0" in _refs(root)
 
 
-def test_workflow_reference_is_manual_review_and_kept() -> None:
+def test_workflow_reference_becomes_the_workflow_package() -> None:
     text = OLD_STYLE.replace(
         '<Reference Include="System" />',
         '<Reference Include="Microsoft.Xrm.Sdk.Workflow, Version=5.0.0.0" />\n'
         '    <Reference Include="System" />',
     )
     plan, root = _plan(text)
-    (item,) = plan.review
-    assert "Microsoft.Xrm.Sdk.Workflow" in item.reason
-    assert "Microsoft.Xrm.Sdk.Workflow, Version=5.0.0.0" in _refs(root)
+    assert plan.review == ()
+    assert _refs(root) == ["System", "System.Runtime.Serialization"]
+    assert [p.attrib for p in root.iter("PackageReference")] == [
+        {"Include": "Microsoft.CrmSdk.CoreAssemblies", "Version": SDK_PACKAGE_VERSION},
+        {"Include": "Microsoft.CrmSdk.Workflow", "Version": SDK_PACKAGE_VERSION},
+    ]
 
 
 def test_ilmerge_is_manual_review_and_the_merge_step_is_kept() -> None:
@@ -281,3 +284,22 @@ def test_a_conditional_or_repeated_framework_declaration_is_a_whole_file_review(
     plan = plan_csproj(text)
     assert plan.patched is None
     assert "TargetFrameworkVersion" in plan.review[0].reason and plan.review[0].line is None
+
+
+@pytest.mark.parametrize(
+    "sdk", ['<Sdk Name="Contoso.Sdk" />', '<Import Project="Sdk.props" Sdk="Contoso.Sdk" />']
+)
+@pytest.mark.parametrize(
+    ("targets", "old_style"),
+    [("", False), ('<Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />', True)],
+)
+def test_a_named_sdk_marks_an_sdk_style_project_unless_the_old_targets_are_imported(
+    targets: str, old_style: bool, sdk: str
+) -> None:
+    """An old-style project can add an SDK beside its own build targets."""
+    text = (
+        f"<Project>{sdk}<PropertyGroup><TargetFrameworkVersion>v4.0"
+        f"</TargetFrameworkVersion></PropertyGroup>{targets}</Project>"
+    )
+    assert (plan_csproj(text).patched is not None) is old_style
+    assert detect_csproj(text).below_floor is old_style
