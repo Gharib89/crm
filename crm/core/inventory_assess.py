@@ -40,6 +40,7 @@ from crm.core.inventory import (
     canonical_json,
     normalize_text,
     parse_manifest,
+    require_outside,
 )
 from crm.core.inventory_assembly import read_assembly
 from crm.core.inventory_checker import (
@@ -1762,8 +1763,8 @@ def assess(
     """
     if target not in TARGETS:
         raise InventoryError(f"target {target!r} is not one of {TARGETS}")
-    if out is not None and out.resolve().is_relative_to(folder.resolve()):
-        raise InventoryError(f"--out {out} lies inside the inventory folder: pass another path")
+    if out is not None:
+        require_outside(out, folder)
     if (repo is None) != (source_map is None):
         raise InventoryError(
             "--source-map and --repo go together: the map names each project's path"

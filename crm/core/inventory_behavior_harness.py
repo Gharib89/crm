@@ -26,7 +26,7 @@ const vm = require("vm");
 const { spawn } = require("child_process");
 
 const CALL_MS = 1000, RETRY_MS = 10000, SCRIPT_MS = 180000;
-const MAX_EFFECTS = 1000, MAX_LATER = 100, MAX_STUBS = 40, MAX_DEPTH = 8, MAX_LITERALS = 8, MAX_HANGS = 2, MAX_STATE = 5000;
+const MAX_EFFECTS = 1000, MAX_LATER = 100, MAX_STUBS = 40, MAX_DEPTH = 8, MAX_LITERALS = 8, MAX_HANGS = 2;
 const INPUTS = [
   { name: "text", kind: "text", formType: 2 },
   { name: "lookup", kind: "lookup", formType: 2 },
@@ -504,7 +504,10 @@ function standIn(set, limits) {
   const quiet = () => {};
   const listen = (type, fn) => { record("page", "listens to " + type, []); if (/^(on)?(load|DOMContentLoaded)$/.test(type)) later(fn, [{ type }]); };
   const cancel = (id) => { const i = queue.findIndex((t) => t.id === id); if (i >= 0) queue.splice(i, 1); };
-  const timer = (fn, ms, ...args) => later(fn, args, ms);
+  const timer = (fn, ms, ...args) => {
+    if (typeof fn === "string") record("call", "timer code", [fn]);
+    return later(fn, args, ms);
+  };
   const known = {
     Xrm, XMLHttpRequest, Date: FixedDate, GetGlobalContext: () => context,
     window: global, self: global, parent: global, top: global, frames: global, opener: null,
@@ -534,16 +537,39 @@ function standIn(set, limits) {
   for (const name of Object.keys(known)) define(name, known[name]);
   Object.defineProperty(global, "location", { get: () => place, set(v) { place.href = v; }, configurable: true, enumerable: false });
   const own = (value, k) => { const d = Object.getOwnPropertyDescriptor(value, k); return d && "value" in d ? d.value : undefined; };
+  let result;
+  Object.defineProperty(global, "returnValue", { get: () => result, set(v) { result = v; record("page", "returnValue", [v]); }, configurable: true, enumerable: false });
   const before = new Map(Object.getOwnPropertyNames(global).map((name) => [name, own(global, name)]));
   const native = new Set();
   for (const v of before.values()) if (typeof v === "function" && !labels.has(v) && v.prototype) native.add(v.prototype);
-  native.add(FixedDate.prototype);
+  native.add(FixedDate.prototype).add(Object.getPrototypeOf(function* () {}).prototype);
+  /* What the engine's own classes and the Xrm stand-in hold, to find what a script adds to them. */
+  const stock = [];
+  const hold = (keys, value) => stock.push({ keys, value, held: new Map(Object.getOwnPropertyNames(value).map((k) => [k, own(value, k)])) });
+  for (const [name, value] of before) {
+    if (typeof value !== "function" || labels.has(value) || name === "XMLHttpRequest") continue;
+    hold([name], value);
+    if (value.prototype) hold([name, "prototype"], value.prototype);
+  }
+  hold(["Xrm"], Xrm);
+  for (const name of Object.keys(Xrm)) if (typeof Xrm[name] === "object") hold(["Xrm", name], Xrm[name]);
   /* The globals the script made or replaced, and its top-level lexical names. */
   function made(lexical) {
     const found = Object.keys(lexical).map((name) => [name, lexical[name]]);
     for (const name of Object.getOwnPropertyNames(global)) {
       const value = own(global, name);
       if (name !== "__crm_step" && (!before.has(name) || before.get(name) !== value)) found.push([name, value]);
+    }
+    return found.map(([name, value]) => [[name], value]);
+  }
+  function extended() {
+    const found = [];
+    for (const { keys, value, held } of stock) {
+      if (own(global, keys[0]) !== before.get(keys[0])) continue;
+      for (const k of Object.getOwnPropertyNames(value)) {
+        const now = own(value, k);
+        if (!held.has(k) || held.get(k) !== now) found.push([keys.concat([k]), now]);
+      }
     }
     return found;
   }
@@ -573,24 +599,6 @@ function standIn(set, limits) {
     stub: (name) => define(name, stub(name)),
     begin() { effects.length = 0; queue.length = 0; more = 0; digest = 0; },
     trace: () => stringify(more ? effects.concat([{ kind: "more", what: more + " further effects", args: [digest] }]) : effects),
-    /* Every plain value the script's own globals hold, by path. */
-    state(lexical) {
-      const held = {}, seen = new Set();
-      let left = limits.state;
-      const visit = (at, value, depth) => {
-        if (left <= 0 || typeof value === "function") return;
-        if (value !== null && typeof value === "object" && !(value instanceof RealDate)) {
-          if (labels.has(value) || seen.has(value) || depth >= limits.depth) return;
-          seen.add(value);
-          for (const k of Object.keys(value)) visit(at + "." + k, own(value, k), depth + 1);
-          return;
-        }
-        left -= 1;
-        held[at] = describe(value, []);
-      };
-      for (const [name, value] of made(lexical)) visit(name, value, 0);
-      return stringify(held);
-    },
     describe: (v) => stringify(describe(v, [])),
     failed: threw,
     pending: () => queue.length,
@@ -613,7 +621,7 @@ function standIn(set, limits) {
           visit(keys.concat([k]), own(at, k), depth + 1);
         }
       };
-      for (const [name, value] of made(lexical)) visit([name], value, 0);
+      for (const [keys, value] of made(lexical).concat(extended())) visit(keys, value, keys.length - 1);
       return stringify(found);
     },
     call(keys, lexical, plan) {
@@ -645,7 +653,7 @@ function parameters(source) {
    the original's values by position, as a caller passes them. */
 function plan(names, original) {
   if (!original) return names.map((name, i) => ({ name, first: i === 0, given: true }));
-  const context = /context|ctx|primarycontrol/i;
+  const context = /exec|context|ctx|primarycontrol/i;
   let added = names.length - original.length, at = 0;
   return names.map((name) => {
     const old = original[at];
@@ -680,7 +688,7 @@ class Side {
   /* Load the script in a new context, then call one function when *keys* names it. */
   async run(set, stubs, keys, original, ms) {
     const context = vm.createContext({}, { microtaskMode: "afterEvaluate" });
-    const api = vm.runInContext("(" + standIn.toString() + ")", context)(set, { effects: MAX_EFFECTS, depth: MAX_DEPTH, state: MAX_STATE });
+    const api = vm.runInContext("(" + standIn.toString() + ")", context)(set, { effects: MAX_EFFECTS, depth: MAX_DEPTH });
     stubs.forEach(api.stub);
     const global = vm.runInContext("globalThis", context);
     let late = false, cut = false;
@@ -705,7 +713,7 @@ class Side {
       try { lexical[name] = vm.runInContext(name, context); } catch (e) { /* its declaration never ran */ }
     }
     const names = JSON.parse(api.walk(lexical));
-    let params = null, text = "", state = null;
+    let params = null, text = "";
     if (keys && !late) {
       const missing = !names.some((n) => same(n, keys));
       if (missing) return { missing, late, names, effects: [], params };
@@ -714,12 +722,10 @@ class Side {
       params = parameters(text);
       const given = plan(params, original);
       api.begin();
-      const was = JSON.parse(api.state(lexical));
       inside(() => api.call(keys, lexical, given));
       await drain();
-      state = { was, now: JSON.parse(api.state(lexical)) };
     }
-    return { late, cut, names, params, text, state, effects: JSON.parse(api.trace()) };
+    return { late, cut, names, params, text, effects: JSON.parse(api.trace()) };
   }
 }
 
@@ -731,18 +737,7 @@ const plain = (effect) => {
   return JSON.stringify(rest).replace(/(?:[\w$.()\[\]])+ is not (a function|a constructor|iterable)/g, "<expression> is not $1");
 };
 const opaque = (v) => v !== null && typeof v === "object" && (v.$ === "function" || v.$ === "undefined" || Object.values(v).some(opaque));
-const PAGE_RESULTS = ["returnValue", "name", "status"];
-/* What a call left changed in the script's globals, as effects. A global only the edited
-   version has is no difference, unless the page reads it. */
-function changes(run, original) {
-  if (!run.state) return [];
-  const root = (at) => at.split(".")[0];
-  const known = new Set([...Object.keys(original.state.was), ...Object.keys(original.state.now)].map(root).concat(PAGE_RESULTS));
-  const { was, now } = run.state;
-  const paths = [...new Set([...Object.keys(was), ...Object.keys(now)])].sort();
-  return paths.filter((at) => known.has(root(at)) && JSON.stringify(was[at]) !== JSON.stringify(now[at]))
-    .map((at) => ({ kind: "state", what: at, args: [at in now ? now[at] : { $: "undefined" }] }));
-}
+const holdsFunction = (v) => v !== null && typeof v === "object" && (v.$ === "function" || Object.values(v).some(holdsFunction));
 /* An effect that proves the function did something: not a throw, and not an unreadable result. */
 const proves = (e) => e.kind !== "throw" && !(e.kind === "return" && opaque(e.args[0]));
 
@@ -791,9 +786,6 @@ async function compare(original, edited, keys, known) {
       inputs.push(...literals(b.text || "", inputs));
     }
     for (const found of a.names) if (!names.some((m) => same(m, found))) names.push(found);
-    const states = [changes(a, a), b.missing ? [] : changes(b, a)];
-    a.effects.push(...states[0]);
-    b.effects.push(...states[1]);
     const run = { inputs: set.name, original: a.effects, edited: b.effects };
     runs.push(run);
     let differs = null;
@@ -801,8 +793,10 @@ async function compare(original, edited, keys, known) {
     else if (a.late !== b.late) {
       const word = (side) => (side.late ? "did not finish in " + RETRY_MS / 1000 + " s" : "finished");
       differs = { original: word(a), edited: word(b) };
-    } else if (!a.late) {
-      const longest = Math.max(a.effects.length, b.effects.length);
+    } else {
+      /* Two runs that hang are cut at different points, so only what both recorded is compared. */
+      const kept = (side) => side.effects.filter((e) => e.kind !== "more").length;
+      const longest = a.late ? Math.min(kept(a), kept(b)) : Math.max(a.effects.length, b.effects.length);
       for (let i = 0; i < longest && !differs; i++) {
         const x = a.effects[i] || null, y = b.effects[i] || null;
         if (!x || !y || plain(x) !== plain(y)) differs = { index: i, original: x, edited: y };
@@ -815,18 +809,20 @@ async function compare(original, edited, keys, known) {
       stops.push("did not finish in " + CALL_MS / 1000 + " s");
       hangs += 1;
       if (hangs < MAX_HANGS) continue;
-      if (n + 1 < inputs.length) stops.push("then " + (inputs.length - n - 1) + " input sets were not tried");
+      if (n + 1 < inputs.length) stops.unshift((inputs.length - n - 1) + " input sets were not tried");
       break;
     }
+    if (a.effects.some((e) => e.kind === "return" && holdsFunction(e.args[0]))) stops.push("a returned function was not called");
     if (a.cut || b.cut) stops.push("more than " + MAX_LATER + " delayed calls, the rest were not run");
     else if (threw) stops.push(("threw " + threw.what + ": " + (threw.message || JSON.stringify(threw.args[0]))).trim());
   }
   if (row.first_difference) row.state = "different";
   else if (row.effects) row.state = "equal";
-  if (row.state === "not_exercised") row.reason = stops[0] || "no effect recorded";
+  if (row.state === "not_exercised") row.reason = stops.find((s) => !/not tried$/.test(s)) || "no effect recorded";
   else if (stops.length) {
     const count = (why) => stops.filter((s) => s === why).length;
-    row.stopped = [...new Set(stops)].slice(0, 3).map((why) => (why.startsWith("then ") ? why : why + " (" + count(why) + " of " + inputs.length + " input sets)")).join("; ");
+    const reasons = [...new Set(stops)].map((why) => (/not tried$/.test(why) ? why : why + " (" + count(why) + " of " + inputs.length + " input sets)"));
+    row.stopped = reasons.slice(0, 3).concat(reasons.length > 3 ? [(reasons.length - 3) + " more reasons"] : []).join("; ");
   }
   if (stubs.length) row.stubbed = stubs;
   return { row, runs, names, stubs };

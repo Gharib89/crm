@@ -51,6 +51,7 @@ STATES = ("equal", "different", "not_exercised")
 NOTE = (
     "equal proves no change in behaviour for the inputs that were tried, not that a conversion"
     " is complete: a leftover Xrm.Page site reads equal. `crm inventory assess` finds those."
+    " A value left in a script's own variables is not compared."
 )
 _SIDES = ("original", "edited")
 _V2 = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
@@ -92,7 +93,7 @@ class BehaviorReport:
         return self.counts["different"] == 0
 
     def warning(self) -> str | None:
-        """What to say on stderr when the run compared no effect at all."""
+        """What to say on stderr when part of the run, or all of it, compared nothing."""
         if self.node is None:
             return (
                 "Node.js is not on PATH, so nothing was compared. The harness is written;"
@@ -100,6 +101,8 @@ class BehaviorReport:
             )
         if self.counts["equal"] + self.counts["different"] == 0:
             return "no function had an effect to compare: this run proves nothing"
+        if stopped := sum(s["status"] == "not_run" for s in self.scripts):
+            return f"{stopped} of {len(self.scripts)} scripts did not run: see each one's reason"
         return None
 
     def table(self) -> tuple[list[list[str]], dict[str, str]]:

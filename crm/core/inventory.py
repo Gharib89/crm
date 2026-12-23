@@ -440,7 +440,7 @@ def require_outside(out: Path, source: Path) -> None:
     """
     target, root = out.resolve(), source.resolve()
     if target == root or root in target.parents:
-        raise InventoryError(f"--out {out} is inside {source}; name a folder outside it")
+        raise InventoryError(f"--out {out} is inside {source}; pass a path outside it")
 
 
 def require_new_folder(out: Path) -> None:

@@ -137,9 +137,9 @@ out a script that was not compared, then each function's `state`:
   there. An older Node.js on this machine fails the command (exit 1) instead.
 - `different`: explain its `first_difference` before the edit goes further.
 - `equal`: holds for the inputs tried, so read `share_run` for how much of the script they
-  reached, and `stopped` for the input sets where the call threw or hung before its end. It
-  does not show that the script works on a form; `assess` finds the legacy calls
-  still in it.
+  reached, and `stopped` for the input sets where the call did not run to its end. A value
+  left in the script's own variables is not compared: read an edit to one by hand. It does
+  not show that the script works on a form; `assess` finds the legacy calls still in it.
 - `not_exercised`: report it as unproven, with its `reason`.
 - An added context parameter gets the context wherever it stands: check the form or ribbon
   registration passes it.

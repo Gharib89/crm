@@ -201,8 +201,16 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
     ("original", "edited"),
     [
         (_f('window.returnValue = "ok"; close();'), _f('window.returnValue = "no"; close();')),
-        ("var S = {}; " + _f("S.on = 1; alert(1);"), "var S = {}; " + _f("S.on = 2; alert(1);")),
-        ("var S = {}; " + _f("S.on = 1; alert(1);"), "var S = {}; " + _f("alert(1);")),
+        ("String.prototype.pad = function () { alert(1); };",) * 2,
+        ("String.format = function () { alert(1); };",) * 2,
+        ("Xrm.My = { go: function () { alert(1); } };",) * 2,
+        ("Xrm.Page.go = function () { alert(1); };",) * 2,
+        (_f("setTimeout('go(1)', 5);"),) * 2,
+        (_f("alert(1); while (true) {}"),) * 2,
+        (
+            "if (Xrm.Page.ui.getFormType() === 2) { g = function () { alert(1); }; }",
+            "function g() { alert(1); }",
+        ),
         (
             _f('for (var i = 0; i < 1000; i++) alert(i); alert("a");'),
             _f('for (var i = 0; i < 1000; i++) alert(i); alert("b");'),
@@ -241,7 +249,14 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
         (_f(FETCH), _f(FETCH.replace("alert(1)", "alert(2)"))),
     ],
     ids=[
-        *("dialog-result", "state", "state-dropped", "past-the-cap", "after-a-hang"),
+        *("dialog-result", "string-prototype", "string-static", "xrm-member", "page-member"),
+        *(
+            "timer-code",
+            "before-a-hang",
+            "function-missing-in-one-input",
+            "past-the-cap",
+            "after-a-hang",
+        ),
         *("prototype", "class", "static", "deep-namespace", "window-name", "swapped-parameters"),
         *("literal-of-the-edit", "set", "grid", "collections", "location", "element-number"),
         *("request-settings", "removed-handler", "callback-throws", "no-rejection-handler"),
@@ -265,6 +280,10 @@ def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
             "function f(executionContext, b) { alert(b); }",
         ),
         (
+            "function f(id) { alert(id); }",
+            "function f(exec, id) { alert(id); }",
+        ),
+        (
             "function f(econtext, a) { alert(a); }",
             "function f(executionContext, b, formContext) { alert(b); }",
         ),
@@ -274,7 +293,7 @@ def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
             " formContext = executionContext.getFormContext(); formContext.ui.close(); }",
         ),
     ],
-    ids=["no-rejection-handler", "key-order", "renamed", "renamed-context", "kept-context"],
+    ids=["no-rejection-handler", "key-order", "renamed", "exec", "renamed-context", "kept-context"],
 )
 def test_an_edit_that_changes_no_effect_reads_equal(tmp_path, original, edited):
     res = _run(tmp_path, original, edited)
@@ -294,6 +313,18 @@ def test_a_timer_left_from_loading_is_not_an_effect_of_a_function(tmp_path):
 def test_a_result_that_holds_only_functions_proves_nothing(tmp_path):
     source = _f("return { go: function () { alert(1); } };")
     assert _functions(_run(tmp_path, source, source))["f"]["state"] == "not_exercised"
+    beside = source.replace("return", "alert(0); return")
+    (tmp_path / "beside").mkdir()
+    row = _functions(_run(tmp_path / "beside", beside, beside))["f"]
+    assert row["state"] == "equal" and "returned function was not called" in row["stopped"]
+
+
+@needs_node
+def test_a_change_in_the_scripts_own_variables_is_named_as_not_compared(tmp_path):
+    source = "var S = {}; " + _f("S.on = 1; alert(0);")
+    res = _run(tmp_path, source, source.replace("1", "2"))
+    assert _functions(res)["f"]["state"] == "equal"
+    assert "own variables is not compared" in json.loads(res.stdout)["data"]["note"]
 
 
 @needs_node
@@ -463,6 +494,27 @@ def _compare(run: dict, out: Path, convert_out: Path | None = None):
     return CliRunner().invoke(cli, args)
 
 
+def _compare_by_hand(root: Path, scripts: list[tuple[str, str, str]], code: int = 3):
+    """Compare the (name, original, edited) web resources of a ledger written here."""
+    folder, out = root / "inv", root / "convert"
+    folder.mkdir()
+    out.mkdir()
+    records = [_record(name, before, folder, code=code) for name, before, _ in scripts]
+    _write(folder, "crm2011", records, ("web_resource",))
+    entries = []
+    for n, (record, (_, before, after)) in enumerate(zip(records, scripts, strict=True)):
+        (out / f"{n}.txt").write_bytes(after.encode())
+        entry = {"kind": "web_resource", "key": record.key, "status": "patched"}
+        entry |= {"files": {"patched": f"{n}.txt"}}
+        entry |= {"original_sha256": hashlib.sha256(before.encode()).hexdigest()}
+        entry |= {"patched_sha256": hashlib.sha256(after.encode()).hexdigest()}
+        entries.append(entry)
+    manifest = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    ledger = {"schema_version": 1, "inventory": {"manifest_sha256": manifest}, "entries": entries}
+    (out / "ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+    return _compare({"folder": folder, "out": out}, root / "out")
+
+
 @needs_node
 def test_every_script_a_convert_output_patched_is_compared(converted, tmp_path):
     res = _compare(converted, tmp_path / "out")
@@ -472,6 +524,13 @@ def test_every_script_a_convert_output_patched_is_compared(converted, tmp_path):
     assert scripts[ODATA]["status"] == "not_covered"
     for name in (PLAIN, CRLF):
         assert [(f["name"], f["state"]) for f in scripts[name]["functions"]] == [("g", "equal")]
+
+
+@needs_node
+def test_a_script_that_did_not_run_beside_others_is_warned_about(tmp_path):
+    good, bad = _f("alert(1);"), "function f( {"
+    res = _compare_by_hand(tmp_path, [("new_/a.js", good, good), ("new_/b.js", bad, bad)])
+    assert res.exit_code == 0 and "1 of 2 scripts did not run" in res.stderr
 
 
 def test_a_changed_patched_file_is_refused(converted, tmp_path):
@@ -502,26 +561,8 @@ def test_an_output_folder_inside_an_input_is_refused(converted):
 
 
 def test_an_html_page_is_not_covered(tmp_path):
-    folder = tmp_path / "inv"
-    folder.mkdir()
-    before = "<script>Xrm.Page.context.getUserId()</script>"
-    after = "<script>1</script>"
-    record = _record("new_/p.htm", before, folder, code=1, ext="htm")
-    _write(folder, "crm2011", [record], ("web_resource",))
-    out = tmp_path / "convert"
-    out.mkdir()
-    (out / "p.htm").write_text(after, encoding="utf-8")
-
-    def sha(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
-
-    entry = {"kind": "web_resource", "key": record.key, "status": "patched"}
-    entry |= {"files": {"patched": "p.htm"}, "original_sha256": sha(before.encode())}
-    entry |= {"patched_sha256": sha(after.encode())}
-    manifest = sha((folder / "manifest.json").read_bytes())
-    ledger = {"schema_version": 1, "inventory": {"manifest_sha256": manifest}, "entries": [entry]}
-    (out / "ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
-    res = _compare({"folder": folder, "out": out}, tmp_path / "out")
+    page = "<script>Xrm.Page.context.getUserId()</script>"
+    res = _compare_by_hand(tmp_path, [("new_/p.htm", page, "<script>1</script>")], code=1)
     script = _script(res)
     assert script["status"] == "not_covered" and "HTML page" in script["reason"]
 

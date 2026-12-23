@@ -1520,11 +1520,10 @@ crm inventory compare-behavior --original ./old/account.js --edited ./new/accoun
 `crm inventory compare-behavior` does a **side-by-side run**: it loads the original script and
 the edited one with a recording stand-in for `Xrm`, the form, `XMLHttpRequest` and the page,
 calls every function reachable from the page's global scope (namespaces, classes and prototypes
-included, up to nine names deep) with the same inputs in both, and
-compares what each call did, in order: field writes, saves, dialogs, requests, other recorded
-calls, the values left in the script's own globals and the return value. Use `--convert` for every script convert patched, and
-`--original` with `--edited` for one script you edited by hand. It touches no org and needs
-no profile.
+included, up to nine names deep) with the same inputs in both, and compares what each call did,
+in order: field writes, saves, dialogs, requests, other recorded calls and the return value.
+Use `--convert` for every script convert patched, and `--original` with `--edited` for one
+script you edited by hand. It touches no org and needs no profile.
 
 !!! warning "It runs the scripts' code on your machine"
     The harness runs both scripts in Node.js with your user's rights. Node's `vm` module is
@@ -1549,9 +1548,14 @@ with. A branch none of them reaches is not compared, and `share_run` shows how m
 Top-level code is the row `(load)`. A name another script defines is replaced by a stub that
 records calls, and the function's `stubbed` lists it.
 
+**A value left in the script's own variables is not compared**, such as a flag another function
+reads or a configuration object that loading sets. Each function is called on a fresh load, so
+check an edit to such a value by reading it.
+
 Read `stopped` on an `equal` function: it says in how many input sets the call threw, did not
-return within a second or left more than 100 delayed calls. What came after that point was not
-compared, and after two calls that do not return the remaining input sets are not tried.
+return within a second, left more than 100 delayed calls or returned a function, which the run
+does not call. What came after that point was not compared, and after two calls that do not
+return the remaining input sets are not tried.
 
 A context parameter the edit adds (`executionContext`, `formContext`, `primaryControl`) gets the
 context wherever it stands, and the other parameters get the original's values by position. The
@@ -1578,15 +1582,16 @@ script, `behavior.json` and one file per script under `evidence/`. A
 [verification result](#verify-work-packages) cites an evidence file by `path` and `sha256`:
 copy it into the results file's folder and give its path from there.
 
-**Node.js 18 or later is optional.** Nothing else in `crm` uses it
-([ADR 0039](../adr/0039-node-is-an-optional-external-tool.md)); an older version fails the
-command with exit **1**. Without Node, the folder is still
-written, `ran` is `false`, `command` holds what to run, no function is reported, and a warning
-goes to stderr. Copy the folder to a machine with Node and run `node harness.js` in it: it
-writes the same `behavior.json` and evidence files.
+**Node.js 18 or later is optional.** Nothing else in `crm` uses it ([ADR
+0039](../adr/0039-node-is-an-optional-external-tool.md)); an older version fails the command
+with exit **1**. Without Node, the folder is still written, `ran` is `false`, `command` holds
+what to run, no function is reported, and a warning goes to stderr. Copy the folder to a
+machine with Node and run `node harness.js` in it: it writes the same `behavior.json` and
+evidence files.
 
 Exit **0** when no function reads `different`, also when nothing was compared; **1** when one
-does, or when the run is refused (an input that cannot be read or no longer matches the ledger, a
-convert output that patched no web resource, a used `--out` folder or one inside an input, a
-harness that failed); **2** for a wrong mix of inputs or a path that does not exist. Read each script's `status` and the `counts` with the exit code: a warning on stderr says when no function had an
-effect to compare.
+does, or when the run is refused (an input that cannot be read or no longer matches the ledger,
+a convert output that patched no web resource, a used `--out` folder or one inside an input, a
+harness that failed); **2** for a wrong mix of inputs or a path that does not exist. Read each
+script's `status` and the `counts` with the exit code: a warning on stderr says when no
+function had an effect to compare.

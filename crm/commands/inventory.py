@@ -1080,18 +1080,17 @@ def inventory_compare_behavior_cmd(
 ):
     """Run original and edited scripts side by side and compare what they do: offline.
 
-    Takes INVENTORY with --convert, or --original with --edited. It RUNS THE SCRIPTS' CODE on
-    this machine in Node.js, with no security boundary: run only code you trust. Each script
-    is loaded with a recording stand-in for `Xrm`, the form, `XMLHttpRequest` and the page;
-    no org is touched. Every function reachable from the page's global scope is called with
-    the same inputs in both versions, and its field writes, saves, dialogs, requests, other
-    recorded calls, changes to the script's globals and return value are compared in order. A
-    function reads `equal` (at least one recorded effect, all the same), `different` (with its
-    first differing effect) or `not_exercised` (no effect, with the reason); `stopped` says
-    where a call threw or did not end, since nothing after that point was compared. `equal`
-    proves no change in behaviour for the inputs that were tried, not that a conversion is
-    complete: a leftover `Xrm.Page` site reads `equal`. A script with an OData edit is
-    `not_covered` yet.
+    Takes INVENTORY with --convert, or --original with --edited. It RUNS THE SCRIPTS' CODE on this
+    machine in Node.js, with no security boundary: run only code you trust. Each script is loaded
+    with a recording stand-in for `Xrm`, the form, `XMLHttpRequest` and the page; no org is
+    touched. Every function reachable from the page's global scope is called with the same inputs
+    in both versions, and its field writes, saves, dialogs, requests, other recorded calls and
+    return value are compared in order. A function reads `equal` (at least one recorded effect, all
+    the same), `different` (with its first differing effect) or `not_exercised` (no effect, with
+    the reason); `stopped` says where a call threw or did not end, since nothing after that point
+    was compared. `equal` proves no change in behaviour for the inputs that were tried, not that a
+    conversion is complete: a leftover `Xrm.Page` site reads `equal`, and a value left in a
+    script's own variables is not compared. A script with an OData edit is `not_covered` yet.
 
     --out gets `harness.js`, `cases.json`, the scripts, `behavior.json` and one evidence file
     per script, returned as `evidence` (path relative to --out, and sha256) in the form a
