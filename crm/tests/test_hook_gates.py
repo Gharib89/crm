@@ -130,31 +130,20 @@ class TestGitParts:
             )
 
 
-class TestDocsPath:
-    @pytest.mark.parametrize(
-        "path", ["README.md", "docs/how-to/query.md", "mkdocs.yml", "CLAUDE.md"]
-    )
-    def test_docs_paths(self, path):
-        assert _gate._is_docs_path(path) is True
-
-    @pytest.mark.parametrize("path", ["crm/cli.py", ".claude/settings.json", "setup.py"])
-    def test_non_docs_paths(self, path):
-        assert _gate._is_docs_path(path) is False
-
-
 class TestMainCheckoutCommitGate:
-    def test_non_docs_commit_on_main_blocked(self, crm_repo):
+    def test_code_commit_on_main_blocked(self, crm_repo):
         (crm_repo / "code.py").write_text("x = 1\n", encoding="utf-8")
         _git(crm_repo, "add", "code.py")
         code, err = _run_hook(_GATE_PATH, "git commit -m 'change'", str(crm_repo))
         assert code == 2
         assert "git worktree add ../crm.worktrees/<slug> -b <type>/<topic> main" in err
 
-    def test_docs_only_commit_on_main_allowed(self, crm_repo):
+    def test_docs_only_commit_on_main_blocked(self, crm_repo):
         (crm_repo / "NOTES.md").write_text("notes\n", encoding="utf-8")
         _git(crm_repo, "add", "NOTES.md")
-        code, _ = _run_hook(_GATE_PATH, "git commit -m 'docs'", str(crm_repo))
-        assert code == 0
+        code, err = _run_hook(_GATE_PATH, "git commit -m 'docs'", str(crm_repo))
+        assert code == 2
+        assert "git worktree add ../crm.worktrees/<slug> -b <type>/<topic> main" in err
 
     def test_feature_branch_allowed(self, crm_repo):
         _git(crm_repo, "checkout", "-b", "feat/x")
