@@ -82,6 +82,9 @@ _TEXTS = ("string", "template_string", "property_identifier")
 _TESTS = ("binary_expression", "unary_expression", "parenthesized_expression")
 """What a method stands in where the script only tests that it is there."""
 _ASSIGNS = ("assignment_expression", "augmented_assignment_expression")
+_FUNCTIONS = (
+    "function_declaration", "function_expression", "arrow_function", "method_definition"
+)  # fmt: skip
 _METADATA_SETS = frozenset(
     (
         "EntityDefinitions",
@@ -260,6 +263,11 @@ class _Reader:
     def __post_init__(self) -> None:
         self.nodes = walk(self.root)
         self.scopes = Scopes(self.root)
+        self.named: dict[tuple[str, str], list[Node]] = {}
+        """Each identifier, member, call and function of the script, by its type and name."""
+        for n in self.nodes:
+            if n.type in ("identifier", "call_expression", *_MEMBERS, *_FUNCTIONS):
+                self.named.setdefault(_known_by(n), []).append(n)
 
     def read(self) -> None:
         for node in self.nodes:
@@ -431,10 +439,69 @@ class _Reader:
                 rest = text[slice(m.end(), stop)]
                 if rest.text.strip("/"):
                     self._url(rest)
+                    if last and method is None and self._goes_on(chain, set()):
+                        why = "the script adds text to this address where this check does not look"
+                        self._unchecked(text.line, QUERY, text.shown, None, why)
                 else:
                     why = "the names added to this address are not in a place this check can follow"
                     self._unchecked(text.line, QUERY, text.shown, None, why)
             self.unsettled = ""
+
+    def _goes_on(self, node: Node, seen: set[int]) -> bool:
+        """Whether the script joins more text to that of *node* where no chain was followed."""
+        if node.id in seen:
+            return False
+        seen.add(node.id)
+        whole, joined, picked = _whole(node)
+        return joined or any(self._goes_on(use, seen) for use in self._uses(whole, picked))
+
+    def _uses(self, node: Node, picked: bool) -> list[Node]:
+        """Where the value of *node* comes back, but for the reads `expand` follows.
+
+        It follows no value *picked* from two.
+
+        That is its variable, or by name alone its property, the calls of the function that
+        returns it, and the parameter it is passed as.
+        """
+        home = node.parent
+        if home is None:
+            return []
+        if home.type == "return_statement" or (
+            home.type == "arrow_function" and home.child_by_field_name("body") == node
+        ):
+            while home.type not in _FUNCTIONS and home.parent is not None:
+                home = home.parent
+            return self.named.get(("call", _known_by(home)[1]), [])
+        if home.type == "arguments" and home.parent is not None:
+            at = [a for a in home.named_children if a.type != "comment"].index(node)
+            taken = [
+                p.named_children[at]
+                for n in self.named.get(("function", _known_by(home.parent)[1]), [])
+                if (p := n.child_by_field_name("parameters")) is not None
+                and at < p.named_child_count
+            ]
+            return [use for p in taken for use in self._named(p)]
+        if home.type in (*_ASSIGNS, "variable_declarator", "pair"):
+            held = home.child_by_field_name("value") or home.child_by_field_name("right")
+            into = _holder(home)
+            if held == node and into is not None:
+                return self._named(into, None if picked else node)
+        return []
+
+    def _named(self, into: Node, value: Node | None = None) -> list[Node]:
+        """Each place that names what *into* names, but for the reads followed to *value*."""
+        if into.type != "identifier":
+            return self.named.get(("member", _last_name(into)), [])
+        binding = self.scopes.resolve(into)
+        if binding is None:
+            return []
+        followed = value in self.scopes.values.get(binding, [])
+        return [
+            n
+            for n in self.named.get(("identifier", binding[1]), [])
+            if self.scopes.resolve(n) == binding
+            and not (followed and self.scopes.why_not_at(binding, n) is None)
+        ]
 
     def _url(self, rest: _Text) -> None:
         """Read the path and the query options after ``/api/data/v<n>``."""
@@ -869,6 +936,60 @@ def _passed_through(chain: Node) -> str | None:
     key = _member_of(over)[1]
     method = _raw(key) if key is not None else ""
     return method if chain.type != "array" or method == "join" else None
+
+
+def _whole(node: Node) -> tuple[Node, bool, bool]:
+    """The expression that hands the text of *node* on, whether more text follows it there, and
+    whether the text is one of two the expression picks from.
+    """
+    joined = picked = False
+    while (over := node.parent) is not None:
+        if over.type == "binary_expression":
+            operator = over.child_by_field_name("operator")
+            sign = _raw(operator) if operator is not None else ""
+            if sign not in ("+", "||", "??"):
+                break
+            joined |= sign == "+" and over.child_by_field_name("left") == node
+            picked |= sign != "+"
+        elif over.type == "template_substitution":
+            joined |= over.next_sibling is not None and over.next_sibling.type != "`"
+        elif over.type == "ternary_expression":
+            if over.child_by_field_name("condition") == node:
+                break
+            picked = True
+        elif over.type not in ("parenthesized_expression", "template_string"):
+            break
+        node = over
+    if over is not None and over.type == "augmented_assignment_expression":
+        joined |= over.child_by_field_name("left") == node
+    return node, joined or _passed_through(node) is not None, picked
+
+
+def _last_name(node: Node) -> str:
+    """The name at the end of ``a``, ``a.b``, ``a["b"]`` or an object's key."""
+    if node.type in _MEMBERS:
+        node = _member_of(node)[1] or node
+    return _raw(node).strip("'\"")
+
+
+def _known_by(node: Node) -> tuple[str, str]:
+    """What *node* is and its name: a function's own, or that of what holds it."""
+    if node.type in _FUNCTIONS:
+        named = node.child_by_field_name("name")
+        if named is None and (home := node.parent) is not None:
+            named = _holder(home)
+        return "function", _last_name(named) if named is not None else ""
+    if node.type in _MEMBERS:
+        return "member", _last_name(node)
+    if node.type == "identifier":
+        return "identifier", _raw(node)
+    called = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+    return "call", _last_name(called) if called is not None else ""
+
+
+def _holder(home: Node) -> Node | None:
+    """The variable, property or key that the declaration, assignment or pair *home* sets."""
+    return next(filter(None, map(home.child_by_field_name, ("name", "left", "key"))), None)
 
 
 def _deleted(read: Node) -> Node | None:

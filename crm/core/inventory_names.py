@@ -228,6 +228,10 @@ class Names:
             return Answer(FOUND)
         if lookup and use == "body":
             return self.navigation(table, name)
+        if lookup and use == "query":
+            leads = self.navigation(table, name)
+            if leads.state == NOT_ANSWERED:
+                return leads
         if lookup:
             return Answer(UNKNOWN, f"a query reads this lookup as `_{name}_value`")
         if name in navs:

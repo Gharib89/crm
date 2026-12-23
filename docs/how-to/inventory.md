@@ -1826,8 +1826,9 @@ It reads the names the script spells out in:
 A URL or a record held in a variable is followed when the variable is assigned once in the same
 file. Where the script passes one to a call the check does not follow (`.concat`,
 `Object.assign`, a function of your own), that is listed as `unchecked`. So is text it joins to the end
-of a finished URL part at run time (`"...&$top=5" + more`), which can hold more names; a value built at
-run time (`"...$top=" + n`) is not listed. Names are case-sensitive, as
+of a finished URL part at run time (`"...&$top=5" + more`), or adds to an address it holds in a
+property, returns or assigns twice, since that text can hold more names; a value built at run time
+(`"...$top=" + n`) is not listed. Names are case-sensitive, as
 they are for the Web API: `$select=Name` is unknown where the column is `name`. A lookup compared
 with a value needs its query name, so `$filter=primarycontactid eq <id>` is unknown and
 `_primarycontactid_value` is not.

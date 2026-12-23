@@ -485,6 +485,46 @@ def test_a_value_built_at_run_time_is_not_listed(check, query):
     assert not _names(envelope, "unchecked")
 
 
+LATER = {
+    "added-to-a-variable": 'var u = URL;\nu += "(1)/nope";\nfetch(u);',
+    "variable-and-text": 'var u = URL;\nu = u + "(1)/nope";\nfetch(u);',
+    "second-value": 'var u = URL;\nif (x) u = other;\nfetch(u + "(1)/nope");',
+    "second-value-in-a-template": "var u = URL;\nif (x) u = other;\nfetch(`${u}(1)/nope`);",
+    "second-value-concat": 'var u = URL;\nif (x) u = other;\nfetch(u.concat("(1)/nope"));',
+    "property": 'var o = {url: URL};\nfetch(o.url + "(1)/nope");',
+    "assigned-property": 'this.url = URL;\nthis.url += "(1)/nope";',
+    "returned": 'function root() { return URL; }\nfetch(root() + "(1)/nope");',
+    "arrow": 'var root = () => URL;\nfetch(root() + "(1)/nope");',
+    "method": 'var o = {root: function () { return URL; }};\nfetch(o.root() + "(1)/nope");',
+    "parameter": 'function get(u) { fetch(u + "(1)/nope"); }\nget(URL);',
+    "choice": 'fetch((x ? URL : other) + "(1)/nope");',
+    "default": 'var u = given || URL;\nfetch(u + "(1)/nope");',
+}
+
+
+@pytest.mark.parametrize("case", LATER)
+def test_an_address_that_gets_more_text_out_of_sight_is_listed(check, case):
+    code, envelope = check(LATER[case].replace("URL", f'"{API}/accounts"'))
+    assert (code, _status(envelope)) == (0, "pass")
+    assert _names(envelope, "unchecked") and not _names(envelope, "unknown")
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "var u;\nif (x) u = URL; else u = URL;\nfetch(u);",
+        "var o = {url: URL};\n$.ajax(o);\nlog(o.url);",
+        "function root() { return URL; }\nfetch(root());",
+        'function get(u) { fetch(u); }\nget(URL);\nlog("a" + u);',
+        'var u = x ? URL : URL;\nlog("GET " + u);',
+    ],
+)
+def test_an_address_that_gets_no_more_text_is_not_listed(check, script):
+    code, envelope = check(script.replace("URL", f'"{API}/accounts?$select=name"'))
+    assert (code, _status(envelope)) == (0, "pass")
+    assert not _names(envelope, "unchecked")
+
+
 def test_a_script_with_only_run_time_names_is_not_run_rather_than_passed(check):
     code, envelope = check(f'fetch("{API}/" + set);')
     assert (code, _status(envelope)) == (0, "not_run")
@@ -548,6 +588,27 @@ def test_a_target_from_before_collection_names_were_recorded_does_not_rule_one_o
         (1, NAV, "nope", A),
     ]
     assert "extract it again" in envelope["data"]["checks"][0]["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    ("path", "column"),
+    [
+        (f"accounts({ID})/primarycontactid", "primarycontactid"),
+        ("accounts?$filter=primarycontactid/fullname eq 'x'", "primarycontactid"),
+        ("accounts?$select=primarycontactid", "primarycontactid"),
+    ],
+)
+def test_a_lookup_whose_navigation_property_was_not_recorded_is_not_answered(check, path, column):
+    script = OK_CALL + f'fetch("{API}/{path}");'
+    code, envelope = check(script, [*TABLES, *RELATIONS[1:]], partial="relationship")
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert _names(envelope, "not_answered") == [(2, PROP, column, A)]
+
+
+def test_a_lookup_with_a_recorded_navigation_property_of_another_name_still_fails(check):
+    script = f'fetch("{API}/contacts?$select=parentcustomerid");'
+    code, envelope = check(script, partial="relationship")
+    assert (code, _status(envelope)) == (1, "fail")
 
 
 def test_a_collection_name_the_server_returned_as_null_is_not_the_schema_name(check):
