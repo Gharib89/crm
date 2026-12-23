@@ -26,6 +26,7 @@ import pytest
 
 from crm.core import inventory_transforms as transforms
 from crm.core.code_parse import parse
+from crm.core.code_text import live_code
 from crm.core.inventory_assess import ContentPattern, PluginSource, load_rules
 from crm.core.inventory_plugin_source import type_uses
 
@@ -119,6 +120,8 @@ def _check(stem: str, name: str) -> None:
         assert got == case["uses"]
         return
     if rule is not None:
+        if detection.code_only:
+            source, _ = live_code(detection.web_resource_types[-1], source)
         assert bool(detection.pattern.search(source)) is case["detected"]
     if f.get("transform"):
         plan = _plan(transforms.TRANSFORMS[f["transform"]], case)

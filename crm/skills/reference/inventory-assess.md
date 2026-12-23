@@ -23,6 +23,12 @@ separate files.
 - **The rule families**, each hit's rule id in its finding:
   - web resource scripts: client API calls, the 2011 SOAP and OData v2 endpoints,
     `crmForm`, a static jQuery (`web-resource-*`);
+  - browser XSLT, which Edge 159 and Chrome 158 turned off: `XSLTProcessor`,
+    `transformNode` and an XML page that applies an XSL stylesheet are `blocker`; an XSL
+    web resource (`web-resource-xsl-stylesheet`) is `deprecated`: find what applies it. These
+    four skip comments and a script's strings, which every other script rule matches, so
+    `window['XSLTProcessor']` is missed; a script that does not parse, or a UTF-16 file,
+    can read `unknown`. An SVG web resource is not read;
   - plug-in assembly registration: storage in the database and isolation mode
     (`assembly-*`);
   - plug-in steps on `systemuser` (`step-on-systemuser`, `online` only, a blocker:
@@ -59,7 +65,7 @@ separate files.
   `unattached_gaps` counts extraction gaps that name no component.
 - **Quote the evidence**: a script hit carries the artifact `path`, `sha256` and match
   `locations` (line, column); a registration hit carries the `field` and `value`; a form
-  or ribbon hit carries the flagged `registrations`. The fix and the Microsoft Learn
+  or ribbon hit carries the flagged `registrations`. The fix and the
   sources of each rule hit are under `rules_hit`.
 - **Read `counts.by_class`, not the exit code**: a blocker exits 0. With `--in-use` or
   `--exclude-unknown`, the counts and each `uncovered_kinds` count cover only the rows

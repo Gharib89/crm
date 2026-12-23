@@ -23,7 +23,7 @@ The why behind each requirement, which the code cannot show:
 - defusedxml parses org-supplied XML (solution archives, formxml, fetchxml,
   CSDL, CLI inputs) so a hostile document cannot carry an entity-expansion
   bomb (crm/utils/safe_xml.py, #838).
-- tree-sitter and its grammars give ``crm inventory convert`` real syntax trees
+- tree-sitter and its grammars give ``crm inventory convert`` and ``assess`` syntax trees
   (ADR 0034), imported lazily in crm/core/code_parse.py; their wheels cover
   Python 3.13 on Linux, Windows and macOS. tree-sitter is capped
   below 0.26 because 0.26.0 segfaults the JavaScript binding intermittently
@@ -50,7 +50,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="crm",
-    version="1.129.9",
+    version="1.129.10",
     description=(
         "Stateful CLI harness for Microsoft Dynamics 365 Customer Engagement — on-prem "
         "v9.x (NTLM) or Dataverse online (OAuth), over the Web API"

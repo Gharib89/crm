@@ -28,6 +28,9 @@ Rule families that need a word beside their class:
 
 - **A plug-in step on `systemuser`** (`step-on-systemuser`): "Confirmed blocker".
   Judge every other step from the plug-in's source.
+- **An XSL web resource** (`web-resource-xsl-stylesheet`): "Deprecated but working" only
+  when server code alone reads it. When a page or script applies it in the browser, it has
+  already stopped: "Confirmed blocker", cited with that page's own finding.
 - **A classic dialog** (`process-dialog`): "Deprecated but working"; name the
   replacement, a business process flow or a canvas app.
 - **A classic workflow's wait condition or custom activity**: "Optional
@@ -51,8 +54,8 @@ Rule families that need a word beside their class:
 
 ## Quote the evidence
 
-Copy each finding's rule id and `evidence`, and the rule's `fix` and Microsoft
-Learn `sources` (the findings file's `rules_hit`, keyed by rule id), into the
+Copy each finding's rule id and `evidence`, and the rule's `fix` and
+`sources` (the findings file's `rules_hit`, keyed by rule id), into the
 report beside its class; a class without them is an assertion.
 
 ## Turn every unknown into a question or a manual-review entry
@@ -70,6 +73,9 @@ Read each `unknown`'s `reason` and act on it:
 - **`extraction gap`** or **`kind coverage`**: close the gap
   (`reference/inventory.md`), or carry the unknown forward with its reason.
 - **`source version`** or an **artifact** reason: re-extract.
+- **`a script does not parse`** or **`the text holds NUL characters`**: read the named
+  file by hand for browser XSLT (decode a UTF-16 file first) and class the component from
+  what you find; a re-extract gives the same bytes.
 - **A `library <name>` reason**: a library not in the inventory is often a
   platform or managed script, so name it in the entry; one that names more than
   one web resource, or no script web resource, needs the registration read by

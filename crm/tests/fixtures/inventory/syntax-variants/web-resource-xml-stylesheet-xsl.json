@@ -1,0 +1,27 @@
+{
+  "rule": "web-resource-xml-stylesheet-xsl",
+  "transform": null,
+  "language": "xml",
+  "cases": {
+    "plain": {
+      "variant": "",
+      "source": "<?xml-stylesheet type=\"text/xsl\" href=\"s.xsl\"?><r/>",
+      "detected": true
+    },
+    "comment-only": {
+      "variant": "",
+      "source": "<!-- <?xml-stylesheet type=\"text/xsl\" href=\"s.xsl\"?> --><r/>",
+      "detected": false
+    },
+    "inside-root": {
+      "variant": "",
+      "source": "<r><?xml-stylesheet type=\"text/xsl\" href=\"s.xsl\"?></r>",
+      "detected": false
+    },
+    "css": {
+      "variant": "",
+      "source": "<?xml-stylesheet type=\"text/css\" href=\"s.xsl\"?><r/>",
+      "detected": false
+    }
+  }
+}

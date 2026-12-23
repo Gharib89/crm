@@ -1,0 +1,62 @@
+{
+  "rule": "web-resource-xslt-processor",
+  "transform": null,
+  "language": "javascript",
+  "cases": {
+    "plain": {
+      "variant": "",
+      "source": "var x = new XSLTProcessor();",
+      "detected": true
+    },
+    "window-qualified": {
+      "variant": "qualified-window-xrm",
+      "source": "var x = new window.XSLTProcessor();",
+      "detected": true
+    },
+    "comment-only": {
+      "variant": "comment-node",
+      "source": "// var x = new XSLTProcessor();",
+      "detected": false
+    },
+    "string-only": {
+      "variant": "",
+      "source": "var x = 'new XSLTProcessor()';",
+      "detected": false
+    },
+    "template-text": {
+      "variant": "",
+      "source": "var x = `new XSLTProcessor()`;",
+      "detected": false
+    },
+    "template-substitution": {
+      "variant": "template-substitution",
+      "source": "var x = `${new XSLTProcessor()}`;",
+      "detected": true
+    },
+    "arrow-handler": {
+      "variant": "arrow-handler",
+      "source": "var h = () => new XSLTProcessor();",
+      "detected": true
+    },
+    "method-handler": {
+      "variant": "method-handler",
+      "source": "var o = { m() { return new XSLTProcessor(); } };",
+      "detected": true
+    },
+    "gap-between-tokens": {
+      "variant": "comment-node",
+      "source": "var x = new /* xsl */ XSLTProcessor /* xsl */ ();",
+      "detected": true
+    },
+    "feature-test": {
+      "variant": "",
+      "source": "if (typeof XSLTProcessor === 'undefined') { fallback(); }",
+      "detected": true
+    },
+    "substring-name": {
+      "variant": "",
+      "source": "var x = new MyXSLTProcessorFactory();",
+      "detected": false
+    }
+  }
+}
