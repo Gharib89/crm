@@ -1061,7 +1061,31 @@ def _locations(pattern: re.Pattern[str], text: str) -> tuple[tuple[tuple[int, in
     return tuple(found), count
 
 
-def _verified(artifact: Artifact, folder: Path) -> bytes | str:
+def _search(
+    d: ContentPattern | HostPattern | XamlPattern,
+    record: Record,
+    text: str,
+    live: dict[str, tuple[str, bool]],
+) -> tuple[tuple[tuple[int, int], ...], int, str | None]:
+    """Where *d* matches *text* and how often, and why a count of zero cannot be trusted.
+
+    *live* keeps each text's `live_code` across the rules that read it.
+    """
+    locations, count = _locations(d.pattern, text)
+    if not (isinstance(d, ContentPattern) and d.code_only):
+        return locations, count, None
+    if not count:
+        nul = "the text holds NUL characters, so it may not be UTF-8"
+        return locations, count, nul if "\0" in text else None
+    if text not in live:
+        live[text] = live_code(record.fields["web_resource_type"], text)
+    code, parsed = live[text]
+    locations, count = _locations(d.pattern, code)
+    unparsed = "a script does not parse, so a match may be live code"
+    return locations, count, None if count or parsed else unparsed
+
+
+def read_verified(artifact: Artifact, folder: Path) -> bytes | str:
     """The bytes of *artifact* as extracted, or why they cannot be trusted."""
     try:
         data = (folder / artifact.path).read_bytes()
@@ -1078,7 +1102,7 @@ def _texts(record: Record, folder: Path) -> tuple[dict[str, str], str | None]:
     for a in record.artifacts:
         if a.content != "text":
             continue
-        data = _verified(a, folder)
+        data = read_verified(a, folder)
         if isinstance(data, str):
             return {}, data
         texts[a.path] = normalize_text(data).decode("utf-8", errors="replace")
@@ -1516,7 +1540,7 @@ def _binary_findings(rule: Rule, record: Record, folder: Path) -> list[Finding]:
     payload = next((a for a in record.artifacts if a.content == "binary"), None)
     if payload is None:
         return unknown("no assembly binary in the inventory: the rule reads the registered binary")
-    data = _verified(payload, folder)
+    data = read_verified(payload, folder)
     if isinstance(data, str):
         return unknown(data)
     meta = read_assembly(data)
@@ -1662,19 +1686,9 @@ def _assess_record(
                 out.append(finding(rule.cls, rule.id, None, FieldEvidence(d.field, value)))
             continue
         for path, text in sorted(texts.items()):
-            locations, count = _locations(d.pattern, text)
-            code_only = isinstance(d, ContentPattern) and d.code_only
-            if count and code_only:
-                if path not in live:
-                    live[path] = live_code(record.fields["web_resource_type"], text)
-                code, parsed = live[path]
-                locations, count = _locations(d.pattern, code)
-                if not count and not parsed:
-                    reason = f"a script does not parse, so a match may be live code: {path}"
-                    out.append(finding("unknown", rule.id, reason))
-            elif code_only and "\0" in text:
-                reason = f"the text holds NUL characters, so it may not be UTF-8: {path}"
-                out.append(finding("unknown", rule.id, reason))
+            locations, count, doubt = _search(d, record, text, live)
+            if doubt is not None:
+                out.append(finding("unknown", rule.id, f"{doubt}: {path}"))
             if count:
                 evidence = ContentEvidence(path, sha[path], locations, count)
                 out.append(finding(rule.cls, rule.id, None, evidence))
@@ -1705,6 +1719,24 @@ def _host_regex(hosts: tuple[str, ...]) -> re.Pattern[str]:
     """
     names = "|".join(re.escape(h) for h in hosts)
     return re.compile(rf"(?<![a-z0-9_.-])(?:{names})(?![a-z0-9_-])", re.IGNORECASE)
+
+
+def count_sites(
+    rule: Rule | None, record: Record, text: str, source_hosts: tuple[str, ...]
+) -> int | str:
+    """How many sites *rule* finds in *text*, an artifact of *record*, or why that is not known.
+
+    A host rule searches for *source_hosts*, the hosts its run was given.
+    """
+    d = rule.detection if rule is not None else None
+    if isinstance(d, HostPattern):
+        d = replace(d, pattern=_host_regex(source_hosts)) if source_hosts else None
+    if rule is None or not isinstance(d, ContentPattern | HostPattern | XamlPattern):
+        return "this crm has no pattern of the rule to search the file with"
+    if not rule.selects(record):
+        return "the rule does not read this kind of file"
+    _, count, doubt = _search(d, record, text, {})
+    return doubt or count
 
 
 def assess(

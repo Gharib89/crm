@@ -72,11 +72,13 @@ convert page (`inventory-convert.md`) owns which calls it rewrites and how
   guessing.
 - **Each package under `adapters`** needs the adapter uploaded and published
   before its patched scripts run.
+- **Each `residual_sites` row whose `sites` is not 0** (`null` included) is covered by a task,
+  also when no entry explains it.
 - A component with no ledger entry still needs its remediation task.
 
 Done when every package task, every `unplaced` finding and every unknown edge in
 `index.json` has its six fields or a named unknown, and every `manual-review`
-ledger entry has a task.
+ledger entry and every `residual_sites` row whose `sites` is not 0 has a task.
 
 ## The loop after convert
 

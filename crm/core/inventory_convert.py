@@ -13,6 +13,8 @@ and writes, under *out* only, per work package:
 - ``ledger.json``: one entry per work package, component key and rule, with a
   **manual-review entry** (file, line, rule, reason) for each site a rule matches but
   the transform cannot prove.
+- in the same ``ledger.json``, the **residual sites**: what each rule still finds in each file
+  after the emit gate, whether or not a transform wrote an entry,
 - with a source map and the repository, ``<project>.diff`` and ``<project>.patched.csproj``
   for each plug-in assembly the map matches to one project: the SDK-style retarget
   (`inventory_csproj`), its ledger entry keyed by the assembly and held in its work packages.
@@ -33,7 +35,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from xml.etree.ElementTree import ParseError
@@ -53,12 +55,15 @@ from crm.core.inventory_assess import (
     ContentEvidence,
     ContentPattern,
     Finding,
+    FindingsFile,
     FormHandlerContext,
     RegistrationEvidence,
     RibbonActionParameter,
     Rule,
+    count_sites,
     load_rules,
     read_findings,
+    read_verified,
     ribbon_actions,
 )
 from crm.core.inventory_csproj import plan_csproj
@@ -259,11 +264,30 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Residual:
+    """The sites *rule* still finds in one *file* once the run's patches are in its text."""
+
+    kind: str
+    key: str
+    file: str
+    rule: str
+    packages: tuple[str, ...]
+    sites: int | None
+    """None when they could not be counted, for *reason*: never a zero nobody counted."""
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out = asdict(self) | {"packages": list(self.packages)}
+        return {k: v for k, v in out.items() if k != "reason" or v is not None}
+
+
+@dataclass(frozen=True)
 class ConvertResult:
     manifest_sha256: str
     entries: tuple[Entry, ...]
     adapters: Mapping[str, dict[str, Any]] = field(default_factory=lambda: {})
     """The generated OData v2 adapter module of each work package that has one."""
+    residual: tuple[Residual, ...] = ()
 
     def ledger(self) -> dict[str, Any]:
         call_graph: dict[str, dict[str, int]] = {}
@@ -278,13 +302,25 @@ class ConvertResult:
             "call_graph": call_graph,
             "adapters": self.adapters,
             "entries": [e.to_dict() for e in self.entries],
+            "residual_sites": [r.to_dict() for r in self.residual],
         }
+
+    def residual_by_rule(self) -> dict[str, dict[str, int]]:
+        """Per rule: the residual sites, the files that hold them and the files not counted."""
+        out: dict[str, dict[str, int]] = {}
+        for r in sorted(self.residual, key=lambda r: r.rule):
+            row = out.setdefault(r.rule, {"sites": 0, "files": 0, "uncounted": 0})
+            row["sites"] += r.sites or 0
+            row["files"] += bool(r.sites)
+            row["uncounted"] += r.sites is None
+        return out
 
     def summary(self) -> dict[str, Any]:
         return {
             "patched": sum(e.status == "patched" for e in self.entries),
             "manual_review": sum(len(e.manual_review) for e in self.entries),
             "entries": len(self.entries),
+            "residual_sites": self.residual_by_rule(),
         }
 
 
@@ -1028,6 +1064,7 @@ def convert(
     rewritten: set[tuple[str, str]] = set()
 
     pending: list[tuple[str, str]] = []
+    converted: dict[tuple[str, str, str], bytes] = {}
 
     def emit(
         kind: str,
@@ -1043,6 +1080,8 @@ def convert(
         step was planned on the text the steps before it left, which is what its columns
         index, so a snippet reads that text and not the original.
         """
+        if any(applied for *_, applied in steps):
+            converted[(kind, key, path)] = current
         record = records.get((kind, key))
         script = kind == "web_resource" and not is_page(record)
         snippets: list[list[str | None]] = []
@@ -1460,13 +1499,66 @@ def convert(
         for key, rel in sorted(projects.items()):
             entries.extend(_project_entries(out, repo, key, rel, held))
     entries.sort(key=lambda e: (e.package, e.kind, e.key))
-    result = ConvertResult(manifest_sha, tuple(entries), adapters)
+    residual = _residual_sites(inventory_dir, findings, rules, records, held, converted)
+    result = ConvertResult(manifest_sha, tuple(entries), adapters, residual)
     out.mkdir(parents=True, exist_ok=True)
     (out / LEDGER_NAME).write_text(
         json.dumps(result.ledger(), sort_keys=True, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     return result
+
+
+def _residual_sites(
+    inventory_dir: Path,
+    findings: FindingsFile,
+    rules: Mapping[str, Rule],
+    records: Mapping[tuple[str, str], Record],
+    held: Mapping[str, list[str]],
+    converted: Mapping[tuple[str, str, str], bytes],
+) -> tuple[Residual, ...]:
+    """Count what each content finding's rule still finds in its file, one row per file and rule.
+
+    A content rule that `assess` could not decide has no location, so it takes every text file of
+    the component.
+    A file in *converted* is counted on its patched text, any other on its extracted text.
+    """
+
+    def count(kind: str, key: str, path: str, rule_id: str) -> int | str:
+        rule, record = rules.get(rule_id), records.get((kind, key))
+        artifact = next((a for a in record.artifacts if a.path == path), None) if record else None
+        if record is None or artifact is None:
+            return "the file is not in the inventory"
+        data = converted.get((kind, key, path))
+        if data is None:
+            data = read_verified(artifact, inventory_dir)
+        if isinstance(data, str):
+            return data
+        text = normalize_text(data).decode("utf-8", errors="replace")
+        return count_sites(rule, record, text, findings.source_hosts)
+
+    sites = {
+        (f.kind, f.key, f.evidence.path, f.rule)
+        for f in findings.findings
+        if f.rule is not None and f.cls != "clear" and isinstance(f.evidence, ContentEvidence)
+    } | {
+        (f.kind, f.key, a.path, f.rule)
+        for f in findings.findings
+        if f.rule is not None
+        and f.rule in rules
+        and f.cls == "unknown"
+        and (f.kind, f.key) in records
+        if isinstance(rules[f.rule].detection, ContentPattern)
+        for a in records[(f.kind, f.key)].artifacts
+        if a.content == "text"
+    }
+    rows: list[Residual] = []
+    for kind, key, path, rule in sorted(sites):
+        found = count(kind, key, path, rule)
+        packages = tuple(held.get(f"{kind}:{key}", [UNPACKAGED]))
+        n, reason = (None, found) if isinstance(found, str) else (found, None)
+        rows.append(Residual(kind, key, path, rule, packages, n, reason))
+    return tuple(rows)
 
 
 def _project_entries(
