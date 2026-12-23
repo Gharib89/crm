@@ -112,7 +112,7 @@ _DIRECTIVE_OR_TEXT = re.compile(
     re.VERBOSE | re.MULTILINE | re.DOTALL,
 )
 _CONDITIONALS = frozenset(("preproc_if", "preproc_elif", "preproc_else"))
-_ERROR_ONLY = re.compile(rb"\s*#[ \t]*error\b[^\r\n]*\s*")
+_ERROR_ONLY = re.compile(rb"\s*#[^\S\r\n]*error\b[^\r\n]*\s*")
 
 
 def _blank(source: bytearray, start: int, end: int) -> None:
@@ -196,6 +196,21 @@ def _is_var_pattern(node: Node) -> bool:
             return False
         function = function.children[-1]
     return function.text == b"var"
+
+
+def _is_positional_pattern(node: Node) -> bool:
+    """Whether the call *node* is really a ``Type(...)`` pattern 0.25 read as a call.
+
+    A constant pattern cannot hold a call, so a call in one, nested ones included, names a type.
+    """
+    parent = node.parent
+    while parent is not None and parent.type in (
+        "argument",
+        "argument_list",
+        "invocation_expression",
+    ):
+        parent = parent.parent
+    return parent is not None and parent.type == "constant_pattern"
 
 
 def _identifiers(node: Node | None) -> list[Node]:
@@ -482,7 +497,7 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
             if (
                 function is not None
                 and function.type == "identifier"
-                and not (node.parent is not None and node.parent.type == "constant_pattern")
+                and not _is_positional_pattern(node)
                 and imports.unshadowed((function.text or b"").decode(), function)
             ):
                 for owner in static_types:

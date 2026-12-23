@@ -539,7 +539,7 @@ def test_a_comment_opener_inside_text_hides_no_directive(opener: str) -> None:
 
 @pytest.mark.parametrize("indent", ["\f", "\v", "\t "], ids=["form-feed", "vertical-tab", "tab"])
 def test_a_directive_may_follow_any_ascii_blank(indent: str) -> None:
-    body = f"{indent}#if A\nX();\n{indent}#else\nFile.Delete(p);\n{indent}#endif"
+    body = f"{indent}#if A\nX();\n{indent}#{indent}else\nFile.Delete(p);\n{indent}#endif"
     assert _uses(body, "using System.IO;") == {"System.IO.File": [(6, 1)]}
 
 
@@ -547,7 +547,7 @@ def test_a_directive_may_follow_any_ascii_blank(indent: str) -> None:
     "body",
     [
         "\u00a0#if A\nX();\n\u00a0#else\nFile.Delete(p);\n\u00a0#endif",
-        "#if A\rX();\r#else\rFile.Delete(p);\r#endif\r",
+        "Y();\r#if A\rX();\r#else\rFile.Delete(p);\r#endif\r",
         'var a = $"{Get("/*")}";\n#if A\nX();\n#else\nFile.Delete(p);\n#endif\nvar b = "*/";',
     ],
     ids=["no-break-space", "bare-cr", "nested-quote"],
@@ -574,6 +574,7 @@ def test_the_arguments_of_a_method_named_var_are_read() -> None:
     assert _uses("x.var(File.Open(p));", "using System.IO;") == {"System.IO.File": [(3, 7)]}
 
 
-def test_the_type_of_a_positional_pattern_is_not_a_call() -> None:
-    body = "switch (o) { case Pt(var (a, b), 1): break; }"
+@pytest.mark.parametrize("pattern", ["Pt(var (a, b), 1)", "Pt(Qt(var (a, b)), 1)"])
+def test_the_type_of_a_positional_pattern_is_not_a_call(pattern: str) -> None:
+    body = f"switch (o) {{ case {pattern}: break; }}"
     assert _uses(body, "using static System.IO.File;") == {}
