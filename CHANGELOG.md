@@ -9,6 +9,58 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.133.1 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Keep a Microsoft.Xrm.Client reference when a build task adds compiled files
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Keep a Microsoft.Xrm.Client reference when a link, a build file or an alias hides
+  its use ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Keep a Microsoft.Xrm.Client reference when a referenced library uses it
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Keep a Microsoft.Xrm.Client reference when a referenced project does not parse
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Keep a project reference's review line right after an encoded line break
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Read a project reference list over lines, and name one only a build resolves
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Read every referenced library, and report a project whose encoding is unsupported
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: The plug-in project retarget drops an unused Microsoft.Xrm.Client, swaps the
+  workflow assembly and follows library projects
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Treat a project that names its SDK in an element as SDK-style
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+- **inventory**: Treat a project that names its SDK on an import as SDK-style
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+### Testing
+
+- **inventory**: Match the unlistable folder on Windows paths too
+  ([#1461](https://github.com/Gharib89/crm/pull/1461),
+  [`f921178`](https://github.com/Gharib89/crm/commit/f9211783b5cda6981a19d86f269d8eac45379f10))
+
+
 ## v1.133.0 (2026-12-23)
 
 ### Bug Fixes
