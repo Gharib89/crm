@@ -2,8 +2,9 @@
 
 `convert` writes the patched text of each web resource and the generated OData adapter under
 its ``--out`` folder and records their names, types and hashes in the ledger. This module turns
-one package into the files `crm webresource push --ledger` upserts, and lists what that verb
-does not deploy. It reads the ledger only: the file contents are read and hashed at push time.
+one package into the files `crm webresource push --ledger` upserts, and lists the patched forms
+and ribbon diffs, which that verb does not deploy. It reads the ledger only: the file contents
+are read and hashed at push time.
 """
 
 from __future__ import annotations
@@ -58,9 +59,12 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
         return value
 
     def locate(rel: str) -> Path:
-        path = (root / rel).resolve()
+        try:
+            path = (root / rel).resolve()
+        except (OSError, ValueError) as exc:
+            raise malformed(f"{rel!r} names no file in the ledger's folder: {exc}") from exc
         if not path.is_relative_to(root):
-            raise malformed(f"{rel} is outside the ledger's folder")
+            raise malformed(f"{rel!r} is outside the ledger's folder")
         return path
 
     entries = [
@@ -90,13 +94,16 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
             )
     needing: set[str] = set()
     for entry in entries:
-        kind = entry.get("kind")
-        if entry.get("status") != "patched" or kind not in ("web_resource", *_NOT_WEB_RESOURCES):
+        kind = text(entry, "kind")
+        if text(entry, "status") != "patched" or kind not in ("web_resource", *_NOT_WEB_RESOURCES):
             continue
         paths = mapping(entry, "files")
         rel = text(paths, "patched")
         if kind != "web_resource":
-            item = {"kind": cast(str, kind), "key": str(entry.get("key", "")), "file": rel}
+            key = entry.get("key")
+            if not isinstance(key, str):
+                raise malformed(f"key of a {kind} entry must be a string, got {key!r}")
+            item = {"kind": kind, "key": key, "file": rel}
             if item not in not_deployed:
                 not_deployed.append(item)
             continue
@@ -113,5 +120,7 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
         file = PushFile(rel, name, locate(rel), wtype, text(entry, "patched_sha256"))
         if files.setdefault(name, file) != file:
             raise malformed(f"two different files for the web resource {name}")
+    if needing and package not in adapters:
+        raise malformed(f"adapters lists none for {package}, which {min(needing)} calls")
     pushed = (replace(f, needs=adapter_name) if f.name in needing else f for f in files.values())
     return LedgerPackage(tuple(pushed), tuple(not_deployed))

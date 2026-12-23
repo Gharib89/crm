@@ -20,18 +20,25 @@ Starts once the loop in `reference/remediation.md` has a green build. Each step
 has its gate; stop at the first that fails.
 
 1. Confirm the target (above). Gate: whoami matches the named dev or test org.
-2. Deploy by the route that fits the component. A web resource convert
-   patched: `crm webresource push --ledger`, staged; its `not_deployed` list goes out
-   by the XML route below before the publish. Any other web resource: `crm webresource
-   push` of a folder, or `update` by name where the name does not follow the folder. A plug-in assembly: `crm plugin register-assembly`. Form, ribbon or
-   sitemap XML: repack with `crm solution pack`, import the zip with `crm
-   solution import`, then `crm solution publish-all` (an import publishes
-   workflows only, not customizations). `solution pack` shells out to `pac`
-   (the Power Platform CLI), so install it first. `solution import` overwrites
-   the target's unmanaged customizations by default: settle with the
-   environment's owner whether to keep them (the command's `--help` has the
-   switch) before importing. Gate:
-   the command exits 0 and, for XML, the publish ran.
+2. Deploy by the route that fits the component, then publish once, last.
+   - A web resource that convert patched, its repository file still `applied` in
+     `check-applied`: `crm webresource push --ledger`, once per package. Send each
+     form and ribbon diff in its `not_deployed` by the XML route below; an
+     `odata_adapter` item there means re-run convert with `--adapter-resource`
+     first. The `crm` skill's web resource page has the details.
+   - Any other web resource, a hand-edited one included: `crm webresource update`
+     by name (`create` where the target lacks it), or `push` of a folder whose
+     paths give the names.
+   - A plug-in assembly: `crm plugin register-assembly`.
+   - Form, ribbon or sitemap XML: repack with `crm solution pack`, then import the
+     zip with `crm solution import`, which publishes workflows only, not
+     customizations. `solution pack` shells out to `pac` (the Power Platform CLI),
+     so install it first. `solution import` overwrites the target's unmanaged
+     customizations by default: settle with the environment's owner whether to
+     keep them (the command's `--help` has the switch) before importing.
+
+   Gate: every command exits 0 and `crm solution publish-all` ran after the last
+   web resource or XML write.
 3. Re-extract the target scoped to that solution, then `crm inventory map-source`
    it against the repository. Gate: each deployed component is `matched`.
 4. Test and record results as below, then `crm inventory verify`. Gate: the verdict.

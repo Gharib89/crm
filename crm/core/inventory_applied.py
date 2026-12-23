@@ -91,7 +91,7 @@ def read_ledger(path: Path) -> dict[str, Any]:
         InventoryError: the ledger is missing, unreadable or of another schema version.
     """
     try:
-        ledger: Any = json.loads(path.read_text(encoding="utf-8"))
+        ledger: Any = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise InventoryError(f"cannot read the conversion ledger {path}: {exc}") from exc
     body = cast(dict[str, Any], ledger) if isinstance(ledger, dict) else {}

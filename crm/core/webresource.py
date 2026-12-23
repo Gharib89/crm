@@ -249,7 +249,7 @@ def push_files(
             wtype = resolve_webresourcetype(item.label, item.webresourcetype)
             content = item.path.read_bytes()
             if item.sha256 is not None and hashlib.sha256(content).hexdigest() != item.sha256:
-                raise D365Error("the file's hash differs from the one the ledger records")
+                raise D365Error("the file's SHA-256 hash differs from the recorded one")
             if item.needs is not None and any(f["name"] == item.needs for f in failed):
                 raise D365Error(f"not pushed: {item.needs}, which it calls, failed")
             live = find_webresource(backend, name)

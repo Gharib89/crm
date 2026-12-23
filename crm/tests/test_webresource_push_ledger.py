@@ -207,6 +207,8 @@ def test_a_package_the_ledger_does_not_hold_is_a_usage_error(org, monkeypatch):
         ("name", 7, "name"),
         ("patched_sha256", None, "patched_sha256"),
         ("files", [], "files"),
+        ("status", None, "status"),
+        ("kind", ["web_resource"], "kind"),
     ],
 )
 def test_a_malformed_or_older_ledger_is_a_usage_error(org, monkeypatch, field, value, says):
@@ -220,11 +222,31 @@ def test_a_malformed_or_older_ledger_is_a_usage_error(org, monkeypatch, field, v
     assert says in _refused(monkeypatch, *args)
 
 
-def test_a_patched_path_outside_the_convert_folder_is_a_usage_error(org, monkeypatch):
-    org.entry(SCRIPT)["files"]["patched"] = "../findings.json"
+@pytest.mark.parametrize("path", ["../findings.json", "a\x00b", "a\ud800b"])
+def test_a_patched_path_that_is_not_in_the_convert_folder_is_a_usage_error(org, monkeypatch, path):
+    org.entry(SCRIPT)["files"]["patched"] = path
     org.save()
     args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
-    assert "outside" in _refused(monkeypatch, *args)
+    assert "ledger's folder" in _refused(monkeypatch, *args)
+
+
+def test_a_script_needing_an_adapter_the_ledger_does_not_list_is_a_usage_error(org, monkeypatch):
+    org.ledger["adapters"] = {}
+    org.save()
+    args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
+    assert "adapters" in _refused(monkeypatch, *args)
+
+
+def test_a_form_with_no_key_is_a_usage_error(org, monkeypatch):
+    del next(e for e in org.ledger["entries"] if e["kind"] == "form")["key"]
+    org.save()
+    args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
+    assert "key" in _refused(monkeypatch, *args)
+
+
+def test_a_ledger_saved_with_a_byte_order_mark_is_read(org):
+    org.path.write_text(json.dumps(org.ledger), encoding="utf-8-sig")
+    assert org.push()[0].exit_code == 0
 
 
 def test_a_read_only_profile_is_refused(tmp_path, monkeypatch, profile: ConnectionProfile):

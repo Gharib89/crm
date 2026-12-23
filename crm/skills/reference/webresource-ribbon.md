@@ -81,13 +81,14 @@ the JSON contract are those of the bulk push, plus `not_deployed`.
 
 - **Read `not_deployed` before publishing.** It lists the package's patched forms and
   ribbon diffs, which this verb leaves to you. A patched handler expects the context its
-  patched form or ribbon passes, so push staged, deploy those, then publish all at once.
-- The generated OData adapter goes first. An `odata_adapter` item in `not_deployed` means
-  the ledger names no web resource for it: re-run convert with `--adapter-resource`,
-  because the pushed scripts that call it throw without it.
-- A file edited since convert lands in `failed` (its hash differs) and is not written; a
-  failed adapter also fails the scripts that call it. Edit the source and convert again,
-  or push the hand-edited file with `webresource update`.
+  patched form or ribbon passes: push staged, deploy those, then `solution publish-all`.
+- **An `odata_adapter` item in `not_deployed` blocks the publish.** The ledger names no web
+  resource for the adapter, and the scripts that call it were pushed and throw without it:
+  re-run convert with `--adapter-resource` and push again.
+- **It pushes convert's own output, never the repository.** A script finished by hand (a
+  `manual-review` site) goes out from its repository file with `webresource update`, or
+  `create` where the target lacks it, after this push. Leave convert's files as written: an
+  edited one lands in `failed`, and a failed adapter also fails the scripts that call it.
 
 ### Deleting a web resource
 
