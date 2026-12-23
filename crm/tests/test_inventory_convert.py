@@ -303,7 +303,7 @@ def test_the_ledger_is_versioned_and_names_its_inventory(world):
 
 
 def test_an_out_inside_the_inventory_or_not_empty_is_refused(world, tmp_path):
-    with pytest.raises(inv.InventoryError, match="inside the inventory"):
+    with pytest.raises(inv.InventoryError, match="is inside"):
         world.run(out=world.inventory / "patches")
     busy = tmp_path / "busy"
     busy.mkdir()

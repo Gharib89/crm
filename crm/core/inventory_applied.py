@@ -107,6 +107,28 @@ def read_ledger(path: Path) -> dict[str, Any]:
     return body
 
 
+def ledger_file(ledger_path: Path, rel: str) -> Path:
+    """The file a ledger names by its path relative to the ledger's folder.
+
+    Raises:
+        InventoryError: *rel* holds a NUL or leaves that folder.
+    """
+    if "\0" in rel:
+        raise InventoryError(
+            f"{ledger_path}: {rel!r} names no file in the ledger's folder: it holds a NUL"
+        )
+    root = ledger_path.parent.resolve()
+    try:
+        path = (root / rel).resolve()
+    except OSError as exc:
+        raise InventoryError(
+            f"{ledger_path}: {rel!r} names no file in the ledger's folder: {exc}"
+        ) from exc
+    if not path.is_relative_to(root):
+        raise InventoryError(f"{ledger_path}: {rel!r} is outside the ledger's folder")
+    return path
+
+
 def check_applied(out: Path, repo: Path) -> AppliedReport:
     """Compare each patched ledger entry with its repository file.
 

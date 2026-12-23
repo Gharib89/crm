@@ -80,21 +80,28 @@ ledger entry has a task.
 
 ## The loop after convert
 
-Convert and `check-applied` never write to the repository or an org: the steps
-that do are yours, each behind its gate. Do them in order and stop at the first
-gate that fails.
+Convert, `compare-behavior` and `check-applied` never write to the repository or
+an org: the steps that do are yours, each behind its gate. Do them in order and
+stop at the first gate that fails.
 
 1. Review each diff. Gate: you read it.
-2. `git apply --check`, then `git apply`, in the repository. Gate: the check
+2. `crm inventory compare-behavior` on the convert output, once the user agrees to run
+   the scripts' code on this machine. Gate: each `different` function is explained and
+   the user accepts it. A `not_exercised` function and a `not_covered` or `not_run`
+   script prove nothing: note them for the tests in step 6 and go on. Do the same when
+   the user declines. Skip the step when convert patched no web resource (the command
+   exits 1 and says so). A script you finish by hand gets the same comparison and gate
+   against its original, before step 5.
+3. `git apply --check`, then `git apply`, in the repository. Gate: the check
    passes; a failed check means re-run `map-source` and convert again, or edit by hand.
-3. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with
+4. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with
    `checked` 0 proves nothing (every entry was `not_checkable`; `nothing_checked`
    is `true` when the ledger held a patch): re-run `map-source` against the
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
    re-run convert from a fresh extract; `not_checkable` rows stay tasks.
-4. Build and check in the repository's own toolchain. Gate: green.
-5. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
+5. Build and check in the repository's own toolchain. Gate: green.
+6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.
 
 ## Plug-in projects: retarget, then build outside convert

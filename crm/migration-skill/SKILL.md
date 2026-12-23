@@ -128,8 +128,10 @@ is missing stays open.
    `reference/remediation.md` lists them. Done when that page's Done-when
    holds.
 5. **Patch and build.** Make small changes, each tracing to one package task,
-   by "The loop after convert" in `reference/remediation.md`: review and apply
-   each patch, then `crm inventory check-applied`. Done when `check-applied`
+   by "The loop after convert" in `reference/remediation.md`: review each
+   patch, compare its behavior with the original, apply it, then
+   `crm inventory check-applied`. Done when the user has accepted each
+   `different` function the comparison found, `check-applied`
    exits 0 with `checked` above 0 (or, with no application repository, you
    recorded that nothing was proven, per `reference/remediation.md`) and
    the repository's own builds and checks pass on the patched tree.

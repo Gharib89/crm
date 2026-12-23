@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from crm.core.inventory import InventoryError
-from crm.core.inventory_applied import read_ledger
+from crm.core.inventory_applied import ledger_file, read_ledger
 from crm.core.webresource import PushFile
 
 _SCRIPT = 3
@@ -41,7 +41,6 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
             resource types, or it holds no entry for *package*.
     """
     ledger = read_ledger(ledger_path)
-    root = ledger_path.parent.resolve()
 
     def malformed(what: str) -> InventoryError:
         return InventoryError(f"{ledger_path}: {what}")
@@ -62,17 +61,6 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
             raise malformed(f"{field} {value!r} is not valid Unicode text: {exc}") from exc
         return value
 
-    def locate(rel: str) -> Path:
-        if "\0" in rel:
-            raise malformed(f"{rel!r} names no file in the ledger's folder: it holds a NUL")
-        try:
-            path = (root / rel).resolve()
-        except OSError as exc:
-            raise malformed(f"{rel!r} names no file in the ledger's folder: {exc}") from exc
-        if not path.is_relative_to(root):
-            raise malformed(f"{rel!r} is outside the ledger's folder")
-        return path
-
     entries = [
         e for e in cast(list[dict[str, Any]], ledger["entries"]) if e.get("package") == package
     ]
@@ -87,7 +75,9 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
         rel, sha = text(adapter, "file"), text(adapter, "sha256")
         if "web_resource" in adapter:
             adapter_name = text(adapter, "web_resource")
-            files[adapter_name] = PushFile(rel, adapter_name, locate(rel), _SCRIPT, sha)
+            files[adapter_name] = PushFile(
+                rel, adapter_name, ledger_file(ledger_path, rel), _SCRIPT, sha
+            )
         else:
             not_deployed.append(
                 {
@@ -123,7 +113,9 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
             raise malformed(f"web_resource_type of {name} must be an integer, got {wtype!r}")
         if "adapter" in paths:
             needing.add(name)
-        file = PushFile(rel, name, locate(rel), wtype, text(entry, "patched_sha256"))
+        file = PushFile(
+            rel, name, ledger_file(ledger_path, rel), wtype, text(entry, "patched_sha256")
+        )
         if files.setdefault(name, file) != file:
             raise malformed(f"two different files for the web resource {name}")
     if needing and package not in adapters:
