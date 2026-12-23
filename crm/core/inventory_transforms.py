@@ -80,6 +80,7 @@ class Plan:
     is not one per edit. *threaded*, *unreachable* and *boundary* count the helpers it gave a
     ``formContext``, the functions no handler reaches and the helpers a caller outside the
     file keeps from being rewritten. *adapter* lists what the rewritten OData calls select.
+    *tables* holds the logical name of every table the file's OData v2 URLs name, rewritten or not.
     """
 
     edits: tuple[Edit, ...]
@@ -90,6 +91,7 @@ class Plan:
     unreachable: int = 0
     boundary: int = 0
     adapter: tuple[Used, ...] = ()
+    tables: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

@@ -707,14 +707,20 @@ def _target_records() -> list[inv.Record]:
     )
 
 
-def _write(folder: Path, platform: str, records: list[inv.Record], kinds: tuple[str, ...]) -> None:
+def _write(
+    folder: Path,
+    platform: str,
+    records: list[inv.Record],
+    kinds: tuple[str, ...],
+    scope: inv.Scope | None = None,
+) -> None:
     folder.mkdir(exist_ok=True)
     manifest = inv.Inventory(
         schema_version=inv.SCHEMA_VERSION,
         source=inv.Source(platform, ORG, None, "9.2.0.0" if platform != "crm2011" else "5.0.9690"),
         extracted_at="2026-11-01T10:00:00Z",
         cli_version="1.98.0",
-        scope=inv.Scope("org", ()),
+        scope=scope or inv.Scope("org", ()),
         publication="published",
         records=tuple(records),
         coverage={
