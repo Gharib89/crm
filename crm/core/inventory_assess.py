@@ -1061,7 +1061,7 @@ def _locations(pattern: re.Pattern[str], text: str) -> tuple[tuple[tuple[int, in
     return tuple(found), count
 
 
-def _verified(artifact: Artifact, folder: Path) -> bytes | str:
+def read_verified(artifact: Artifact, folder: Path) -> bytes | str:
     """The bytes of *artifact* as extracted, or why they cannot be trusted."""
     try:
         data = (folder / artifact.path).read_bytes()
@@ -1078,7 +1078,7 @@ def _texts(record: Record, folder: Path) -> tuple[dict[str, str], str | None]:
     for a in record.artifacts:
         if a.content != "text":
             continue
-        data = _verified(a, folder)
+        data = read_verified(a, folder)
         if isinstance(data, str):
             return {}, data
         texts[a.path] = normalize_text(data).decode("utf-8", errors="replace")
@@ -1516,7 +1516,7 @@ def _binary_findings(rule: Rule, record: Record, folder: Path) -> list[Finding]:
     payload = next((a for a in record.artifacts if a.content == "binary"), None)
     if payload is None:
         return unknown("no assembly binary in the inventory: the rule reads the registered binary")
-    data = _verified(payload, folder)
+    data = read_verified(payload, folder)
     if isinstance(data, str):
         return unknown(data)
     meta = read_assembly(data)
@@ -1705,6 +1705,20 @@ def _host_regex(hosts: tuple[str, ...]) -> re.Pattern[str]:
     """
     names = "|".join(re.escape(h) for h in hosts)
     return re.compile(rf"(?<![a-z0-9_.-])(?:{names})(?![a-z0-9_-])", re.IGNORECASE)
+
+
+def count_sites(rule: Rule, record: Record, text: str, source_hosts: tuple[str, ...]) -> int | None:
+    """How many sites *rule* finds in *text*, an artifact of *record*, or None when the rule
+    holds no pattern to search it with: a host rule needs the *source_hosts* of its run.
+    """
+    d = rule.detection
+    if isinstance(d, HostPattern):
+        return len(_host_regex(source_hosts).findall(text)) if source_hosts else None
+    if not isinstance(d, ContentPattern | XamlPattern):
+        return None
+    if isinstance(d, ContentPattern) and d.code_only and d.pattern.search(text):
+        text = live_code(record.fields["web_resource_type"], text)[0]
+    return sum(1 for _ in d.pattern.finditer(text))
 
 
 def assess(

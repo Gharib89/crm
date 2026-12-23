@@ -720,10 +720,13 @@ def inventory_convert_cmd(
     registration is proven. Without the flag each such form or page is a manual-review entry,
     and several work packages with adapters need `{package}` in the name (exit 1 otherwise,
     before anything is written). A component with no
-    transformable finding writes nothing. Nothing is written outside --out; apply a
+    transformable finding gets no patch and no entry. The ledger's `residual_sites` gives, per
+    file and compatibility rule, the sites the rule still finds after the patches, also for a
+    rule with no transform. Nothing is written outside --out; apply a
     patch yourself with `git apply`. An unreadable input, an input made from another
     inventory, a non-empty --out or one inside the inventory exits 1. Returns the
-    counts of patched components and manual-review entries, and the out path. --repo
+    counts of patched components and manual-review entries, the residual sites and the files
+    that hold them per rule, and the out path. --repo
     without --source-map is a usage error (exit 2).
     """
     if repo_dir is not None and source_map_file is None:
@@ -753,7 +756,11 @@ def inventory_convert_cmd(
         for e in result.entries
     ]
     headers = ["package", "component", "status", "edits", "manual review"]
-    ctx.emit(True, table={"headers": headers, "rows": rows}, meta={"out": str(out_dir)})
+    meta = {"out": str(out_dir)} | {
+        f"residual {rule}": f"{n['sites']} in {n['files']} file(s), {n['uncounted']} not counted"
+        for rule, n in result.residual_by_rule().items()
+    }
+    ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta)
 
 
 @inventory_group.command("assess")
