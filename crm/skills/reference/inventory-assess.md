@@ -27,8 +27,8 @@ separate files.
     `transformNode` and an XML page that applies an XSL stylesheet are `blocker`; an XSL
     web resource (`web-resource-xsl-stylesheet`) is `deprecated`: find what applies it. These
     four skip comments and a script's strings, which every other script rule matches, so
-    `window['XSLTProcessor']` is missed; a script that does not parse, or text that is not
-    UTF-8, can read `unknown`. An SVG web resource is not read;
+    `window['XSLTProcessor']` is missed; a script that does not parse, or a UTF-16 file,
+    can read `unknown`. An SVG web resource is not read;
   - plug-in assembly registration: storage in the database and isolation mode
     (`assembly-*`);
   - plug-in steps on `systemuser` (`step-on-systemuser`, `online` only, a blocker:

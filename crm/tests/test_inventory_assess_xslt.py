@@ -138,6 +138,9 @@ def test_live_code_beside_a_string_or_comment_is_flagged_at_its_column(tmp_path,
         "<!-- a --!><script>new XSLTProcessor()</script>",
         "<!--><script>new XSLTProcessor()</script>",
         "<style><!-- a{}</style><script>new XSLTProcessor()</script>",
+        "<a onclick='// c&#10;new XSLTProcessor()'>x</a>",
+        "<svg><a xlink:href='javascript:new XSLTProcessor()'>x</a></svg>",
+        "<svg><title/><style /></svg><script>new XSLTProcessor()</script>",
         "<script type=module>new XSLTProcessor()</script>",
         "<p don't><script>new XSLTProcessor()</script><p title='x'>",
         "<SCRIPT TYPE='text/jscript'>new XSLTProcessor()</SCRIPT >",
@@ -177,15 +180,29 @@ def test_a_repeated_attribute_moves_no_later_column(tmp_path):
     assert found == {PROCESSOR: ("blocker", None, [[1, page.index("XSLT") + 1]])}
 
 
-def test_an_instruction_after_an_entity_that_holds_markup_is_flagged(tmp_path):
-    doctype = '<!DOCTYPE r [<!ENTITY a "<b>]x</b>">]>'
+def test_an_entity_for_a_newline_moves_no_later_line(tmp_path):
+    page = "<a onclick='a(&#10;)'>x</a><script>new XSLTProcessor()</script>"
+    found = _assess(tmp_path, page, HTML)
+    assert found == {PROCESSOR: ("blocker", None, [[1, page.index("XSLT") + 1]])}
+
+
+@pytest.mark.parametrize("subset", ['<!ENTITY a "<b>]x</b>">', "<?a don't?>", "<!-- don't -->"])
+def test_an_instruction_after_a_doctype_that_holds_markup_is_flagged(tmp_path, subset):
+    doctype = f"<!DOCTYPE r [{subset}]>"
     assert _assess(tmp_path, f"{doctype}{PI}<r/>", XML).keys() == {APPLIED}
 
 
 @pytest.mark.parametrize(("code", "rule"), [(XML, APPLIED), (XSL, STYLESHEET)])
-def test_text_that_is_not_utf_8_is_unknown(tmp_path, code, rule):
-    content = f"{PI}<r {XSL_NS}/>".encode("utf-16").decode("latin-1")
-    assert _assess(tmp_path, content, code)[rule][0] == "unknown"
+def test_text_with_nul_between_its_characters_is_unknown(tmp_path, code, rule):
+    """What a UTF-16 file reads as."""
+    cls, reason, _ = _assess(tmp_path, "\0".join(f"{PI}<r {XSL_NS}/>"), code)[rule]
+    assert cls == "unknown"
+    assert "NUL" in reason
+
+
+def test_a_match_beside_a_nul_is_one_finding(tmp_path):
+    script = "var s = '\0'; new XSLTProcessor();"
+    assert _assess(tmp_path, script, SCRIPT)[PROCESSOR] == ("blocker", None, [[1, 18]])
 
 
 @pytest.mark.parametrize(
@@ -195,8 +212,21 @@ def test_text_that_is_not_utf_8_is_unknown(tmp_path, code, rule):
         (HTML, "<a " + "b" * 40_000 + ">XSLTProcessor"),
         (XML, PI + "<?a " * 40_000),
         (XML, "<?xml-stylesheet " * 4_000),
+        (XML, "<!DOCTYPE " * 20_000),
+        (XML, "<!DOCTYPE r [" * 20_000),
+        (XML, "<!DOCTYPE r [" + "<!--" * 20_000),
+        (XML, "<!DOCTYPE r [" * 20_000 + "]x"),
     ],
-    ids=["open-tags", "long-name", "open-instructions", "bare-instructions"],
+    ids=[
+        "open-tags",
+        "long-name",
+        "open-instructions",
+        "bare-instructions",
+        "open-doctypes",
+        "open-subsets",
+        "open-subset-comments",
+        "subset-with-no-end",
+    ],
 )
 def test_malformed_markup_is_read_in_linear_time(tmp_path, code, content):
     started = time.monotonic()

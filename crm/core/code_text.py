@@ -21,7 +21,7 @@ _INERT = frozenset(
 )
 _TAG = r"(?:=\s*\"[^\"]*(?:\"|\Z)|=\s*'[^']*(?:'|\Z)|[^>])*+(?:>|\Z)"
 _HTML = re.compile(
-    r"<!--(?:-?>|[\s\S]*?(?:--!?>|\Z))"
+    r"<!--(?:-?>|[\s\S]*?(?:--!?>|\Z))|<(?:style|title)\s*+/>"
     rf"|<(?P<text>script|style|title|textarea)(?=[\s/>])(?P<attrs>{_TAG})"
     r"(?P<body>[\s\S]*?)(?:(?P<close></(?P=text)(?=[\s/>])[^>]*>)|\Z)"
     rf"|<[a-z](?P<tag>{_TAG})",
@@ -29,12 +29,13 @@ _HTML = re.compile(
 )
 """Reads a page as a browser does: a quote counts after ``=`` only, the elements that hold text
 hold no tag or comment, and an open tag, string, comment or element runs to the end of the page.
+A bare ``<title/>`` or ``<style/>`` is taken as the SVG element, which holds nothing.
 """
 _ATTR = re.compile(
     r"(?<![^\s\"'/])(?P<name>[^\s=>\"'/]++)\s*+=\s*+(?P<value>\"[^\"]*\"|'[^']*'|[^\s\"'>][^\s>]*)"
 )
 _ENTITY = re.compile(r"&#?\w+;")
-_ADDRESSES = frozenset(("href", "src", "action", "formaction"))
+_ADDRESSES = frozenset(("href", "xlink:href", "src", "action", "formaction"))
 _RUNS = re.compile(r"|module|(?:text|application)/(?:x-)?(?:java|ecma|j|live)script[\d.]*")
 """The ``type`` values of a script a browser runs; any other value marks a data block.
 
@@ -42,8 +43,9 @@ Wider than `inventory_html.ScriptTag.javascript`, which names the scripts `conve
 """
 _XML = re.compile(
     r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)|<\?[\s\S]*?(?:\?>|\Z)"
-    r"|<!DOCTYPE(?:\"[^\"]*\"|'[^']*'|[^\[>\"'])*+"
-    r"(?:\[(?:<!--[\s\S]*?-->|\"[^\"]*\"|'[^']*'|[^\]\"'])*+\]\s*)?>"
+    r"|<!DOCTYPE(?:\"[^\"]*(?:\"|\Z)|'[^']*(?:'|\Z)|[^\[>\"'])*+"
+    r"(?:\[(?:<!--[\s\S]*?(?:-->|\Z)|<\?[\s\S]*?(?:\?>|\Z)"
+    r"|\"[^\"]*(?:\"|\Z)|'[^']*(?:'|\Z)|[^\]\"'])*+(?:\]|\Z))?[^>]*+(?:>|\Z)"
     r"|<[^!?/]"
 )
 
@@ -76,7 +78,8 @@ def _page(text: str) -> tuple[str, bool]:
     """Keep the inline scripts, the event handler attributes and the ``javascript:`` addresses.
 
     Of a repeated attribute a browser keeps the first. An entity in an attribute value becomes
-    its character, padded so that no column moves.
+    its character, padded so that no column moves; one for a newline ends a line comment, then
+    reads as a space so that no line moves.
     """
     live: list[tuple[int, int, bool]] = []
     for m in _HTML.finditer(text):
@@ -102,6 +105,10 @@ def _page(text: str) -> tuple[str, bool]:
         if attribute:
             source = _ENTITY.sub(lambda e: unescape(e[0]).ljust(len(e[0])), source)
         code, whole = _script(source)
+        if attribute:
+            code = "".join(
+                " " if c == "\n" != raw else c for c, raw in zip(code, text[start:end], strict=True)
+            )
         out += (_blank(text[at:start]), code)
         at, parsed = end, parsed and whole
     out.append(_blank(text[at:]))

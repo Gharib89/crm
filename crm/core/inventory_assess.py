@@ -1663,8 +1663,6 @@ def _assess_record(
         for path, text in sorted(texts.items()):
             locations, count = _locations(d.pattern, text)
             code_only = isinstance(d, ContentPattern) and d.code_only
-            if code_only and "\0" in text:
-                out.append(finding("unknown", rule.id, f"the text is not UTF-8: {path}"))
             if count and code_only:
                 if path not in live:
                     live[path] = live_code(record.fields["web_resource_type"], text)
@@ -1673,6 +1671,9 @@ def _assess_record(
                 if not count and not parsed:
                     reason = f"a script does not parse, so a match may be live code: {path}"
                     out.append(finding("unknown", rule.id, reason))
+            elif code_only and "\0" in text:
+                reason = f"the text holds NUL characters, so it may not be UTF-8: {path}"
+                out.append(finding("unknown", rule.id, reason))
             if count:
                 evidence = ContentEvidence(path, sha[path], locations, count)
                 out.append(finding(rule.cls, rule.id, None, evidence))
