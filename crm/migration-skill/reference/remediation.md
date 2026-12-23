@@ -71,9 +71,11 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
 - **A `patched` entry is a proposal** until the package's verification
   requirements pass. Review it, apply it and prove the tree carries it (below),
   then build.
-- **Each `manual-review` entry is a task**, the `unreachable` and `boundary`
-  helpers of `call_graph` included: none is dropped, and none is patched by
-  guessing.
+- **Each `manual-review` entry is a task**, and so is each `manual_review` item of a
+  `patched` entry, the `unreachable` and `boundary` helpers of `call_graph` included:
+  none is dropped, and none is patched by guessing.
+- **Each entry's `notes`** go in the report as a later step: the calls rely on an API
+  Microsoft lists as deprecated or does not support.
 - **Each package under `adapters`** needs the adapter uploaded and published
   before its patched scripts run.
 - **Each `residual_sites` row whose `sites` is not 0** (`null` included) is covered by a task,

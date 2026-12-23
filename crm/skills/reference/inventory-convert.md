@@ -8,10 +8,10 @@ when installed, says how a migration plan works the ledger.
 
 Run `crm inventory convert` after `assess` and `packages`; it writes only into a new
 `--out` folder (`--help` has the inputs). A finding gets a patch only when its rule
-names a transform. Every transform reads JavaScript web resources; the OData v2 and the
-three `Xrm.Page.context` ones (the table's first four rows) also read an HTML page's inline
-scripts, and the form handler one patches form XML. All of one file's rules land in one
-patch (one ledger entry per rule). Plug-in projects are the one C# step (below). Which rows of
+names a transform. Every transform reads JavaScript web resources. The `Xrm.Page.context`,
+`getServerUrl()` and OData v2 rows below also read an HTML page's inline scripts, and the
+form handler row patches form XML. All of one file's rules land in one patch (one ledger
+entry per rule). Plug-in projects are the one C# step (below). Which rows of
 Microsoft's client API deprecation table convert:
 
 | Rewritten (`patched`) | Manual review, code untouched |
@@ -35,15 +35,18 @@ A shadowed `Xrm`, a qualified one such as `window.Xrm`, an optional chain and a 
 spans lines are manual review for every row. The exception is a context call through
 `parent.Xrm` or `window.parent.Xrm`, rewritten with its qualifier kept:
 
-- **In a page** it is rewritten only when the dependency graph shows the page on a form and
-  nothing else opens it (`parent.Xrm` works only in a form container). Otherwise the entry
-  names what opens the page: decide there whether the page moves onto a form or changes to
-  `ClientGlobalContext.js.aspx` and `GetGlobalContext()`.
+- **In a page** it is rewritten only when the dependency graph shows the page on a form (a
+  dashboard is not one) and no other opener of it, because `parent.Xrm` works only in a form
+  container. The graph misses a page opened through `navigateTo` or by a name built at run
+  time: search the scripts for those before you apply the patch. Otherwise the entry's
+  `reason` names the opener, or says that no form holds the page: decide there whether the
+  page moves onto a form or changes to `ClientGlobalContext.js.aspx` and `GetGlobalContext()`.
 - **In a script** nothing checks where it loads: confirm each page that loads it is on a form.
 - **An unqualified `Xrm` in a page** is rewritten only when the page loads
   `ClientGlobalContext.js.aspx`; Microsoft does not support it, so prove the page in a browser.
-- **Form access from a page** (`parent.Xrm.Page.getAttribute`) stays `manual-review` at its own
-  line while the page's context calls are patched, so a page can carry both.
+- **Form access from a page** (`parent.Xrm.Page.getAttribute`) and a context call outside its
+  inline scripts (an `onclick` attribute) are `manual_review` items at their own lines while
+  the page's other context calls are patched, so a `patched` entry can hold open items.
 
 Read `ledger.json`:
 
@@ -51,17 +54,20 @@ Read `ledger.json`:
   never proof the component works.
 - **`manual-review`** entries (file, line, rule, reason; `snippet`, `replacement` and
   `return_use` where known) are code the transform could not prove equivalent: an
-  alias, a getUserRoles call, form access from an HTML page,
-  or a rewrite the emit gate rejected. `snippet` is the statement at the site,
-  `replacement` the rule's documented fix, so finish the edit from them rather than
-  rediscovering the constraint. On a `getUserRoles()` entry, `return_use` says how the
+  alias, a getUserRoles call, form access from an HTML page, a page whose rule only
+  reads scripts (one whole-file entry), or a rewrite the emit gate rejected. `snippet`
+  is the statement at the site, `replacement` the rule's documented fix, so finish the
+  edit from them rather than rediscovering the constraint. In an HTML page follow
+  `reason` instead: the `Xrm.Page` rule's `replacement` describes form handlers and
+  ribbon commands, which a page has none of. On a `getUserRoles()` entry, `return_use` says how the
   list is read: `assigned`, `returned` and `argument` need the value's later reads
   traced; `member` needs each read checked against the `{id, name}` lookups (a GUID
   comparison from `.indexOf(id)` or `[0]` changes to `.id`; a `.length` count does
   not); `discarded` can be deleted; `other` needs the site read by hand and each use
   traced as for `assigned`.
 - **`notes`** on an entry says its calls rely on an API Microsoft lists as deprecated
-  (`parent.Xrm`) or does not support. Report it as a later step; it blocks nothing now.
+  (`parent.Xrm`) or does not support (an unqualified `Xrm` in a page). Report the
+  replacement it names as a later step; the entry's `manual_review` items stay open.
 - The repository diff exists only for a web resource the source map matched by hash. It
   keeps the repository file's CRLF endings and BOM, read from the map's `text_form`, so
   `git apply` takes it as written. A map from before that field gives an LF diff: re-run
@@ -78,8 +84,8 @@ Read `ledger.json`:
   (`reference/webresource-ribbon.md`), and each form that loads a
   patched script lists the adapter just before its first patched library, in one patch
   with any handler fix, and the entry records the name as `web_resource`. An HTML page
-  gets an adapter `<script src>` just before its first rewritten script, a patched
-  library or a rewritten inline script, in one patch. Without the flag, or where the
+  gets an adapter `<script src>` just before its first script with a rewritten OData v2
+  call, a library or an inline script, in one patch. Without the flag, or where the
   registration cannot be proven (adapter listed after, no patched script, packages
   differ, the page's script tags unreadable), the form, page or ribbon command is a
   manual-review entry and the page's inline OData rewrite is dropped with it, because a

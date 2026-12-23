@@ -39,6 +39,10 @@ def _html(*scripts: str, head: str = "", body: str = "<body></body>") -> str:
     return f"<html>\n<head>\n{head}\n{code}\n</head>\n{body}\n</html>\n"
 
 
+def _src(library: str) -> str:
+    return f'<script src="../scripts/{library}.js"></script>'
+
+
 CALLS = (
     f"var u = parent.{CTX}.getServerUrl();\n"
     f"var n = window.parent.{CTX}.getUserName();\n"
@@ -64,11 +68,24 @@ FORM_PAGES = {
     ),
     "comment": _html(f"// parent.{CTX}.getVersion()\n"),
     "odata": _html(f"var v = parent.{CTX}.getVersion();\n{READ}"),
+    "sets": _html(f"parent.Xrm = fake;\nvar v = parent.{CTX}.getVersion();\n"),
+    "reframed": _html(f"window.parent = fake;\nvar v = parent.{CTX}.getVersion();\n"),
+    "loads": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("frame")),
+    "local": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("local")),
+    "half": _html(f"var v = parent.{CTX}.getVersion();\nvar w = {CTX}.getVersion();\n"),
+    "attribute": _html(body=f'<body><a onclick="go(parent.{CTX}.getVersion())">x</a></body>'),
 }
+LIBRARIES = {
+    "frame": "var parent = {};\n",
+    "alias": "(function () { window.Xrm = window.parent.Xrm; })();\n",
+    "local": "(function (window) { var parent = 1; function Xrm() {} })(window);\n",
+}
+DASHBOARDS = {"board": 0, "interactive": 10, "contextual": 13, "powerbi": 103}
 OTHER_PAGES = {
     "map": _html(f"var v = parent.{CTX}.getVersion();\n"),
     "alone": _html(f"var v = parent.{CTX}.getVersion();\n"),
-    "board": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    **{n: _html(f"var v = parent.{CTX}.getVersion();\n") for n in DASHBOARDS},
+    "loads-alias": _html(f"var v = {CTX}.getVersion();\n", head=CLIENT_CONTEXT + _src("alias")),
     "global": _html(
         f"var v = {CTX}.getVersion();\nvar u = GetGlobalContext().getServerUrl();\n",
         head=CLIENT_CONTEXT,
@@ -86,7 +103,7 @@ def _url(page: str) -> str:
 
 
 def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
-    """*drop* names a form artifact to delete after the packages are made."""
+    """*drop* names a form or script artifact to delete after the packages are made."""
     folder = root / "inv"
     folder.mkdir(parents=True)
     records = [
@@ -94,7 +111,9 @@ def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
         for n, text in {**FORM_PAGES, **OTHER_PAGES}.items()
     ]
     records.append(_web("new_/scripts/lib.js", SCRIPT, folder))
-    for name, code, pages in (("Main", 2, FORM_PAGES), ("Board", 0, ("board",))):
+    records += [_web(f"new_/scripts/{n}.js", text, folder) for n, text in LIBRARIES.items()]
+    boards = [(name, code, (name,)) for name, code in DASHBOARDS.items()]
+    for name, code, pages in (("Main", 2, FORM_PAGES), *boards):
         fields = {"entity": "account", "form_type": code, "name": name}
         fields |= {"handlers": [], "libraries": []}
         xml = f"<form>{''.join(map(_url, pages))}</form>"
@@ -114,8 +133,8 @@ def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
     built = build_packages(folder, source, None, assess.read_findings(findings))
     write_packages(built, root / "packages")
     if drop is not None:
-        form = next(r for r in records if r.kind == "form" and r.fields["name"] == drop)
-        (folder / form.artifacts[0].path).unlink()
+        gone = next(r for r in records if r.fields.get("name") == drop)
+        (folder / gone.artifacts[0].path).unlink()
     args = ["--json", "inventory", "convert", str(folder), "--findings", str(findings)]
     args += ["--packages", str(root / "packages"), "--target-inventory", str(root / "target")]
     res = CliRunner().invoke(cli, [*args, "--out", str(root / "out"), *flags])
@@ -187,7 +206,7 @@ def test_form_access_stays_manual_review_at_its_own_line(run):
         ("map", "sitemap"),
         ("both", "sitemap"),
         ("alone", "no form"),
-        ("board", "dashboard"),
+        *((name, "dashboard") for name in DASHBOARDS),
     ],
 )
 def test_a_page_opened_another_way_keeps_an_entry_that_says_so(run, page, said):
@@ -206,6 +225,33 @@ def test_a_name_another_script_of_the_page_binds_is_not_the_frame(run):
     assert "parent is bound" in reason
     ((_, reason),) = _reviews(run, "alias")
     assert "Xrm is bound" in reason
+
+
+@pytest.mark.parametrize("page", ["sets", "reframed"])
+def test_a_page_that_replaces_the_parent_or_its_xrm_is_not_rewritten(run, page):
+    ((_, reason),) = _reviews(run, page)
+    assert "parent is bound" in reason
+
+
+@pytest.mark.parametrize(
+    ("page", "said"), [("loads", "frame.js sets parent"), ("loads-alias", "alias.js sets Xrm")]
+)
+def test_a_library_that_sets_the_name_for_the_page_stops_the_rewrite(run, page, said):
+    ((_, reason),) = _reviews(run, page)
+    assert said in reason
+
+
+def test_a_library_that_only_binds_the_name_inside_a_function_does_not(run):
+    assert _entries(run, "local")[PAGE_RULE]["status"] == "patched"
+
+
+def test_a_note_names_only_what_the_entry_relies_on(run):
+    entry = _entries(run, "half")[PAGE_RULE]
+    assert entry["edits"] == 1 and len(entry["manual_review"]) == 1
+    (note,) = entry["notes"]
+    assert "deprecated" in note
+    (note,) = _entries(run, "attribute")[PAGE_RULE]["notes"]
+    assert "deprecated" in note
 
 
 def test_an_unqualified_xrm_needs_the_client_context_script(run):
@@ -247,3 +293,9 @@ def test_an_unreadable_graph_leaves_the_qualified_calls(tmp_path):
     run = _run(tmp_path, drop="Main")
     ((_, reason),) = _reviews(run, "both")
     assert "cannot be read" in reason
+
+
+def test_an_unreadable_library_leaves_the_calls_of_the_page_that_loads_it(tmp_path):
+    run = _run(tmp_path, drop="new_/scripts/alias.js")
+    ((_, reason),) = _reviews(run, "loads-alias")
+    assert "alias.js" in reason and "cannot be read" in reason

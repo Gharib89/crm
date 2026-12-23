@@ -19,7 +19,15 @@ from urllib.parse import unquote
 
 from crm.core.code_parse import error_count, parse
 from crm.core.code_text import live_code
-from crm.core.inventory_transforms import Edit, Plan, Unproven, assigns_xrm, bound_names, walk
+from crm.core.inventory_transforms import (
+    PARENT_XRM_NOTE,
+    Edit,
+    Plan,
+    Unproven,
+    assigns_xrm,
+    bound_names,
+    walk,
+)
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -30,6 +38,7 @@ HTML_PAGE = 1
 _OPEN = re.compile(r"<script\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>", re.IGNORECASE)
 _CLOSE = re.compile(r"</script\s*>", re.IGNORECASE)
 _SCHEME = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
+_PARENT_XRM = re.compile(r"\bparent\s*\.\s*Xrm\b")
 _CLASSIC = frozenset(
     ("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
 )
@@ -46,6 +55,11 @@ class ScriptTag:
     src: str | None
     javascript: bool
     line: int
+
+    @property
+    def inline(self) -> bool:
+        """True for a classic script whose body runs: a tag with a ``src`` ignores its body."""
+        return self.src is None and self.javascript
 
 
 class _Reader(HTMLParser):
@@ -170,7 +184,7 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
     tables: frozenset[str] = frozenset()
     notes: dict[str, None] = {}
     for tag in tags:
-        if tag.src is not None or not tag.javascript:
+        if not tag.inline:
             continue
         low, high = tag.body
         sub = plan(parse(language, text[low:high]))
@@ -195,11 +209,17 @@ def page_names(text: bytes, language: str) -> frozenset[bytes]:
     """The `SCOPE_NAMES` a page's inline classic scripts bind, ``window.Xrm = ...`` included."""
     names: frozenset[bytes] = frozenset()
     for tag in script_tags(text) or ():
-        if tag.src is None and tag.javascript:
+        if tag.inline:
             nodes = walk(parse(language, text[tag.body[0] : tag.body[1]]))
             names |= bound_names(nodes)
             names |= {b"Xrm"} if any(assigns_xrm(n) for n in nodes) else frozenset()
     return names
+
+
+def loaded_names(text: bytes, page: str) -> frozenset[str]:
+    """The lowercase names of the web resources the script tags of *page* load."""
+    found = (resolve_src(page, t.src) for t in script_tags(text) or () if t.src is not None)
+    return frozenset(name.lower() for name in found if name is not None)
 
 
 def loads_client_context(text: bytes) -> bool:
@@ -215,13 +235,20 @@ def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | st
     """*plan* with a site for each live match of *pattern* outside the page's inline classic
     scripts (an event attribute, a ``javascript:`` address, a script of another type).
 
-    Returns the reason instead when *pattern* matches only text no browser runs, so a finding on
-    the page is never silent.
+    A ``parent.Xrm`` among those sites earns its ledger note. Returns the reason instead when
+    *pattern* matches only text no browser runs, so that finding is not silent.
     """
     page = text.decode("utf-8")
     code, _ = live_code(HTML_PAGE, page)
-    bodies = [t.body for t in script_tags(text) or () if t.src is None and t.javascript]
-    live = [len(page[: m.start()].encode("utf-8")) for m in pattern.finditer(code)]
+    bodies = [t.body for t in script_tags(text) or () if t.inline]
+
+    def found(regex: re.Pattern[str]) -> list[int]:
+        return [len(page[: m.start()].encode("utf-8")) for m in regex.finditer(code)]
+
+    def is_outside(at: int) -> bool:
+        return not any(low <= at < high for low, high in bodies)
+
+    live = found(pattern)
     if not (live or plan.edits or plan.unproven) and pattern.search(page):
         return "the rule matches only a comment, a string or the markup, not code the page runs"
     outside = [
@@ -230,11 +257,13 @@ def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | st
             "the call is outside the page's inline scripts (an attribute or a script of another"
             " type), which convert does not rewrite",
         )
-        for at in live
-        if not any(low <= at < high for low, high in bodies)
+        for at in filter(is_outside, live)
     ]
+    notes = plan.notes
+    if outside and PARENT_XRM_NOTE not in notes and any(map(is_outside, found(_PARENT_XRM))):
+        notes = (PARENT_XRM_NOTE, *notes)
     sites = sorted((*plan.unproven, *outside), key=lambda u: u.line)
-    return replace(plan, unproven=tuple(sites))
+    return replace(plan, unproven=tuple(sites), notes=notes)
 
 
 def inline_errors(text: bytes, language: str) -> int | None:
@@ -244,11 +273,7 @@ def inline_errors(text: bytes, language: str) -> int | None:
     tags = script_tags(text)
     if tags is None:
         return None
-    return sum(
-        error_count(parse(language, text[t.body[0] : t.body[1]]))
-        for t in tags
-        if t.src is None and t.javascript
-    )
+    return sum(error_count(parse(language, text[t.body[0] : t.body[1]])) for t in tags if t.inline)
 
 
 def inline_hits(text: bytes, tags: list[ScriptTag], pattern: re.Pattern[str]) -> dict[int, int]:
@@ -259,7 +284,7 @@ def inline_hits(text: bytes, tags: list[ScriptTag], pattern: re.Pattern[str]) ->
     """
     hits: dict[int, int] = {}
     for i, tag in enumerate(tags):
-        if tag.src is not None or not tag.javascript:
+        if not tag.inline:
             continue
         low, high = tag.body
         shift = text.count(b"\n", 0, low)
@@ -309,7 +334,8 @@ def plan_page_adapter(
 ) -> Edit | str | None:
     """The insert that loads *adapter* just before the first script this run rewrote.
 
-    *current* is the page after its inline rewrite and *original* before it; *rewrote* holds the
+    *current* is the page after its inline OData rewrite and *original* before it, its context
+    calls already rewritten in both; *rewrote* holds the
     lowercase names of the libraries rewritten in this run. Returns None when the adapter is
     already loaded ahead of that script (the page needs nothing), and else the reason it cannot
     be inserted. An empty *adapter* names no script, so only the reasons that do not depend on

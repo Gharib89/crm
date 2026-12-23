@@ -36,7 +36,15 @@ from typing import TYPE_CHECKING
 
 from crm.core.inventory import read_inventory
 from crm.core.inventory_html import HTML_PAGE
-from crm.core.inventory_transforms import Edit, Plan, Transform, Unproven, Used, register
+from crm.core.inventory_transforms import (
+    ODATA_TRANSFORM,
+    Edit,
+    Plan,
+    Transform,
+    Unproven,
+    Used,
+    register,
+)
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -1284,7 +1292,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
     )
 
 
-register("odata-v2", Transform("javascript", (HTML_PAGE, 3), _plan_odata, needs_target=True))
+register(ODATA_TRANSFORM, Transform("javascript", (HTML_PAGE, 3), _plan_odata, needs_target=True))
 
 _KINDS = {
     "lookup": "lookup",

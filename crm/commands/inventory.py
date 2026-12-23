@@ -830,10 +830,10 @@ def inventory_results_record_cmd(
     "adapter_resource",
     help="The web resource name the OData v2 adapter will have in the target org; {package}"
     " expands to the work package id. A form that lists a rewritten library gets the adapter"
-    " listed ahead of it, and an HTML page that loads a rewritten library or holds a rewritten"
-    " inline script gets a script tag for it, and a ribbon command that calls a rewritten library"
-    " gets an adapter action ahead of it. Without it each such form, page or command is a"
-    " manual-review entry.",
+    " listed ahead of it, and an HTML page that loads a rewritten library or holds an inline"
+    " script with a rewritten OData v2 call gets a script tag for it, and a ribbon command that"
+    " calls a rewritten library gets an adapter action ahead of it. Without it each such form,"
+    " page or command is a manual-review entry.",
 )
 @click.option(
     "--out",
@@ -863,7 +863,7 @@ def inventory_convert_cmd(
     HTML page's inline script) is parsed with tree-sitter; only a real call is rewritten,
     never text in a string or comment. A context call through `parent.Xrm` keeps its
     qualifier; in a page it is rewritten only when the dependency graph shows the page
-    on a form and nothing else opens it. An entry's `notes` say when the calls rely on
+    on a form and no other opener of it. An entry's `notes` say when the calls rely on
     an API Microsoft lists as deprecated or does not support.
     Per work package, --out gets a unified diff against the extracted
     text, the full patched file, and, with --source-map, a repo-path diff for a web

@@ -100,9 +100,9 @@ class Plan:
 class Page:
     """What an HTML page tells a context transform about each of its inline scripts.
 
-    *bound* holds the `SCOPE_NAMES` any inline script of the page binds, since they share one
-    global scope. *no_xrm* and *no_parent* say why an unqualified ``Xrm`` or a ``parent.Xrm``
-    is not provable in this page; empty when it is.
+    *bound* holds the `SCOPE_NAMES` any inline script of the page binds or a library it loads
+    sets, since they share one global scope. *no_xrm* and *no_parent* say why an unqualified
+    ``Xrm`` or a ``parent.Xrm`` is not provable in this page; empty when it is.
     """
 
     bound: frozenset[bytes] = frozenset()
@@ -249,8 +249,16 @@ def _binds_name(node: Node, name: bytes) -> bool:
 
 
 def bound_names(nodes: Iterable[Node]) -> frozenset[bytes]:
-    """The `SCOPE_NAMES` that *nodes* declare or assign, in any scope."""
-    return frozenset(name for n in nodes for name in SCOPE_NAMES if _binds_name(n, name))
+    """The `SCOPE_NAMES` that *nodes* declare or assign, in any scope. Setting ``window.parent``
+    or ``parent.Xrm`` counts as binding ``parent``.
+    """
+    names: set[bytes] = set()
+    for n in nodes:
+        names.update(name for name in SCOPE_NAMES if _binds_name(n, name))
+        left = n.child_by_field_name("left") if n.type == "assignment_expression" else None
+        if left is not None and (_is_parent_xrm(left) or _is_window_parent(left)):
+            names.add(b"parent")
+    return frozenset(names)
 
 
 def assigns_xrm(node: Node) -> bool:
@@ -259,15 +267,52 @@ def assigns_xrm(node: Node) -> bool:
     return left is not None and _prop(left) == b"Xrm"
 
 
+_OWN_SCOPE = frozenset(
+    (
+        "function_declaration",
+        "function_expression",
+        "generator_function",
+        "generator_function_declaration",
+        "arrow_function",
+        "method_definition",
+    )
+)
+"""The nodes whose parameters and body names a page never sees."""
+
+
+def library_names(root: Node) -> frozenset[bytes]:
+    """The `SCOPE_NAMES` the library *root* sets for a page that loads it: a declaration or an
+    assignment outside any function, and a member such as ``window.Xrm`` set anywhere.
+    """
+    outer: list[Node] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        outer.append(node)
+        if node.type not in _OWN_SCOPE:
+            stack.extend(node.children)
+        elif node.type.endswith("_declaration"):
+            name = node.child_by_field_name("name")
+            stack += [name] if name is not None else []
+    nodes = walk(root)
+    names = bound_names(outer) | bound_names(n for n in nodes if n.type == "assignment_expression")
+    return names | {b"Xrm"} if any(map(assigns_xrm, nodes)) else names
+
+
+def _is_window_parent(node: Node) -> bool:
+    """True for ``window.parent``."""
+    root = node.child_by_field_name("object") if _prop(node) == b"parent" else None
+    return root is not None and root.type == "identifier" and root.text == b"window"
+
+
 def _is_parent_xrm(xrm: Node) -> bool:
     """True for ``parent.Xrm`` or ``window.parent.Xrm``."""
     owner = xrm.child_by_field_name("object") if xrm.type == "member_expression" else None
     if owner is None:
         return False
     if owner.type == "identifier":
-        return owner.text == b"parent"
-    root = owner.child_by_field_name("object") if _prop(owner) == b"parent" else None
-    return root is not None and root.type == "identifier" and root.text == b"window"
+        return _prop(xrm) == b"Xrm" and owner.text == b"parent"
+    return _prop(xrm) == b"Xrm" and _is_window_parent(owner)
 
 
 def _context_problem(xrm: Node, bound: frozenset[bytes], page: Page | None) -> str | None:
@@ -285,19 +330,16 @@ def _context_problem(xrm: Node, bound: frozenset[bytes], page: Page | None) -> s
         if _in_optional_chain(xrm, owner):
             return "an optional chain: the rewrite would drop its short-circuit"
         return page.no_parent or None if page is not None else None
-    if xrm.type == "member_expression":
-        return "a qualified Xrm other than parent.Xrm may be another frame"
-    if b"Xrm" in bound:
-        return "Xrm is bound in this file, so it may not be the global"
-    return page.no_xrm or None if page is not None else None
+    problem = _xrm_problem(xrm, b"Xrm" in bound)
+    return problem or (page.no_xrm or None if page is not None else None)
 
 
-def _context_notes(plan: Plan, seen: list[Node], page: Page | None) -> Plan:
-    """*plan* with the ledger notes the ``Xrm`` nodes *seen* call for."""
+def _context_notes(plan: Plan, seen: list[Node], rewritten: list[Node], page: Page | None) -> Plan:
+    """*plan* with the ledger notes the ``Xrm`` nodes *seen* and those *rewritten* call for."""
     notes: list[str] = []
     if any(_is_parent_xrm(x) for x in seen):
         notes.append(PARENT_XRM_NOTE)
-    if page is not None and plan.edits and any(x.type == "identifier" for x in seen):
+    if page is not None and any(x.type == "identifier" for x in rewritten):
         notes.append(PAGE_XRM_NOTE)
     return replace(plan, notes=tuple(notes))
 
@@ -327,6 +369,7 @@ def _plan_global_context(root: Node, page: Page | None = None) -> Plan:
     nodes = walk(root)
     bound = bound_names(nodes)
     seen: list[Node] = []
+    rewritten: list[Node] = []
     for node in nodes if page is not None else ():
         xrm = node.child_by_field_name("object") if _prop(node) == b"Page" else None
         if xrm is None or not _is_xrm(xrm):
@@ -376,7 +419,8 @@ def _plan_global_context(root: Node, page: Page | None = None) -> Plan:
         else:
             text = (xrm.text or b"") + _GET_GLOBAL_CONTEXT
             edits.append(Edit(node.start_byte, node.end_byte, text))
-    return _context_notes(_finish(edits, unproven), seen, page)
+            rewritten.append(xrm)
+    return _context_notes(_finish(edits, unproven), seen, rewritten, page)
 
 
 register("global-context", Transform("javascript", (1, 3), _plan_global_context, needs_page=True))
@@ -416,7 +460,7 @@ def _called(member: Node) -> Node | None:
 
 def _xrm_problem(xrm: Node, shadowed: bool) -> str | None:
     if xrm.type == "member_expression":
-        return "a qualified Xrm (window.Xrm, parent.Xrm) may be another frame"
+        return "a qualified Xrm may be another frame"
     if shadowed:
         return "Xrm is bound in this file, so it may not be the global"
     return None
@@ -499,6 +543,7 @@ def _plan_context_settings(root: Node, page: Page | None = None) -> Plan:
     nodes = walk(root)
     bound = bound_names(nodes)
     seen: list[Node] = []
+    rewritten: list[Node] = []
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     for m in nodes:
@@ -534,12 +579,13 @@ def _plan_context_settings(root: Node, page: Page | None = None) -> Plan:
             use = _return_use(call) if name == b"getUserRoles" else None
             unproven.append(Unproven.at(m, reason or "not a direct call", use))
             continue
+        rewritten.append(xrm)
         gap = m.text[len(recv.text) : len(m.text) - len(name)]
         head = (xrm.text or b"") + _GET_GLOBAL_CONTEXT if direct else recv.text
         edits.append(
             Edit(recv.start_byte, call.end_byte, head + gap + CONTEXT_SETTINGS[name.decode()])
         )
-    return _context_notes(_finish(edits, unproven), seen, page)
+    return _context_notes(_finish(edits, unproven), seen, rewritten, page)
 
 
 register(
@@ -569,6 +615,7 @@ def _plan_server_url(root: Node, page: Page | None = None) -> Plan:
     bound = bound_names(nodes)
     gc_bound = b"GetGlobalContext" in (bound | page.bound if page is not None else bound)
     seen: list[Node] = []
+    rewritten: list[Node] = []
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     for m in nodes:
@@ -598,7 +645,8 @@ def _plan_server_url(root: Node, page: Page | None = None) -> Plan:
             unproven.append(Unproven.at(m, reason))
             continue
         edits.append(Edit(name.start_byte, name.end_byte, b"getClientUrl"))
-    return _context_notes(_finish(edits, unproven), seen, page)
+        rewritten += [found[0]] if found is not None else []
+    return _context_notes(_finish(edits, unproven), seen, rewritten, page)
 
 
 register("server-url", Transform("javascript", (1, 3), _plan_server_url, needs_page=True))
@@ -892,6 +940,8 @@ register(
 )
 
 
+ODATA_TRANSFORM = "odata-v2"
+"""The transform whose rewritten calls need the generated adapter loaded ahead of them."""
 HANDLER_TRANSFORM = "form-handler-context"
 """The id the form registration rule names. Its JS half is `_plan_handler_context`, its form XML
 half `inventory_form_handlers.plan_form_handlers`."""
