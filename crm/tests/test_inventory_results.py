@@ -15,6 +15,7 @@ import pytest
 from click.testing import CliRunner
 
 from crm.cli import cli
+from crm.core import inventory_results
 from crm.core.inventory_convert import LEDGER_NAME
 from crm.core.inventory_packages import (
     Edge,
@@ -134,6 +135,21 @@ def test_init_never_overwrites_a_file_or_writes_into_an_input(packages, results,
     assert not (packages / "results.json").exists()
 
 
+def test_init_does_not_overwrite_a_file_that_appears_while_it_reads(
+    packages, tmp_path, monkeypatch
+):
+    path = tmp_path / "results.json"
+
+    def read_slowly(folder):
+        path.write_text("recorded", encoding="utf-8")
+        return read_packages(folder)
+
+    monkeypatch.setattr(inventory_results, "read_packages", read_slowly)
+
+    assert "already exists" in _refused(_run("results", "init", packages, "--out", path))
+    assert path.read_text(encoding="utf-8") == "recorded"
+
+
 def _graph(tmp_path: Path) -> Path:
     """One requirement per way a patch can reach it, or not."""
     requirements = {
@@ -244,6 +260,37 @@ def test_init_refuses_a_convert_output_it_cannot_trust(tmp_path, entry, manifest
     error = _refused(_run("results", "init", packages, "--out", path, "--convert", convert))
 
     assert match in error
+    assert not path.exists()
+
+
+def _with_edge(packages: Path, **edge) -> Path:
+    file = packages / f"{PKG}.json"
+    document = _load(file)
+    document["edges"].append(edge)
+    file.write_text(json.dumps(document), encoding="utf-8")
+    return packages
+
+
+@pytest.mark.parametrize("edge", [{}, {"reason": "a reason of a later version"}])
+def test_init_leaves_the_mark_open_for_a_reference_it_cannot_classify(tmp_path, edge):
+    packages = _with_edge(_graph(tmp_path), **{"from": "process:p", "to": None}, **edge)
+    convert, path = _ledger(tmp_path / "convert"), tmp_path / "results.json"
+
+    _data(_run("results", "init", packages, "--out", path, "--convert", convert))
+
+    marks = {r["requirement"]: r["touched_by_patch"] for r in _load(path)["results"]}
+    assert marks["req-process"] is None
+    assert marks["req-form"] is False
+
+
+@pytest.mark.parametrize("reason", [["dynamic"], {}, 1])
+def test_init_refuses_an_edge_whose_reason_is_no_text(tmp_path, reason):
+    packages = _with_edge(_graph(tmp_path), **{"from": "process:p", "to": None}, reason=reason)
+    convert, path = _ledger(tmp_path / "convert"), tmp_path / "results.json"
+
+    error = _refused(_run("results", "init", packages, "--out", path, "--convert", convert))
+
+    assert "malformed edges" in error
     assert not path.exists()
 
 
@@ -398,7 +445,10 @@ def test_records_running_at_the_same_time_lose_no_result(packages, results):
 def test_record_refuses_an_empty_value(packages, results, flags):
     before = results.read_bytes()
 
-    assert _record(packages, results, REQ, "blocked", *flags).exit_code == 2
+    refused = _record(packages, results, REQ, "blocked", *flags)
+
+    assert refused.exit_code == 2
+    assert flags[0] in refused.output
     assert results.read_bytes() == before
 
 

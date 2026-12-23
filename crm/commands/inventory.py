@@ -637,7 +637,7 @@ def inventory_results_group():
     "convert_out",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="The folder `crm inventory convert --out` wrote for the same inventory: marks each"
-    " requirement as touched or untouched by a patch.",
+    " requirement as touched or untouched by a patch, or null where that is not known.",
 )
 @pass_ctx
 def inventory_results_init_cmd(
@@ -650,12 +650,11 @@ def inventory_results_init_cmd(
     verify` to judge. With --convert each row gets `touched_by_patch`: true when a patched
     component is the requirement's member or one it depends on in the packages' graph (for an
     effective ribbon also its entity's or the application's ribbon diff), null when none is but
-    a reference on the way could not be resolved, else false. It says
-    what to test first and is no result: an untouched requirement is still not tested, and
-    `verify` ignores the mark. An --out that exists or is inside PACKAGES or the convert folder,
-    an unreadable input or a convert output of another inventory exits 1. Returns the
-    packages_sha256, the package and requirement counts and, with --convert, the touched,
-    untouched and undetermined counts.
+    a reference on the way could not be resolved, else false. It says what to test first and is
+    no result: an untouched requirement is still not tested, and `verify` ignores the mark. An
+    --out that exists or is inside PACKAGES or the convert folder, an unreadable input or a
+    convert output of another inventory exits 1. Returns the packages_sha256, the package and
+    requirement counts and, with --convert, the touched, untouched and undetermined counts.
     """
     try:
         data = {"out": str(out_file), **init_results(packages, out_file, convert_out)}
@@ -744,8 +743,14 @@ def inventory_results_record_cmd(
     against another packages output exits 1 and changes nothing. Returns the row, with the
     requirement's kind and member.
     """
-    if "" in (*errors, *open_decisions, *(environment or ()), *(v for d in deployed for v in d)):
-        raise click.UsageError("an empty value is not allowed; omit the flag instead.")
+    for flag, values in {
+        "--error": errors,
+        "--open-decision": open_decisions,
+        "--environment": environment or (),
+        "--deployed": [v for pair in deployed for v in pair],
+    }.items():
+        if "" in values:
+            raise click.UsageError(f"{flag}: an empty value is not allowed; omit the flag instead.")
     details = {
         "expected": expected,
         "actual": actual,

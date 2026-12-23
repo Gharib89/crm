@@ -18,7 +18,7 @@ from typing import Any, cast
 from crm.core.inventory import InventoryError, require_outside
 from crm.core.inventory_applied import read_ledger
 from crm.core.inventory_convert import LEDGER_NAME
-from crm.core.inventory_packages import PackagesOutput, read_packages
+from crm.core.inventory_packages import OUT_OF_SCOPE, PackagesOutput, read_packages
 from crm.core.inventory_verify import SCHEMA_VERSION, parse_results, read_results
 from crm.core.state_home import atomic_write, folder_lock
 
@@ -26,10 +26,10 @@ EVIDENCE_FOLDER = "evidence"
 """Where the evidence copies go, beside the results file."""
 _UNRESOLVED = "?"
 """The graph node of a reference whose target is not known, so it may be a patched one."""
-_UNRESOLVED_REASONS = frozenset(("dynamic", "unresolved_url", "unreadable"))
-"""The unknown edges that can hide a component of the inventory.
+_OUTSIDE_REASONS = frozenset(("external_url", "isv_page", "not_in_inventory", OUT_OF_SCOPE))
+"""The unknown edges that name something the inventory does not hold, which convert cannot patch.
 
-Every other one names something the inventory does not hold, which convert cannot patch.
+Every other reason, a missing one included, leaves open whether the target is a patched one.
 """
 _NAME_BYTES = 200
 """The most bytes of an evidence file's name its copy keeps, from the end, so that the hash
@@ -76,10 +76,14 @@ def _dependencies(packages: PackagesOutput) -> dict[str, set[str]]:
         edges = document.get("edges")
         for edge in cast(list[Any], edges) if isinstance(edges, list) else [None]:
             ends = cast(dict[str, Any], edge) if isinstance(edge, dict) else {}
-            source, target = ends.get("from"), ends.get("to")
-            if not isinstance(source, str) or not isinstance(target, str | None):
+            source, target, reason = ends.get("from"), ends.get("to"), ends.get("reason")
+            if not (
+                isinstance(source, str)
+                and isinstance(target, str | None)
+                and isinstance(reason, str | None)
+            ):
                 raise InventoryError(f"{pid}.json: malformed edges")
-            if target is None and ends.get("reason") in _UNRESOLVED_REASONS:
+            if target is None and reason not in _OUTSIDE_REASONS:
                 target = _UNRESOLVED
             if target is not None:
                 out.setdefault(source, set()).add(target)
@@ -120,6 +124,12 @@ def _dump(data: Mapping[str, Any]) -> bytes:
         raise InventoryError(f"a text of the result is not valid Unicode: {exc}") from exc
 
 
+def _require_new(out: Path) -> None:
+    """Refuse an *out* that exists, since it may hold recorded results."""
+    if out.exists():
+        raise InventoryError(f"--out {out} already exists; name a new file")
+
+
 def init_results(packages_dir: Path, out: Path, convert_out: Path | None = None) -> dict[str, Any]:
     """Write *out* with one ``not_tested`` row per requirement of *packages_dir*.
 
@@ -134,8 +144,7 @@ def init_results(packages_dir: Path, out: Path, convert_out: Path | None = None)
         InventoryError: *out* exists or is inside an input, an input is unreadable, or
             *convert_out* was made from another inventory.
     """
-    if out.exists():
-        raise InventoryError(f"--out {out} already exists; name a new file")
+    _require_new(out)
     require_outside(out, packages_dir)
     packages = read_packages(packages_dir)
     marks: Counter[bool | None] | None = None
@@ -155,7 +164,11 @@ def init_results(packages_dir: Path, out: Path, convert_out: Path | None = None)
                 marks[row["touched_by_patch"]] += 1
             rows.append(row)
     data = {"schema_version": SCHEMA_VERSION, "packages_sha256": packages.sha256, "results": rows}
-    atomic_write(out, _dump(data))
+    content = _dump(data)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with folder_lock(out.parent):
+        _require_new(out)
+        atomic_write(out, content)
     return {
         "packages_sha256": packages.sha256,
         "packages": len(packages.requirements),

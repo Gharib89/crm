@@ -59,8 +59,8 @@ failing or blocked requirement has its error or trace saved.
 ## Choose the test kind each requirement needs
 
 Start the verification results file once with `crm inventory results init`, passing
-the convert output as `--convert`. Test the requirements it marks `touched_by_patch`
-first, then the rest.
+the convert output as `--convert`. Test the requirements whose `touched_by_patch`
+is `true` first, then `null` (a patch may reach them), then `false`.
 
 Read each package's `verification` entries from `crm inventory packages`
 (`index.json` lists the packages, `<package id>.json` holds each). A requirement states its kind; the test that proves it:

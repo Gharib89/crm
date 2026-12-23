@@ -86,7 +86,8 @@ Run `init` once per packages output, then `record` after each requirement's test
   the results file's folder>", "sha256"}], "expected", "actual", "deployed": [{"component",
   "sha256"}], "errors": ["<text>"], "environment": {"profile", "org"}, "open_decisions":
   ["<text>"], "negative_control": true}`. Add it last: the next `record --negative-control` for
-  that requirement replaces every control row, and a `record` without it every other row.
+  that requirement replaces all its control rows, and a `record` without the flag all its check
+  rows.
 
 ## Judging recorded verification results (`crm inventory verify`)
 
