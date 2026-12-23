@@ -22,11 +22,11 @@ has its gate; stop at the first that fails.
 1. Confirm the target (above). Gate: whoami matches the named dev or test org.
 2. Deploy by the route that fits the component, then publish once, last.
    - The web resources convert patched, and the adapter they call: `crm webresource
-     push --ledger`, once per package. Then `crm webresource update` each one you
-     finished by hand, from its repository file. Send each form and ribbon diff in
-     `not_deployed` by the XML route below; an `odata_adapter` item there means
-     re-run convert with `--adapter-resource` first. The `crm` skill's web resource
-     page has the details.
+     push --ledger`, once per package. An `odata_adapter` item in `not_deployed`
+     means re-run convert with `--adapter-resource` and push again before going on.
+     Then `crm webresource update` each one you finished by hand, from its
+     repository file, and send each form and ribbon diff in `not_deployed` by the
+     XML route below. The `crm` skill's web resource page has the details.
    - Any other web resource: `crm webresource update` by name (`create` where the
      target lacks it), or `push` of a folder whose paths give the names.
    - A plug-in assembly: `crm plugin register-assembly`.
