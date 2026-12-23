@@ -218,8 +218,14 @@ def test_a_bare_static_property_read_as_a_value_is_a_use() -> None:
 
 @pytest.mark.parametrize(
     "body",
-    ["Use(CurrentUser);", "k = CurrentUser;", "return CurrentUser;", 'var s = $"{CurrentUser}";'],
-    ids=["argument", "assignment", "return", "interpolation"],
+    [
+        "Use(CurrentUser);",
+        "k = CurrentUser;",
+        "return CurrentUser;",
+        'var s = $"{CurrentUser}";',
+        "CurrentUser?.Flush();",
+    ],
+    ids=["argument", "assignment", "return", "interpolation", "null-conditional"],
 )
 def test_a_bare_static_property_in_each_value_position_is_a_use(body: str) -> None:
     assert set(_uses(body, STATIC_REGISTRY)) == {"Microsoft.Win32.Registry"}

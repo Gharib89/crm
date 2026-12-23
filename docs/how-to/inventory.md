@@ -1162,14 +1162,15 @@ access. A target-typed `new(...)` takes its type from the declaration it initial
 call, or a bare capitalized name such as `LocalMachine`, under `using static` counts as a use of
 every listed type imported that way unless the file declares the name: the syntax tree cannot say
 which type owns the member, so a name like `Path.Combine` next to `using static System.IO.File`
-over-reports. The files read are the `.cs` files under the project's folder, less `bin`, `obj` and
+over-reports. Preprocessor conditions are not evaluated: code in every branch of an `#if`, `#elif` or
+`#else` counts, `#if false` included. The files read are the `.cs` files under the project's folder, less `bin`, `obj` and
 any folder holding another project: a shared library reached through a
 `ProjectReference`, or a file linked from outside the folder, is not scanned.
 
 Each flagged file gives one `blocker` per rule. Its evidence is the file's repository `path`, the
 `sha256` of its normalized bytes, the first ten `locations` (line and column of each use) and the
-`match_count`. A file that cannot be read, is not UTF-8 or parses with errors is one `unknown` for the
-file, naming no rule, with the reason, and the project's other files still report. These rules detect and
+`match_count`. A file that cannot be read, is not UTF-8 or parses with errors in any
+branch is one `unknown` for the file, naming no rule, with the reason, and the project's other files still report. These rules detect and
 record only: they name no transform, so [convert](#convert-code) reads no `.cs` file and writes
 no patch or ledger entry for them. The sandbox refactor stays work for a human or an agent.
 

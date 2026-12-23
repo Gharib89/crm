@@ -84,6 +84,7 @@ _VALUE_PARENTS = frozenset(
         "argument",
         "assignment_expression",
         "binary_expression",
+        "conditional_access_expression",
         "conditional_expression",
         "return_statement",
         "arrow_expression_clause",
