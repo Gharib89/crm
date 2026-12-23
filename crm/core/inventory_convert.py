@@ -801,6 +801,14 @@ def _not_on_a_form(
     return f"parent.Xrm works only in a page on a form, and in the dependency graph {where}"
 
 
+def _library_sets(record: Record, folder: Path) -> frozenset[bytes] | str:
+    """The names the script *record* sets for a page that loads it, or why it was not read."""
+    if not record.artifacts:
+        return "the inventory holds no content for it"
+    data = read_verified(record.artifacts[0], folder)
+    return data if isinstance(data, str) else library_names(parse("javascript", data))
+
+
 def _eligible(
     forms: list[_Form],
     libraries: dict[str, tuple[str, str, str]],
@@ -1249,7 +1257,7 @@ def convert(
         return {
             str(r.fields.get("name", "")).lower(): r
             for r in inv.records
-            if r.kind == "web_resource" and r.fields.get("web_resource_type") == 3 and r.artifacts
+            if r.kind == "web_resource" and r.fields.get("web_resource_type") == 3
         }
 
     def page_facts(key: str, name: str, text: bytes) -> Page:
@@ -1264,18 +1272,18 @@ def convert(
             edges = graph()
             no_parent = edges if isinstance(edges, str) else _not_on_a_form(key, edges, records)
         for library in sorted(loaded_names(text, name) & scripts().keys()):
-            try:
-                code = (inventory_dir / scripts()[library].artifacts[0].path).read_bytes()
-            except OSError as exc:
-                problem = f"{library}, which the page loads, cannot be read: {exc.strerror or exc}"
+            names = _library_sets(scripts()[library], inventory_dir)
+            if isinstance(names, str):
+                problem = f"the page loads {library}, which is not proven: {names}"
                 no_xrm, no_parent = no_xrm or problem, no_parent or problem
                 continue
-            names = library_names(parse("javascript", code))
             bound |= names & {b"GetGlobalContext"}
             if b"Xrm" in names:
-                no_xrm = no_xrm or f"{library} sets Xrm, so it may not be the global"
+                no_xrm = no_xrm or f"{library} may set Xrm, so it may not be the global"
             if b"parent" in names:
-                no_parent = no_parent or f"{library} sets parent, so it may not be the parent frame"
+                no_parent = (
+                    no_parent or f"{library} may set parent, so it may not be the parent frame"
+                )
         return Page(bound, no_xrm, no_parent)
 
     for (kind, key, path), group in sorted(

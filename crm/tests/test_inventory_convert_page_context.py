@@ -71,6 +71,7 @@ FORM_PAGES = {
     "sets": _html(f"parent.Xrm = fake;\nvar v = parent.{CTX}.getVersion();\n"),
     "reframed": _html(f"window.parent = fake;\nvar v = parent.{CTX}.getVersion();\n"),
     "loads": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("frame")),
+    "loads-opener": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("opener")),
     "local": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("local")),
     "half": _html(f"var v = parent.{CTX}.getVersion();\nvar w = {CTX}.getVersion();\n"),
     "attribute": _html(body=f'<body><a onclick="go(parent.{CTX}.getVersion())">x</a></body>'),
@@ -78,14 +79,29 @@ FORM_PAGES = {
 LIBRARIES = {
     "frame": "var parent = {};\n",
     "alias": "(function () { window.Xrm = window.parent.Xrm; })();\n",
-    "local": "(function (window) { var parent = 1; function Xrm() {} })(window);\n",
+    "opener": "(function () { parent = window.opener; })();\n",
+    "undeclared": "function init() { var a; Xrm = window.opener.Xrm; }\ninit();\n",
+    "subscript": "window['Xrm'] = window.opener.Xrm;\n",
+    "getter": "window.GetGlobalContext = other;\n",
+    "local": (
+        "(function (window) { var parent = 1; function Xrm() {}\n"
+        "  function up(el) { parent = el; for (var Xrm in el) {} } })(window);\n"
+    ),
 }
 DASHBOARDS = {"board": 0, "interactive": 10, "contextual": 13, "powerbi": 103}
 OTHER_PAGES = {
     "map": _html(f"var v = parent.{CTX}.getVersion();\n"),
     "alone": _html(f"var v = parent.{CTX}.getVersion();\n"),
     **{n: _html(f"var v = parent.{CTX}.getVersion();\n") for n in DASHBOARDS},
-    "loads-alias": _html(f"var v = {CTX}.getVersion();\n", head=CLIENT_CONTEXT + _src("alias")),
+    **{
+        f"loads-{n}": _html(f"var v = {CTX}.getVersion();\n", head=CLIENT_CONTEXT + _src(n))
+        for n in ("alias", "undeclared", "subscript", "empty")
+    },
+    "loads-getter": _html("var u = GetGlobalContext().getServerUrl();\n", head=_src("getter")),
+    "two-links": _html(
+        body='<body><a onclick="x(GetGlobalContext().getServerUrl())">x</a>\n'
+        '<a onclick="z(parent.Xrm.Page.getAttribute(1))">z</a></body>'
+    ),
     "global": _html(
         f"var v = {CTX}.getVersion();\nvar u = GetGlobalContext().getServerUrl();\n",
         head=CLIENT_CONTEXT,
@@ -102,8 +118,10 @@ def _url(page: str) -> str:
     return f"<control><parameters><Url>new_/html/{page}.htm</Url></parameters></control>"
 
 
-def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
-    """*drop* names a form or script artifact to delete after the packages are made."""
+def _run(root: Path, *flags: str, drop: str | None = None, text: str | None = None) -> dict:
+    """*drop* names a form or script artifact to delete, or to overwrite with *text*, after the
+    packages are made.
+    """
     folder = root / "inv"
     folder.mkdir(parents=True)
     records = [
@@ -112,6 +130,8 @@ def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
     ]
     records.append(_web("new_/scripts/lib.js", SCRIPT, folder))
     records += [_web(f"new_/scripts/{n}.js", text, folder) for n, text in LIBRARIES.items()]
+    empty = {"name": "new_/scripts/empty.js", "web_resource_type": 3}
+    records.append(_record("web_resource", empty, folder))
     boards = [(name, code, (name,)) for name, code in DASHBOARDS.items()]
     for name, code, pages in (("Main", 2, FORM_PAGES), *boards):
         fields = {"entity": "account", "form_type": code, "name": name}
@@ -134,7 +154,8 @@ def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
     write_packages(built, root / "packages")
     if drop is not None:
         gone = next(r for r in records if r.fields.get("name") == drop)
-        (folder / gone.artifacts[0].path).unlink()
+        artifact = folder / gone.artifacts[0].path
+        artifact.unlink() if text is None else artifact.write_text(text, encoding="utf-8")
     args = ["--json", "inventory", "convert", str(folder), "--findings", str(findings)]
     args += ["--packages", str(root / "packages"), "--target-inventory", str(root / "target")]
     res = CliRunner().invoke(cli, [*args, "--out", str(root / "out"), *flags])
@@ -234,11 +255,23 @@ def test_a_page_that_replaces_the_parent_or_its_xrm_is_not_rewritten(run, page):
 
 
 @pytest.mark.parametrize(
-    ("page", "said"), [("loads", "frame.js sets parent"), ("loads-alias", "alias.js sets Xrm")]
+    ("page", "said"),
+    [
+        ("loads", "frame.js may set parent"),
+        ("loads-opener", "opener.js may set parent"),
+        ("loads-alias", "alias.js may set Xrm"),
+        ("loads-undeclared", "undeclared.js may set Xrm"),
+        ("loads-subscript", "subscript.js may set Xrm"),
+    ],
 )
 def test_a_library_that_sets_the_name_for_the_page_stops_the_rewrite(run, page, said):
     ((_, reason),) = _reviews(run, page)
     assert said in reason
+
+
+def test_a_library_that_replaces_get_global_context_stops_the_rename(run):
+    ((_, reason),) = _reviews(run, "loads-getter", URL_RULE)
+    assert "GetGlobalContext is bound" in reason
 
 
 def test_a_library_that_only_binds_the_name_inside_a_function_does_not(run):
@@ -252,6 +285,8 @@ def test_a_note_names_only_what_the_entry_relies_on(run):
     assert "deprecated" in note
     (note,) = _entries(run, "attribute")[PAGE_RULE]["notes"]
     assert "deprecated" in note
+    entries = _entries(run, "two-links")
+    assert "notes" in entries[PAGE_RULE] and "notes" not in entries[URL_RULE]
 
 
 def test_an_unqualified_xrm_needs_the_client_context_script(run):
@@ -295,7 +330,13 @@ def test_an_unreadable_graph_leaves_the_qualified_calls(tmp_path):
     assert "cannot be read" in reason
 
 
-def test_an_unreadable_library_leaves_the_calls_of_the_page_that_loads_it(tmp_path):
-    run = _run(tmp_path, drop="new_/scripts/alias.js")
+@pytest.mark.parametrize(("text", "said"), [(None, "unreadable"), ("var a;", "changed")])
+def test_an_unreadable_library_leaves_the_calls_of_the_page_that_loads_it(tmp_path, text, said):
+    run = _run(tmp_path, drop="new_/scripts/alias.js", text=text)
     ((_, reason),) = _reviews(run, "loads-alias")
-    assert "alias.js" in reason and "cannot be read" in reason
+    assert "alias.js" in reason and said in reason
+
+
+def test_a_library_with_no_stored_content_leaves_the_calls_too(run):
+    ((_, reason),) = _reviews(run, "loads-empty")
+    assert "empty.js" in reason and "no content" in reason

@@ -249,22 +249,40 @@ def _binds_name(node: Node, name: bytes) -> bool:
 
 
 def bound_names(nodes: Iterable[Node]) -> frozenset[bytes]:
-    """The `SCOPE_NAMES` that *nodes* declare or assign, in any scope. Setting ``window.parent``
-    or ``parent.Xrm`` counts as binding ``parent``.
+    """The `SCOPE_NAMES` that *nodes* declare or assign, in any scope. Setting ``window.parent``,
+    ``parent.Xrm`` or ``window.GetGlobalContext`` counts; ``window.Xrm`` is `page_bindings`' own.
     """
     names: set[bytes] = set()
     for n in nodes:
         names.update(name for name in SCOPE_NAMES if _binds_name(n, name))
-        left = n.child_by_field_name("left") if n.type == "assignment_expression" else None
-        if left is not None and (_is_parent_xrm(left) or _is_window_parent(left)):
-            names.add(b"parent")
+        names |= _set_members(n) - {b"Xrm"}
     return frozenset(names)
 
 
-def assigns_xrm(node: Node) -> bool:
-    """True for ``<owner>.Xrm = ...``, which sets the ``Xrm`` a page's scripts read."""
+def page_bindings(nodes: Iterable[Node]) -> frozenset[bytes]:
+    """The `bound_names` of *nodes*, and ``Xrm`` when one sets ``<owner>.Xrm``, which is the
+    ``Xrm`` the other scripts of a page read.
+    """
+    nodes = list(nodes)
+    return bound_names(nodes).union(*map(_set_members, nodes))
+
+
+def _set_members(node: Node) -> frozenset[bytes]:
+    """The `SCOPE_NAMES` the assignment *node* sets through a member, written with a dot or a
+    string subscript. The owner of an ``Xrm`` may be an alias of ``window``, so any owner counts.
+    """
     left = node.child_by_field_name("left") if node.type == "assignment_expression" else None
-    return left is not None and _prop(left) == b"Xrm"
+    owner = left.child_by_field_name("object") if left is not None else None
+    if left is None or owner is None:
+        return frozenset()
+    index = left.child_by_field_name("index")
+    name = _prop(left) if index is None else (index.text or b"").strip(b"\"'`")
+    if name == b"Xrm":
+        framed = owner.text == b"parent" or _is_window_parent(owner)
+        return frozenset((name, b"parent") if framed else (name,))
+    if name in (b"parent", b"GetGlobalContext") and owner.text == b"window":
+        return frozenset((name,))
+    return frozenset()
 
 
 _OWN_SCOPE = frozenset(
@@ -281,22 +299,54 @@ _OWN_SCOPE = frozenset(
 
 
 def library_names(root: Node) -> frozenset[bytes]:
-    """The `SCOPE_NAMES` the library *root* sets for a page that loads it: a declaration or an
-    assignment outside any function, and a member such as ``window.Xrm`` set anywhere.
+    """The `SCOPE_NAMES` the library *root* sets for a page that loads it: a declaration outside
+    any function, an assignment to a name no function around it declares, and a member such as
+    ``window.Xrm`` set anywhere.
     """
-    outer: list[Node] = []
-    stack = [root]
+    names: frozenset[bytes] = frozenset()
+    pending: list[tuple[Node, frozenset[bytes]]] = [(root, frozenset())]
+    while pending:
+        scope, outer = pending.pop()
+        own, nested = _scope_nodes(scope)
+        assigned = [n for n in own if _assigns_bare(n)]
+        declared = bound_names(n for n in own if n.type in _NAMES and not _assigns_bare(n))
+        names |= page_bindings(n for n in own if n.type == "assignment_expression")
+        if scope == root:
+            names |= declared
+        else:
+            outer |= declared
+        names |= bound_names(assigned) - outer
+        pending += [(fn, outer) for fn in nested]
+    return names
+
+
+def _scope_nodes(scope: Node) -> tuple[list[Node], list[Node]]:
+    """The nodes of *scope* outside its nested functions, a nested declaration's name included,
+    and those functions.
+    """
+    own: list[Node] = []
+    nested: list[Node] = []
+    stack = list(scope.children)
     while stack:
         node = stack.pop()
-        outer.append(node)
-        if node.type not in _OWN_SCOPE:
-            stack.extend(node.children)
-        elif node.type.endswith("_declaration"):
-            name = node.child_by_field_name("name")
+        if node.type in _OWN_SCOPE:
+            nested.append(node)
+            name = node.child_by_field_name("name") if node.type.endswith("_declaration") else None
             stack += [name] if name is not None else []
-    nodes = walk(root)
-    names = bound_names(outer) | bound_names(n for n in nodes if n.type == "assignment_expression")
-    return names | {b"Xrm"} if any(map(assigns_xrm, nodes)) else names
+        else:
+            own.append(node)
+            stack.extend(node.children)
+    return own, nested
+
+
+def _assigns_bare(node: Node) -> bool:
+    """True when *node* is a name assigned where it stands, with no declaration."""
+    parent = node.parent
+    if parent is None or parent.child_by_field_name("left") != node:
+        return False
+    if parent.type == "for_in_statement":
+        return parent.child_by_field_name("kind") is None
+    return parent.type in ("assignment_expression", "augmented_assignment_expression")
 
 
 def _is_window_parent(node: Node) -> bool:

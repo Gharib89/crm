@@ -24,8 +24,7 @@ from crm.core.inventory_transforms import (
     Edit,
     Plan,
     Unproven,
-    assigns_xrm,
-    bound_names,
+    page_bindings,
     walk,
 )
 
@@ -38,7 +37,8 @@ HTML_PAGE = 1
 _OPEN = re.compile(r"<script\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>", re.IGNORECASE)
 _CLOSE = re.compile(r"</script\s*>", re.IGNORECASE)
 _SCHEME = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
-_PARENT_XRM = re.compile(r"\bparent\s*\.\s*Xrm\b")
+_PARENT_XRM = re.compile(r"\bparent\s*\.\s*Xrm\b[\w$.()\s]*\Z")
+"""A call chain on ``parent.Xrm`` that runs to the end of the text."""
 _CLASSIC = frozenset(
     ("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
 )
@@ -210,9 +210,7 @@ def page_names(text: bytes, language: str) -> frozenset[bytes]:
     names: frozenset[bytes] = frozenset()
     for tag in script_tags(text) or ():
         if tag.inline:
-            nodes = walk(parse(language, text[tag.body[0] : tag.body[1]]))
-            names |= bound_names(nodes)
-            names |= {b"Xrm"} if any(assigns_xrm(n) for n in nodes) else frozenset()
+            names |= page_bindings(walk(parse(language, text[tag.body[0] : tag.body[1]])))
     return names
 
 
@@ -241,27 +239,25 @@ def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | st
     page = text.decode("utf-8")
     code, _ = live_code(HTML_PAGE, page)
     bodies = [t.body for t in script_tags(text) or () if t.inline]
-
-    def found(regex: re.Pattern[str]) -> list[int]:
-        return [len(page[: m.start()].encode("utf-8")) for m in regex.finditer(code)]
-
-    def is_outside(at: int) -> bool:
-        return not any(low <= at < high for low, high in bodies)
-
-    live = found(pattern)
+    live = list(pattern.finditer(code))
     if not (live or plan.edits or plan.unproven) and pattern.search(page):
         return "the rule matches only a comment, a string or the markup, not code the page runs"
-    outside = [
-        Unproven(
-            text.count(b"\n", 0, at) + 1,
-            "the call is outside the page's inline scripts (an attribute or a script of another"
-            " type), which convert does not rewrite",
+    outside: list[Unproven] = []
+    framed = False
+    for m in live:
+        at = len(page[: m.start()].encode("utf-8"))
+        if any(low <= at < high for low, high in bodies):
+            continue
+        outside.append(
+            Unproven(
+                text.count(b"\n", 0, at) + 1,
+                "the call is outside the page's inline scripts (an attribute or a script of another"
+                " type), which convert does not rewrite",
+            )
         )
-        for at in filter(is_outside, live)
-    ]
-    notes = plan.notes
-    if outside and PARENT_XRM_NOTE not in notes and any(map(is_outside, found(_PARENT_XRM))):
-        notes = (PARENT_XRM_NOTE, *notes)
+        framed = framed or bool(_PARENT_XRM.search(code[max(0, m.end() - 200) : m.end()]))
+    noted = framed and PARENT_XRM_NOTE not in plan.notes
+    notes = (PARENT_XRM_NOTE, *plan.notes) if noted else plan.notes
     sites = sorted((*plan.unproven, *outside), key=lambda u: u.line)
     return replace(plan, unproven=tuple(sites), notes=notes)
 

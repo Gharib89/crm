@@ -1513,7 +1513,8 @@ Under `--out`, per work package and component:
 and keep the qualifier: `parent.Xrm.Page.context.getServerUrl()` becomes
 `parent.Xrm.Utility.getGlobalContext().getClientUrl()`. Any other qualifier (`top.Xrm`,
 `opener.Xrm`, `parent.parent.Xrm`) is a manual-review entry, and so is a call in a file, or a
-page, that binds its own `parent`, or sets `window.parent` or `parent.Xrm`.
+page, that binds its own `parent`, or sets `window.parent`, `parent.Xrm` or
+`window.GetGlobalContext`.
 
 In a script a qualified call is rewritten wherever the script loads. In a page four more rules hold:
 
@@ -1526,9 +1527,11 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
 - An unqualified `Xrm.Page.context` call is rewritten only when the page loads
   `ClientGlobalContext.js.aspx`. On Dataverse online 9.2 that script sets `window.Xrm` when the
   host page has one, but Microsoft does not support it: `GetGlobalContext()` is the documented call.
-- A script web resource the page loads that sets `Xrm` or `parent` for the page (a top-level
-  declaration, or `window.Xrm = ...` anywhere), or one that cannot be read, sends the page's calls on
-  that name to manual review. A script from outside the inventory is not checked.
+- A script web resource the page loads that may set `Xrm`, `parent` or `GetGlobalContext` for the
+  page (a top-level declaration, an assignment with no `var` around it, or `window.Xrm = ...`
+  anywhere) sends the page's calls on that name to manual review. One the inventory holds no
+  content for, or whose file is missing or changed since extraction, does so for `Xrm` and `parent`.
+  A script from outside the inventory is not checked.
 - Form access (`parent.Xrm.Page.getAttribute(...)`) is a manual-review entry at its own line, and so
   is a call in an event attribute such as `onclick`. The page's other calls are still patched.
 
