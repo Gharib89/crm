@@ -46,6 +46,7 @@ from xml.etree.ElementTree import ParseError
 from crm.core.code_parse import error_count, parse
 from crm.core.inventory import (
     MANIFEST_NAME,
+    Inventory,
     InventoryError,
     Record,
     normalize_text,
@@ -777,6 +778,22 @@ def _other_scripts(
     return others
 
 
+def _unread_openers(inv: Inventory, edges: Iterable[Edge]) -> str:
+    """Why *edges* may miss an opener of a page, or "" when every kind that opens one was read.
+
+    The merged ``ribbon`` holds what a ``ribbon_diff`` adds, so that kind is not asked for.
+    """
+    for kind in ("form", "ribbon", "sitemap", "web_resource"):
+        coverage = inv.coverage.get(kind)
+        status = coverage.status if coverage is not None else "missing"
+        if status != "complete":
+            return f"the {kind} coverage is {status}, so another opener may exist"
+    broken = sorted(
+        e.source for e in edges if e.reason == "unreadable" and e.source.startswith("form:")
+    )
+    return f"{broken[0]} cannot be read in full, so another opener may exist" if broken else ""
+
+
 def _not_on_a_form(
     key: str, edges: Iterable[Edge], records: Mapping[tuple[str, str], Record]
 ) -> str:
@@ -1248,11 +1265,12 @@ def convert(
 
     @cache
     def graph() -> set[Edge] | str:
-        """The dependency graph, or why it cannot be read."""
+        """The dependency graph, or why it proves no page's openers."""
         try:
-            return reference_edges(inv, inventory_dir, verified=True)
+            edges = reference_edges(inv, inventory_dir, verified=True)
         except InventoryError as exc:
             return f"the dependency graph cannot be read: {exc}"
+        return _unread_openers(inv, edges) or edges
 
     @cache
     def scripts() -> dict[str, Record]:

@@ -132,9 +132,17 @@ def _url(page: str) -> str:
     return f"<control><parameters><Url>new_/html/{page}.htm</Url></parameters></control>"
 
 
-def _run(root: Path, *flags: str, drop: str | None = None, text: str | None = None) -> dict:
+def _run(
+    root: Path,
+    *flags: str,
+    drop: str | None = None,
+    text: str | None = None,
+    unread: str | None = None,
+    broken_form: bool = False,
+) -> dict:
     """*drop* names a form, a script or the sitemap whose artifact to delete, or to overwrite
-    with *text*, after the packages are made.
+    with *text*, after the packages are made. *unread* names a kind whose read failed, so the
+    inventory holds none of it, and *broken_form* adds a form whose XML does not parse.
     """
     folder = root / "inv"
     folder.mkdir(parents=True)
@@ -157,7 +165,17 @@ def _run(root: Path, *flags: str, drop: str | None = None, text: str | None = No
     records.append(
         _record("sitemap", {"unique_name": None}, folder, files=[("sitemap.xml", sitemap)])
     )
-    _write(folder, "crm2011", records, ("web_resource", "form", "sitemap"))
+    if broken_form:
+        fields = {"entity": "contact", "form_type": 2, "name": "Broken"}
+        fields |= {"handlers": [], "libraries": []}
+        records.append(_record("form", fields, folder, files=[("form.xml", "<form><Url>")]))
+    records = [r for r in records if r.kind != unread]
+    _write(folder, "crm2011", records, ("web_resource", "form", "sitemap", "ribbon"))
+    if unread is not None:
+        path = folder / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["coverage"][unread] |= {"status": "failed", "errors": ["HTTP 500"]}
+        path.write_text(json.dumps(manifest), encoding="utf-8")
     target = _entity("account", "accounts", {"name": "String", "accountid": "Uniqueidentifier"})
     _write(root / "target", "onprem", target, ("entity", "attribute"))
     findings = root / "findings.json"
@@ -355,6 +373,18 @@ def test_an_unproven_graph_leaves_the_qualified_calls(tmp_path, drop, text, said
     run = _run(tmp_path, drop=drop, text=text)
     ((_, reason),) = _reviews(run, "both")
     assert "graph cannot be read" in reason and said in reason
+
+
+@pytest.mark.parametrize(("kind", "page"), [("sitemap", "both"), ("ribbon", "odata")])
+def test_an_opener_kind_that_was_not_read_leaves_the_qualified_calls(tmp_path, kind, page):
+    ((_, reason),) = _reviews(_run(tmp_path, unread=kind), page)
+    assert f"{kind} coverage is failed" in reason
+
+
+def test_a_form_that_does_not_parse_leaves_the_qualified_calls(tmp_path):
+    run = _run(tmp_path, broken_form=True)
+    ((_, reason),) = _reviews(run, "odata")
+    assert "cannot be read in full" in reason and "broken" in reason.lower()
 
 
 @pytest.mark.parametrize(("text", "said"), [(None, "unreadable"), ("var a;", "changed")])
