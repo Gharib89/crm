@@ -20,8 +20,10 @@ Starts once the loop in `reference/remediation.md` has a green build. Each step
 has its gate; stop at the first that fails.
 
 1. Confirm the target (above). Gate: whoami matches the named dev or test org.
-2. Deploy by the route that fits the component. A web resource: `crm webresource
-   push`. A plug-in assembly: `crm plugin register-assembly`. Form, ribbon or
+2. Deploy by the route that fits the component. A web resource convert
+   patched: `crm webresource push --ledger`, staged; its `not_deployed` list goes out
+   by the XML route below before the publish. Any other web resource: `crm webresource
+   push` of a folder, or `update` by name where the name does not follow the folder. A plug-in assembly: `crm plugin register-assembly`. Form, ribbon or
    sitemap XML: repack with `crm solution pack`, import the zip with `crm
    solution import`, then `crm solution publish-all` (an import publishes
    workflows only, not customizations). `solution pack` shells out to `pac`

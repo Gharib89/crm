@@ -51,8 +51,9 @@ spans lines are manual review for every row. Read `ledger.json`:
   keeps the repository file's CRLF endings and BOM, read from the map's `text_form`, so
   `git apply` takes it as written. A map from before that field gives an LF diff: re-run
   `map-source`.
-- **`adapters`** lists each package that needs `crm-odata-v2-adapter.js`. Upload it as a
-  web resource and publish. Run convert with `--adapter-resource <name>` (the name you
+- **`adapters`** lists each package that needs `crm-odata-v2-adapter.js`. `crm
+  webresource push --ledger` uploads it with the package's patched web resources
+  (`reference/webresource-ribbon.md`). Run convert with `--adapter-resource <name>` (the name you
   will upload it under; `{package}` expands per package) and each form that loads a
   patched script lists the adapter just before its first patched library, in one patch
   with any handler fix, and the entry records the name as `web_resource`. An HTML page

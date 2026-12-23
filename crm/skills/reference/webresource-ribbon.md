@@ -73,6 +73,22 @@ find webresources -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) 
 watchexec -e js,css,html -- crm webresource push webresources --prefix contoso
 ```
 
+### Push a converted work package — `webresource push --ledger <ledger.json> --package <id>`
+
+Takes names, types and files from a `crm inventory convert` output, so a web resource
+whose name has no extension keeps its exact name and type. Upsert, staging, dry-run and
+the JSON contract are those of the bulk push, plus `not_deployed`.
+
+- **Read `not_deployed` before publishing.** It lists the package's patched forms and
+  ribbon diffs, which this verb leaves to you. A patched handler expects the context its
+  patched form or ribbon passes, so push staged, deploy those, then publish all at once.
+- The generated OData adapter goes first. An `odata_adapter` item in `not_deployed` means
+  the ledger names no web resource for it: re-run convert with `--adapter-resource`,
+  because the pushed scripts that call it throw without it.
+- A file edited since convert lands in `failed` (its hash differs) and is not written; a
+  failed adapter also fails the scripts that call it. Edit the source and convert again,
+  or push the hand-edited file with `webresource update`.
+
 ### Deleting a web resource
 
 A web resource still referenced by a ribbon button won't delete — the server
