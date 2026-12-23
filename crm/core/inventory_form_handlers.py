@@ -96,12 +96,10 @@ def map_form_handlers(text: bytes) -> list[HandlerTag] | str:
         internal.append(block.tag == "InternalHandlers")
     out: list[HandlerTag] = []
     for m, platform in zip(tags, internal, strict=True):
-        attrs: dict[str, str] = {}
+        attrs = _attributes(m)
         flag = None
         for a in _ATTR.finditer(m.group(0)):
-            name = a.group(1).decode()
-            attrs[name] = unescape(a.group(2)[1:-1].decode("utf-8"))
-            if name == "passExecutionContext":
+            if a.group(1) == b"passExecutionContext":
                 if b"\n" in a.group(2) or b"\r" in a.group(2):
                     return f"passExecutionContext of {at(m)} spans lines"
                 flag = (m.start() + a.start(2) + 1, m.start() + a.end(2) - 1)

@@ -826,12 +826,12 @@ def _literal_name(literal: Node | None) -> bytes | None:
     if up is None:
         return None
     if up.type == "variable_declarator":
-        name, held = up.child_by_field_name("name"), up.child_by_field_name("value")
+        name, value = up.child_by_field_name("name"), up.child_by_field_name("value")
     elif up.type == "assignment_expression":
-        name, held = up.child_by_field_name("left"), up.child_by_field_name("right")
+        name, value = up.child_by_field_name("left"), up.child_by_field_name("right")
     else:
         return None
-    if name is None or held != literal or name.type not in ("identifier", "member_expression"):
+    if name is None or value != literal or name.type not in ("identifier", "member_expression"):
         return None
     return name.text
 
@@ -843,18 +843,54 @@ def _function_around(node: Node) -> Node | None:
     return up
 
 
-def _literal_problem(nodes: list[Node], fn: Node, name: str) -> str | None:
-    """Why *fn*, called *name*, may not be what its object literal holds under that name.
-
-    None for a function that is no literal's method. A write to the literal's object counts when
-    it comes later in the file or sits in another function, which may run later. A later write
-    to the method by name is not looked for here: callers already refuse a name used twice.
+def _named_uses(nodes: list[Node]) -> dict[bytes, list[Node]]:
+    """Every expression or binding that ends in a name, by that name: ``Ns``, ``window.Ns``,
+    ``window["Ns"]``, each with the parentheses around it.
     """
-    pair = fn.parent
-    literal = pair.parent if pair is not None and pair.type == "pair" else None
-    held = _literal_name(literal)
-    if literal is None or held is None:
-        return None
+    uses: dict[bytes, list[Node]] = {}
+    for n in nodes:
+        use, name = n, n.text
+        if n.type == "member_expression":
+            name = _prop(n)
+        elif n.type == "subscript_expression":
+            name = _static_name(n.child_by_field_name("index"))
+        elif n.type not in (
+            "identifier",
+            "shorthand_property_identifier",
+            "shorthand_property_identifier_pattern",
+        ):
+            continue
+        while use.parent is not None and use.parent.type == "parenthesized_expression":
+            use = use.parent
+        if name is not None:
+            uses.setdefault(name, []).append(use)
+    return uses
+
+
+def _reads_known_member(use: Node) -> bool:
+    """True when *use* can only read or set one named member of the object, or its ``typeof``."""
+    up = use.parent
+    if up is None:
+        return False
+    if up.type == "unary_expression":
+        operator = up.child_by_field_name("operator")
+        return operator is not None and operator.type == "typeof"
+    if up.child_by_field_name("object") != use:
+        return False
+    return up.type == "member_expression" or (
+        up.type == "subscript_expression"
+        and _static_name(up.child_by_field_name("index")) is not None
+    )
+
+
+def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]]) -> str | None:
+    """Why the object *literal* may not be what the name *held* means at run time, else None.
+
+    The proof is an allowlist: past the literal's own assignment, the file may only reach the
+    object to read or set a member it names. A write, an alias, an argument (``Object.assign``)
+    or a computed key could each put another function under a method's name. An object further
+    left in a dotted name (``Org`` in ``Org.Acct``) may be set up in any way before the literal.
+    """
     keys: list[bytes | None] = []
     for member in literal.named_children:
         if member.type == "shorthand_property_identifier":
@@ -863,33 +899,43 @@ def _literal_problem(nodes: list[Node], fn: Node, name: str) -> str | None:
             field = "name" if member.type == "method_definition" else "key"
             keys.append(_static_name(member.child_by_field_name(field)))
     if None in keys:
-        return f"the object literal of {name} has a computed key or a spread"
+        return "its object literal has a computed key or a spread"
     if len(set(keys)) != len(keys):
-        return f"the object literal of {name} has a duplicate key"
-    parts = held.split(b".")
-    owners = {b".".join(parts[: i + 1]) for i in range(len(parts))}
-    for n in nodes:
-        up = n.parent
-        if n.text not in owners or up is None or n.type not in ("identifier", "member_expression"):
-            continue
-        target = n
-        if up.type == "subscript_expression" and up.child_by_field_name("object") == n:
-            if _static_name(up.child_by_field_name("index")) is not None:
+        return "its object literal has a duplicate key"
+    home, up = _function_around(literal), literal.parent
+    if home is not None and up is not None and up.type == "variable_declarator":
+        return "its object literal is local to a function"
+    *owners, last = (part.strip() for part in held.split(b"."))
+    for part in (last, *owners):
+        for use in uses.get(part, []):
+            if _reads_known_member(use) or (use.parent == up and use.end_byte < literal.start_byte):
                 continue
-            target, up = up, up.parent
-        if up is None:
-            continue
-        written = (
-            up.child_by_field_name("name") == target and up.child_by_field_name("value") is not None
-            if up.type == "variable_declarator"
-            else up.type in _ASSIGNS and up.child_by_field_name("left") == target
-        )
-        if written and (
-            up.start_byte > literal.start_byte or _function_around(up) != _function_around(literal)
-        ):
-            line = n.start_point.row + 1
-            return f"the object that holds {name} is also written at line {line}"
+            if part == last or use.start_byte > literal.start_byte or _function_around(use) != home:
+                line = use.start_point.row + 1
+                return f"{part.decode()} at line {line} may replace or change its object"
     return None
+
+
+def _literal_problems(nodes: list[Node]) -> dict[int, str]:
+    """Why each object-literal method of `_definitions` that is not proven cannot be, by node id."""
+    uses = _named_uses(nodes)
+    problems: dict[int, str] = {}
+    for literal in nodes:
+        held = _literal_name(literal)
+        if held is None:
+            continue
+        problem = _literal_problem(literal, held, uses)
+        for pair in literal.named_children:
+            value = pair.child_by_field_name("value")
+            if value is None or value.type != "function_expression":
+                continue
+            name = _static_name(pair.child_by_field_name("key")) or b""
+            indexed = [u for u in uses.get(name, []) if u.type == "subscript_expression"]
+            if problem is not None:
+                problems[value.id] = problem
+            elif indexed:
+                problems[value.id] = f"line {indexed[0].start_point.row + 1} reads it by its key"
+    return problems
 
 
 def _definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
@@ -918,15 +964,15 @@ def _definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
                 )
         elif n.type == "pair":
             key, value = n.child_by_field_name("key"), n.child_by_field_name("value")
-            held, last = _literal_name(n.parent), _static_name(key)
+            owner, last = _literal_name(n.parent), _static_name(key)
             if (
                 key is not None
-                and held is not None
+                and owner is not None
                 and last is not None
                 and value is not None
                 and value.type == "function_expression"
             ):
-                found.setdefault(held + b"." + last, []).append((value, key))
+                found.setdefault(owner + b"." + last, []).append((value, key))
     return found
 
 
@@ -1000,14 +1046,6 @@ def _receiver_unsafe(nodes: list[Node], head: bytes) -> bool:
     return count > 1
 
 
-def _string_index(node: Node) -> bytes | None:
-    """The property a subscript with a string index (``ns["leaf"]``) names, else None."""
-    index = node.child_by_field_name("index") if node.type == "subscript_expression" else None
-    if index is None or index.type not in ("string", "template_string"):
-        return None
-    return (index.text or b"")[1:-1]
-
-
 def _call_name(call: Node) -> tuple[bytes, Node] | None:
     """The dotted name *call* invokes and the node holding its last part, else None."""
     fn = call.child_by_field_name("function")
@@ -1037,11 +1075,13 @@ def _thread_helpers(
     ready: set[str],
     shadowed: bool,
     outside: frozenset[str] | None,
+    unsafe: Mapping[int, str],
 ) -> Plan:
     """Pass ``formContext`` down the file's call graph from the rewritten handlers.
 
-    *ready* names the handlers that can take a ``formContext``; the plan's *done* names those of
-    them that call a threaded helper, which a handler with no site of its own needs.
+    *unsafe* is what `_literal_problems` found. *ready* names the handlers that can take a
+    ``formContext``; the plan's *done* names those of them that call a threaded helper, which a
+    handler with no site of its own needs.
 
     A helper is threaded when it (or a helper it calls) reads ``Xrm.Page`` and every use of its
     name is a direct, plain call from a rewritten handler or an already threaded helper: it
@@ -1073,9 +1113,11 @@ def _thread_helpers(
         if n.type in _NAMES and n.text in by_last and n.id not in accounted:
             for name in by_last[n.text or b""]:
                 refs.setdefault(name, []).append(n)
-        elif (index := _string_index(n)) is not None:
-            for name in by_last.get(index, []):
-                refs.setdefault(name, []).append(n)
+        elif n.type == "subscript_expression":
+            index = n.child_by_field_name("index")
+            if index is not None and index.type in ("string", "template_string"):
+                for name in by_last.get((index.text or b"")[1:-1], []):
+                    refs.setdefault(name, []).append(n)
     callees: dict[bytes | None, set[bytes]] = {}
     for callee, found in calls.items():
         for _, owner, _ in found:
@@ -1107,8 +1149,8 @@ def _thread_helpers(
             reason = f"{text} reads arguments, whose positions formContext would shift"
         elif any(n.type in _NAMES and n.text == b"formContext" for n in inside):
             reason = f"formContext is already used in {text}"
-        elif (problem := _literal_problem(nodes, fn, text)) is not None:
-            reason = problem
+        elif fn.id in unsafe:
+            reason = f"{text} cannot be proven: {unsafe[fn.id]}"
         elif b"." in name and _receiver_unsafe(nodes, name.split(b".")[0]):
             reason = f"the receiver of {text} is bound inside a function or twice"
         units[name] = (fn, body or fn, reason, sites, problems)
@@ -1260,6 +1302,7 @@ def _plan_handler_context(
     """
     nodes = _walk(root)
     table = _definitions(nodes)
+    unsafe = _literal_problems(nodes)
     shadowed = any(_binds_xrm(n) for n in nodes)
     edits: list[Edit] = []
     unproven: list[Unproven] = []
@@ -1278,10 +1321,7 @@ def _plan_handler_context(
         inside = _walk(fn)
         taken = {n.start_byte for _, n in defs}
         other = [
-            n
-            for n in nodes
-            if (n.type in _NAMES and n.text == last and n.start_byte not in taken)
-            or _string_index(n) == last
+            n for n in nodes if n.type in _NAMES and n.text == last and n.start_byte not in taken
         ]
         first = params.named_children[0] if params is not None and params.named_children else None
         has_context = (
@@ -1305,8 +1345,8 @@ def _plan_handler_context(
         elif other:
             at = other[0].start_point.row + 1
             reason = f"{name} is also referenced at line {at}: its callers pass the old positions"
-        elif (problem := _literal_problem(nodes, fn, name)) is not None:
-            reason = problem
+        elif fn.id in unsafe:
+            reason = f"{name} cannot be proven: {unsafe[fn.id]}"
         elif params is None or body is None or body.type != "statement_block":
             reason = f"{name} has no block body to take the context"
         elif fn.type == "function_expression" and fn.child_by_field_name("name") is not None:
@@ -1355,7 +1395,7 @@ def _plan_handler_context(
         source = context if command else f"{context}.getFormContext()"
         own.append(Edit(brace, brace, f"{glue} var formContext = {source};".encode()))
         ready[name] = (sites, own)
-    graph = _thread_helpers(nodes, table, roots, set(ready), shadowed, outside)
+    graph = _thread_helpers(nodes, table, roots, set(ready), shadowed, outside, unsafe)
     for name, (sites, own) in ready.items():
         if sites or name in graph.done:
             edits.extend(own + sites)

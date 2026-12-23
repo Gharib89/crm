@@ -1353,10 +1353,11 @@ passes the context, sits in a form's `InternalHandlers`, or is on a form outside
 or one this run does not patch; or when it is not a `function` declaration, a `name = function`
 assignment or a `key: function` value of an object literal assigned to a name
 (`var Ns = { onChange: function () {} }` is `Ns.onChange`). A method of a literal that has a
-duplicate key, a computed key or a spread, or whose object is written again later, stays manual
-review. The platform's own handlers, in an event's `InternalHandlers`, are left as they are. A form
+duplicate key, a computed key or a spread, that is local to a function, or whose object the file
+uses other than to read or set a named member (a second write, an alias, `Object.assign`,
+`Ns[key]`), stays manual review. The platform's own handlers, in an event's `InternalHandlers`, are left as they are. A form
 with a handler anywhere else, or in a comment, is refused whole, and its entry names that handler
-and its line.
+and its line (a form whose XML does not parse, the parse error).
 
 A **ribbon command** function takes the context the same way, from `PrimaryControl` instead of
 `executionContext` ([Learn](https://learn.microsoft.com/power-apps/developer/model-driven-apps/pass-data-page-parameter-ribbon-actions#form-and-grid-context-in-ribbon-actions)),

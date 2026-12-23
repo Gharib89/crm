@@ -319,8 +319,15 @@ def test_an_object_literal_helper_is_threaded_through_its_dotted_name(tmp_path):
     assert "ns.leaf(formContext, 1);" in text and counts["threaded"] == 1
 
 
-@pytest.mark.parametrize("call", ["this.leaf()", "ns['leaf']()"])
-def test_an_object_literal_helper_called_another_way_stays_whole(tmp_path, call):
+@pytest.mark.parametrize(
+    ("call", "reason"),
+    [
+        ("this.leaf()", "other than as a direct call"),
+        ("ns['leaf']()", "line 6 reads it by its key"),
+        ("wire(ns)", "ns at line 6 may replace or change its object"),
+    ],
+)
+def test_an_object_literal_helper_reached_another_way_stays_whole(tmp_path, call, reason):
     js = (
         "var ns = {\n  leaf: function () {\n    return Xrm.Page.data;\n  },\n"
         f"  other: function () {{\n    {call};\n  }}\n}};\n"
@@ -328,4 +335,4 @@ def test_an_object_literal_helper_called_another_way_stays_whole(tmp_path, call)
     )
     run, entry, counts = _run(tmp_path, js)
     assert "leaf: function () {" in _text(run, entry) and counts["threaded"] == 0
-    assert any("other than as a direct call" in r for r in _reasons(entry))
+    assert any(reason in r for r in _reasons(entry))

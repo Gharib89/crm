@@ -453,6 +453,19 @@ def test_a_method_of_a_literal_assigned_to_a_dotted_name_is_converted(tmp_path):
     assert _form_entry(run)["status"] == "patched"
 
 
+def test_an_object_that_is_only_read_by_member_keeps_its_methods_convertible(tmp_path):
+    js = (
+        "if (typeof Org === 'undefined') { Org = {}; }\n"
+        "Org.Acct = {\n  max: 5,\n"
+        "  onLoad: function () {\n    return Xrm.Page.data + Org.Acct.max;\n  }\n};\n"
+        "Org.Acct.min = 1;\nOrg['Acct'].mid = typeof Org.Acct;\n"
+    )
+    run = _pipeline(
+        tmp_path, {LIB: js}, {"Main": _xml(_event("onload", _handler("Org.Acct.onLoad")))}
+    )
+    assert "return formContext.data + Org.Acct.max;" in _text(run, _js(run))
+
+
 METHOD = "function () { return Xrm.Page.data; }"
 
 
@@ -472,6 +485,17 @@ METHOD = "function () { return Xrm.Page.data; }"
         f"var Ns = {{ onChange: {METHOD} }};\nvar Ns = other;",
         f"function swap() {{ Ns = other; }}\nvar Ns = {{ onChange: {METHOD} }};",
         f"Org.Ns = {{ onChange: {METHOD} }};\nOrg = other;",
+        f"Org.Ns = {{ onChange: {METHOD} }};\nOrg['Ns'] = other;",
+        f"Org.Ns = {{ onChange: {METHOD} }};\nOrg . Ns = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nwindow.Ns = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\nwindow['Ns'] = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\n(Ns)[name] = other;",
+        f"var Ns = {{ onChange: {METHOD} }};\n[Ns] = [other];",
+        f"var Ns = {{ onChange: {METHOD} }};\n({{ Ns }} = other);",
+        f"var Ns = {{ onChange: {METHOD} }};\nObject.assign(Ns, other);",
+        f"var Ns = {{ onChange: {METHOD} }};\nNs[name](1);",
+        f"var Ns;\nif (old) {{ Ns = other; }} else {{ Ns = {{ onChange: {METHOD} }}; }}",
+        f"function init() {{ var Ns = {{ onChange: {METHOD} }}; }}",
     ],
 )
 def test_a_literal_whose_method_may_be_replaced_is_manual_review(tmp_path, js):
