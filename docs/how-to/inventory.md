@@ -842,7 +842,9 @@ refused, so recorded results are never lost to a second `init`.
 `touched_by_patch` to each row. It is `true` when a patched component is the requirement's
 member or something the member depends on in the packages' graph: a form's script, a script
 that script loads, a step's assembly. An effective ribbon also counts the ribbon diffs of its
-entity and of the application. The mark says what to test first. It is no result: an untouched
+entity and of the application. The mark is `null` when no patch was reached but a reference on
+the way could not be resolved (a name built at run time, an unreadable URL), so a patch may
+still reach it; otherwise it is `false`. The mark says what to test first. It is no result: an untouched
 requirement is still `not_tested`, and `verify` ignores the mark.
 
 `record PACKAGES --results FILE --requirement ID --outcome OUTCOME` stores one outcome:
@@ -851,21 +853,23 @@ requirement is still `not_tested`, and `verify` ignores the mark.
 - Each `--evidence FILE` (repeatable) is copied into `evidence/` beside the results file, and the
   row stores the copy's path and SHA-256. The copy's name starts with 12 digits of that hash, so
   two artifacts of one name never overwrite each other. A `pass` with no evidence is refused.
-- The new row **replaces** every earlier row of the requirement, and `replaced` lists their
-  outcomes. After `init` the first record therefore reports `["not_tested"]`. The replaced
-  row's evidence files stay on disk.
+- The new row **replaces** the requirement's earlier checks, and `replaced` lists their
+  outcomes. After `init` the first record therefore reports `["not_tested"]`. When one
+  requirement needs several tests, record once, with the worst outcome and all the evidence.
+  The replaced row's evidence files stay on disk.
 - `--negative-control` records a [negative control](#verify-work-packages) beside the
   requirement's check. A control replaces only an earlier control and a check only an earlier
   check, so one requirement holds one control: to keep several, add rows to the file by hand.
 - `--expected`, `--actual`, `--error`, `--deployed COMPONENT SHA256`, `--environment PROFILE ORG`
   and `--open-decision` fill the row's optional fields.
-- The mark `init` wrote and any field this version does not know are kept.
+- The new row keeps the mark `init` wrote. Other rows and the file's own fields are not changed.
+- Parallel runs on one file wait for each other on Linux and macOS. On Windows, run one at a time.
 
 | `data` key | Value |
 |---|---|
 | `init`: `out`, `packages_sha256` | the file, and the packages output it is for |
 | `init`: `packages`, `requirements` | how many of each `PACKAGES` holds |
-| `init`: `touched`, `untouched` | requirements per mark; `null` without `--convert` |
+| `init`: `touched`, `untouched`, `undetermined` | requirements per mark (`true`, `false`, `null`); `null` without `--convert` |
 | `record`: `package`, `requirement`, `kind`, `member` | the requirement recorded |
 | `record`: `outcome`, `evidence`, `negative_control` and each optional field given | the row as stored |
 | `record`: `replaced` | the outcomes of the rows it replaced, `[]` when there was none |
@@ -873,7 +877,8 @@ requirement is still `not_tested`, and `verify` ignores the mark.
 
 Both exit **0** when the file was written and **1**, changing nothing, when an input is refused: an
 unknown requirement id (the error names it), an unreadable or malformed file, a results file
-recorded against another packages output, or a convert output of another inventory.
+recorded against another packages output, or a convert output of another inventory. A
+`--results` or `--evidence` file that does not exist is a usage error (exit **2**).
 
 ## Verify work packages
 

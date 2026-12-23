@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import jsonschema
@@ -23,6 +25,7 @@ from crm.core.inventory_packages import (
     read_packages,
     write_packages,
 )
+from crm.core.inventory_results import record_result
 from crm.tests.test_inventory_convert_handlers import (
     BASIC_JS,
     LIB,
@@ -104,6 +107,7 @@ def test_init_writes_every_requirement_not_tested_and_verify_accepts_it(packages
         "requirements": 8,
         "touched": None,
         "untouched": None,
+        "undetermined": None,
     }
     written = _load(path)
     jsonschema.Draft202012Validator(_load(SCHEMA)).validate(written)
@@ -139,6 +143,7 @@ def _graph(tmp_path: Path) -> Path:
         "req-ribbon": ("ribbon_command", "ribbon:account"),
         "req-lib-user": ("form_script", "form:other"),
         "req-process": ("process_trigger", "process:p"),
+        "req-sitemap": ("sitemap_entry", "sitemap:"),
     }
     edges = (
         Edge("step:s", "plugin_type:t", "step_plugin_type"),
@@ -147,7 +152,9 @@ def _graph(tmp_path: Path) -> Path:
         Edge("web_resource:page.htm", "web_resource:patched.js", "web_resource_reference"),
         Edge("web_resource:patched.js", "web_resource:lib.js", "web_resource_reference"),
         Edge("form:other", "web_resource:lib.js", "form_library"),
-        Edge("form:other", None, "unknown", "dynamic", "x"),
+        Edge("form:other", None, "unknown", "not_in_inventory", "x"),
+        Edge("sitemap:", None, "unknown", "dynamic", "x"),
+        Edge("sitemap:", "web_resource:menu.js", "sitemap_reference"),
     )
     package = WorkPackage(
         id=PKG,
@@ -179,6 +186,7 @@ def _ledger(folder: Path, *entries: tuple[str, str, str], manifest: str = MANIFE
         (("plugin_assembly", "a"), {"req-step"}),
         (("web_resource", "patched.js"), {"req-page"}),
         (("web_resource", "lib.js"), {"req-page", "req-lib-user"}),
+        (("web_resource", "menu.js"), {"req-sitemap"}),
         (("form", "itself"), {"req-form"}),
         (("ribbon_diff", "account"), {"req-ribbon"}),
         (("ribbon_diff", ""), {"req-ribbon"}),
@@ -195,9 +203,11 @@ def test_init_marks_what_a_patch_reaches_and_leaves_it_all_not_tested(tmp_path, 
 
     rows = _load(path)["results"]
     assert {r["requirement"] for r in rows if r["touched_by_patch"] is True} == touched
-    assert {r["touched_by_patch"] for r in rows} <= {True, False}
+    unsettled = {r["requirement"] for r in rows if r["touched_by_patch"] is None}
+    assert unsettled == {"req-sitemap"} - touched
     assert {r["outcome"] for r in rows} == {"not_tested"}
-    assert (data["touched"], data["untouched"]) == (len(touched), 6 - len(touched))
+    assert (data["touched"], data["undetermined"]) == (len(touched), len(unsettled))
+    assert data["untouched"] == 7 - len(touched) - len(unsettled)
     jsonschema.Draft202012Validator(_load(SCHEMA)).validate(_load(path))
     assert _report(packages, path)["counts"]["not_tested"] == 1
 
@@ -224,6 +234,7 @@ def test_init_marks_the_requirements_of_a_real_convert_output(tmp_path):
     [
         (("form", "itself", "patched"), "d" * 64, "another inventory"),
         (("form", None, "patched"), MANIFEST, "malformed entry"),
+        (("form", "itself", "Patched"), MANIFEST, "malformed entry"),
     ],
 )
 def test_init_refuses_a_convert_output_it_cannot_trust(tmp_path, entry, manifest, match):
@@ -345,6 +356,50 @@ def test_evidence_named_with_characters_the_format_refuses_still_verifies(
 
     row = _report(packages, results)["packages"][0]["requirements"][0]
     assert row["status"] == "pass"
+
+
+def test_a_file_name_as_long_as_the_file_system_allows_is_recorded(packages, results, tmp_path):
+    long = tmp_path / f"{'a' * 251}.log"
+    try:
+        long.write_bytes(b"x")
+    except OSError:
+        pytest.skip("this file system refuses a 255-byte name")
+
+    (evidence,) = _data(_record(packages, results, REQ, "pass", "--evidence", long))["evidence"]
+
+    assert evidence["path"].endswith("a.log")
+    assert (results.parent / evidence["path"]).read_bytes() == b"x"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="folder_lock is POSIX only")
+def test_records_running_at_the_same_time_lose_no_result(packages, results):
+    ids = [rid for rids in PACKAGES.values() for rid in rids]
+
+    def record(rid: str) -> None:
+        record_result(packages, results, rid, "blocked", (), {})
+
+    with ThreadPoolExecutor(len(ids)) as pool:
+        for _ in range(5):
+            list(pool.map(record, ids))
+            assert {r["outcome"] for r in _load(results)["results"]} == {"blocked"}
+            for rid in ids:
+                record_result(packages, results, rid, "not_tested", (), {})
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("--error", ""),
+        ("--open-decision", ""),
+        ("--environment", "", "org"),
+        ("--deployed", "", "a" * 64),
+    ],
+)
+def test_record_refuses_an_empty_value(packages, results, flags):
+    before = results.read_bytes()
+
+    assert _record(packages, results, REQ, "blocked", *flags).exit_code == 2
+    assert results.read_bytes() == before
 
 
 def test_evidence_is_never_copied_through_a_link_out_of_the_folder(

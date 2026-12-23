@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -19,10 +20,20 @@ from crm.core.inventory_applied import read_ledger
 from crm.core.inventory_convert import LEDGER_NAME
 from crm.core.inventory_packages import PackagesOutput, read_packages
 from crm.core.inventory_verify import SCHEMA_VERSION, parse_results, read_results
-from crm.core.state_home import atomic_write
+from crm.core.state_home import atomic_write, folder_lock
 
 EVIDENCE_FOLDER = "evidence"
 """Where the evidence copies go, beside the results file."""
+_UNRESOLVED = "?"
+"""The graph node of a reference whose target is not known, so it may be a patched one."""
+_UNRESOLVED_REASONS = frozenset(("dynamic", "unresolved_url", "unreadable"))
+"""The unknown edges that can hide a component of the inventory.
+
+Every other one names something the inventory does not hold, which convert cannot patch.
+"""
+_NAME_BYTES = 200
+"""The most bytes of an evidence file's name its copy keeps, from the end, so that the hash
+prefix never takes it past a file system's 255."""
 
 
 def _patched(packages: PackagesOutput, convert_out: Path) -> set[str]:
@@ -41,11 +52,17 @@ def _patched(packages: PackagesOutput, convert_out: Path) -> set[str]:
         )
     nodes: set[str] = set()
     for entry in cast(list[dict[str, Any]], ledger["entries"]):
-        if entry.get("status") != "patched":
-            continue
-        kind, key, repo_path = entry.get("kind"), entry.get("key"), entry.get("repo_path")
-        if not (isinstance(kind, str) and isinstance(key, str)):
+        kind, key, status = entry.get("kind"), entry.get("key"), entry.get("status")
+        repo_path = entry.get("repo_path")
+        if not (
+            isinstance(kind, str)
+            and isinstance(key, str)
+            and isinstance(repo_path, str | None)
+            and status in ("patched", "manual-review")
+        ):
             raise InventoryError(f"{path}: malformed entry {entry!r}")
+        if status != "patched":
+            continue
         nodes.add(f"{kind}:{key}")
         if repo_path is not None:
             nodes |= {f"file:{repo_path}", f"project:{repo_path}"}
@@ -53,7 +70,7 @@ def _patched(packages: PackagesOutput, convert_out: Path) -> set[str]:
 
 
 def _dependencies(packages: PackagesOutput) -> dict[str, set[str]]:
-    """Each graph node's direct dependencies, over every package's edges."""
+    """Each graph node's direct dependencies, `_UNRESOLVED` for one that is not known."""
     out: dict[str, set[str]] = {}
     for pid, document in packages.documents.items():
         edges = document.get("edges")
@@ -62,13 +79,16 @@ def _dependencies(packages: PackagesOutput) -> dict[str, set[str]]:
             source, target = ends.get("from"), ends.get("to")
             if not isinstance(source, str) or not isinstance(target, str | None):
                 raise InventoryError(f"{pid}.json: malformed edges")
+            if target is None and ends.get("reason") in _UNRESOLVED_REASONS:
+                target = _UNRESOLVED
             if target is not None:
                 out.setdefault(source, set()).add(target)
     return out
 
 
-def _reaches(member: str, dependencies: Mapping[str, set[str]], patched: set[str]) -> bool:
-    """Whether *member* or anything it depends on is patched.
+def _touched(member: str, dependencies: Mapping[str, set[str]], patched: set[str]) -> bool | None:
+    """Whether *member* or anything it depends on is patched; None when an unresolved
+    reference leaves that open.
 
     An effective ribbon has no edge to the ribbon diffs it is built from, its entity's and the
     application's (the empty key), so those are added here.
@@ -77,15 +97,15 @@ def _reaches(member: str, dependencies: Mapping[str, set[str]], patched: set[str
     todo = [member]
     while todo:
         node = todo.pop()
-        if node in patched:
-            return True
         if node in seen:
             continue
         seen.add(node)
         todo += dependencies.get(node, ())
         if node.startswith("ribbon:"):
             todo += [f"ribbon_diff:{node.removeprefix('ribbon:')}", "ribbon_diff:"]
-    return False
+    if seen & patched:
+        return True
+    return None if _UNRESOLVED in seen else False
 
 
 def _dump(data: Mapping[str, Any]) -> bytes:
@@ -104,11 +124,11 @@ def init_results(packages_dir: Path, out: Path, convert_out: Path | None = None)
     """Write *out* with one ``not_tested`` row per requirement of *packages_dir*.
 
     With *convert_out* each row says in ``touched_by_patch`` whether a conversion patch
-    changes the requirement's member or something it depends on. That is a hint for what to
-    test first, never a result.
+    changes the requirement's member or something it depends on, null when an unresolved
+    reference leaves that open. That is a hint for what to test first, never a result.
 
     Returns:
-        The packages digest and the package, requirement, touched and untouched counts.
+        The packages digest and the package, requirement and mark counts.
 
     Raises:
         InventoryError: *out* exists or is inside an input, an input is unreadable, or
@@ -118,27 +138,31 @@ def init_results(packages_dir: Path, out: Path, convert_out: Path | None = None)
         raise InventoryError(f"--out {out} already exists; name a new file")
     require_outside(out, packages_dir)
     packages = read_packages(packages_dir)
-    rows: list[dict[str, Any]] = [
-        {"package": pid, "requirement": q.id, "outcome": "not_tested", "evidence": []}
-        for pid, reqs in packages.requirements.items()
-        for q in reqs
-    ]
-    touched: int | None = None
+    marks: Counter[bool | None] | None = None
+    patched: set[str] = set()
+    dependencies: dict[str, set[str]] = {}
     if convert_out is not None:
         require_outside(out, convert_out)
         patched, dependencies = _patched(packages, convert_out), _dependencies(packages)
-        members = [q.member for reqs in packages.requirements.values() for q in reqs]
-        for row, member in zip(rows, members, strict=True):
-            row["touched_by_patch"] = _reaches(member, dependencies, patched)
-        touched = sum(row["touched_by_patch"] for row in rows)
+        marks = Counter()
+    rows: list[dict[str, Any]] = []
+    for pid, reqs in packages.requirements.items():
+        for q in reqs:
+            row: dict[str, Any] = {"package": pid, "requirement": q.id, "outcome": "not_tested"}
+            row["evidence"] = []
+            if marks is not None:
+                row["touched_by_patch"] = _touched(q.member, dependencies, patched)
+                marks[row["touched_by_patch"]] += 1
+            rows.append(row)
     data = {"schema_version": SCHEMA_VERSION, "packages_sha256": packages.sha256, "results": rows}
     atomic_write(out, _dump(data))
     return {
         "packages_sha256": packages.sha256,
         "packages": len(packages.requirements),
         "requirements": len(rows),
-        "touched": touched,
-        "untouched": None if touched is None else len(rows) - touched,
+        "touched": None if marks is None else marks[True],
+        "untouched": None if marks is None else marks[False],
+        "undetermined": None if marks is None else marks[None],
     }
 
 
@@ -158,8 +182,10 @@ def record_result(
     led by its hash, so two artifacts of one name never overwrite each other; characters the
     results format or a file system refuses become ``_``. *details* are the format's optional
     fields. A check replaces checks and a negative control replaces controls, never each other.
-    Fields this version does not know, and the row's ``touched_by_patch``, are kept. Nothing is
-    written until every input has been checked.
+    The new row keeps ``touched_by_patch`` of the replaced one and nothing else; other rows and
+    the file's own fields stay as they are. Nothing is written until every input has been
+    checked. The folder is locked from the read to the write, so parallel runs lose no result
+    (POSIX only, see `folder_lock`).
 
     Returns:
         The row, with the requirement's kind and member and the outcomes it ``replaced``.
@@ -176,13 +202,13 @@ def record_result(
         raise InventoryError(
             f"requirement {requirement!r} is not in the packages output {packages_dir}"
         )
-    package, stated = known[requirement]
-    data, recorded = read_results(results_file, packages)
+    package, found = known[requirement]
     copies: dict[str, tuple[str, bytes]] = {}
     for source in evidence:
         body = source.read_bytes()
         sha = hashlib.sha256(body).hexdigest()
         name = re.sub(r"[^\w.\- ]", "_", source.name)
+        name = name.encode("utf-8")[-_NAME_BYTES:].decode("utf-8", "ignore")
         copies[f"{EVIDENCE_FOLDER}/{sha[:12]}-{name}"] = (sha, body)
     row: dict[str, Any] = {
         "package": package,
@@ -193,31 +219,35 @@ def record_result(
     }
     if negative_control:
         row["negative_control"] = True
-    earlier = [
-        i
-        for i, r in enumerate(recorded.results)
-        if (r.package, r.requirement, r.negative_control)
-        == (package, requirement, negative_control)
-    ]
-    rows = cast(list[dict[str, Any]], data["results"])
-    for i in earlier:
-        if "touched_by_patch" in rows[i]:
-            row["touched_by_patch"] = rows[i]["touched_by_patch"]
-    kept = [r for i, r in enumerate(rows) if i not in earlier]
-    kept.insert(earlier[0] if earlier else len(kept), row)
-    data["results"] = kept
-    parse_results(data)
-    content = _dump(data)
     folder = results_file.parent
-    if copies and not (folder / EVIDENCE_FOLDER).resolve().is_relative_to(folder.resolve()):
-        raise InventoryError(f"{folder / EVIDENCE_FOLDER} links outside the results file's folder")
-    for path, (_, body) in copies.items():
-        atomic_write(folder / path, body)
-    atomic_write(results_file.resolve(), content)
+    with folder_lock(folder):
+        data, recorded = read_results(results_file, packages)
+        earlier = [
+            i
+            for i, r in enumerate(recorded.results)
+            if (r.package, r.requirement, r.negative_control)
+            == (package, requirement, negative_control)
+        ]
+        rows = cast(list[dict[str, Any]], data["results"])
+        for i in earlier:
+            if "touched_by_patch" in rows[i]:
+                row["touched_by_patch"] = rows[i]["touched_by_patch"]
+        kept = [r for i, r in enumerate(rows) if i not in earlier]
+        kept.insert(earlier[0] if earlier else len(kept), row)
+        data["results"] = kept
+        parse_results(data)
+        content = _dump(data)
+        if copies and not (folder / EVIDENCE_FOLDER).resolve().is_relative_to(folder.resolve()):
+            raise InventoryError(
+                f"{folder / EVIDENCE_FOLDER} links outside the results file's folder"
+            )
+        for path, (_, body) in copies.items():
+            atomic_write(folder / path, body)
+        atomic_write(results_file.resolve(), content)
     return {
         **row,
-        "kind": stated.kind,
-        "member": stated.member,
+        "kind": found.kind,
+        "member": found.member,
         "negative_control": negative_control,
         "replaced": [recorded.results[i].outcome for i in earlier],
         "results": str(results_file),

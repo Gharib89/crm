@@ -16,6 +16,8 @@ import json
 import os
 import re
 import time
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +66,29 @@ def _reap_stale_temps(parent: Path) -> None:
             pass
 
 
+@contextmanager
+def folder_lock(folder: Path) -> Generator[None]:
+    """Hold an exclusive lock on the existing *folder* against other crm processes.
+
+    POSIX only: where ``fcntl`` or the lock is unavailable the block runs unlocked. Not
+    reentrant, so do not call `atomic_write` with ``lock=True`` on the same folder inside it.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
+        except (OSError, AttributeError):
+            pass
+        yield
+    finally:
+        os.close(fd)
+
+
 def atomic_write(path: Path, data: bytes, *, mode: int | None = None, lock: bool = False) -> None:
     """Write *data* to *path* atomically, creating the parent directory.
 
@@ -84,21 +109,9 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None, lock: bool
     but valid target name cannot push the temp past ``NAME_MAX``; ``O_EXCL`` with a
     retry guards the rare clash.
     """
-    try:
-        import fcntl
-    except ImportError:
-        fcntl = None
-
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    lock_fd = os.open(path.parent, os.O_RDONLY) if lock and fcntl is not None else None
-    try:
-        if lock_fd is not None and fcntl is not None:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_EX)  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
-            except (OSError, AttributeError):
-                pass
-
+    with folder_lock(path.parent) if lock else nullcontext():
         _reap_stale_temps(path.parent)
 
         create_mode = 0o644 if mode is None else mode
@@ -121,9 +134,6 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None, lock: bool
             except OSError:
                 pass
             raise
-    finally:
-        if lock_fd is not None:
-            os.close(lock_fd)
 
 
 def atomic_write_json(

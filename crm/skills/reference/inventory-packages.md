@@ -66,27 +66,27 @@ same inventory is refused.
 
 ## Recording verification results (`crm inventory results`)
 
-`crm inventory results init PACKAGES --out FILE` starts the verification results file with
-every requirement `not_tested`; `crm inventory results record` stores one outcome per run.
-Neither runs a check.
+Run `init` once per packages output, then `record` after each requirement's tests.
 
 - **Start with the requirements a patch touched**: `init --convert DIR` (the `convert --out`
-  folder) marks each row `touched_by_patch`. The mark orders the work; an untouched
-  requirement still needs its own test.
-- **Hand `record` the original artifact**: it copies each `--evidence` file beside the results
-  file and stores the hash, so you compute no hash and choose no path.
-- **`record` replaces**: read `data.replaced` for the outcomes it overwrote. A check and a
-  `--negative-control` are kept apart, one of each per requirement.
+  folder) marks each row `touched_by_patch`. The mark orders the work: `true`, then `null` (an
+  unresolved reference may hide a patch), then `false`, which still needs its own test.
+- **Give `record` the original artifact**, wherever it is: it makes the hashed copy. Clean a
+  log of secrets first, since a copy stays on disk after its row is replaced.
+- **`record` replaces the whole row**: when several tests cover one requirement, record once
+  with the worst outcome and every test's evidence, since a later `pass` overwrites an earlier
+  `fail`. Give again the details that still hold, such as `--open-decision`, and read
+  `data.replaced` for the outcomes it overwrote.
 - **An environment that was down is `blocked`, never `pass` or `fail`**: say what
   blocked it in `--error`.
-- **A negative control** records a regression you introduced on purpose; its outcome should
-  be `fail`.
-- **For what the flags cannot express** (a second control on one requirement), edit the file
-  by hand: a row is `{"package", "requirement", "outcome", "evidence": [{"path": "<relative to
-  the results file>", "sha256"}], "expected", "actual", "deployed": [{"component", "sha256"}],
-  "errors": ["<text>"], "environment": {"profile", "org"}, "open_decisions": ["<text>"],
-  "negative_control"}`; a bare string for a list is refused. The next `record` for that
-  requirement replaces such rows too.
+- **Record a `--negative-control` as it ran**: a `pass` means the check missed the regression,
+  and `verify` reports it as `escaped`.
+- **For what the flags cannot express** (a second control on one requirement), add a row to the
+  file by hand: `{"package", "requirement", "outcome", "evidence": [{"path": "<relative, inside
+  the results file's folder>", "sha256"}], "expected", "actual", "deployed": [{"component",
+  "sha256"}], "errors": ["<text>"], "environment": {"profile", "org"}, "open_decisions":
+  ["<text>"], "negative_control": true}`. Add it last: the next `record --negative-control` for
+  that requirement replaces every control row, and a `record` without it every other row.
 
 ## Judging recorded verification results (`crm inventory verify`)
 

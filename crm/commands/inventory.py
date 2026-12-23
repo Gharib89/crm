@@ -649,12 +649,13 @@ def inventory_results_init_cmd(
     verification requirement, for `crm inventory results record` to fill and `crm inventory
     verify` to judge. With --convert each row gets `touched_by_patch`: true when a patched
     component is the requirement's member or one it depends on in the packages' graph (for an
-    effective ribbon also its entity's or the application's ribbon diff), else false. It says
+    effective ribbon also its entity's or the application's ribbon diff), null when none is but
+    a reference on the way could not be resolved, else false. It says
     what to test first and is no result: an untouched requirement is still not tested, and
     `verify` ignores the mark. An --out that exists or is inside PACKAGES or the convert folder,
     an unreadable input or a convert output of another inventory exits 1. Returns the
-    packages_sha256, the package and requirement counts and, with --convert, the touched and
-    untouched counts.
+    packages_sha256, the package and requirement counts and, with --convert, the touched,
+    untouched and undetermined counts.
     """
     try:
         data = {"out": str(out_file), **init_results(packages, out_file, convert_out)}
@@ -736,13 +737,15 @@ def inventory_results_record_cmd(
     Runs no check and judges nothing: `crm inventory verify` does. Each --evidence file is
     copied into `evidence/` beside the results file, its name led by the start of its SHA-256 so
     no copy replaces a different one, and the row stores its path and hash. The new row replaces
-    every earlier row of the requirement, and `replaced` lists their outcomes (the not_tested row
-    `init` wrote included); their evidence files stay on disk. With --negative-control it replaces
-    only the requirement's earlier controls, and without it only its checks. A pass with no
+    the requirement's earlier checks (the not_tested row `init` wrote included) or, with
+    --negative-control, its earlier controls, and `replaced` lists their outcomes; their evidence
+    files stay on disk. A pass with no
     evidence, a requirement id PACKAGES lacks, or a results file that is malformed or recorded
     against another packages output exits 1 and changes nothing. Returns the row, with the
     requirement's kind and member.
     """
+    if "" in (*errors, *open_decisions, *(environment or ()), *(v for d in deployed for v in d)):
+        raise click.UsageError("an empty value is not allowed; omit the flag instead.")
     details = {
         "expected": expected,
         "actual": actual,
