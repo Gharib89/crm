@@ -367,9 +367,11 @@ def check_resume_identity(
     now = {"actual_model": actual_model, "effort": effort}
     for key, was in run_identity(completed).items():
         if was != now[key] or was in (trace.UNKNOWN, trace.MIXED):
+            retry = now[key] == trace.UNKNOWN and was not in (trace.UNKNOWN, trace.MIXED)
             raise RunError(
                 f"--resume {run_id}: {key} mismatch (completed trials ran on {was!r}, this "
-                f"resume would run on {now[key]!r}) — start a new run instead"
+                f"resume would run on {now[key]!r}) — "
+                + ("resume it again" if retry else "start a new run instead")
             )
 
 

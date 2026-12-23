@@ -525,7 +525,9 @@ What it adds over the single-condition runner:
   cap-hit is a distinct outcome scored as a fail, with a reason that names the cap. It is
   never retried and never aborts the run: `claude -p` flags a turn-cap hit `is_error`, but its
   `error_max_turns` subtype tells it apart from an API failure. `report.md` counts the capped
-  trials per leg, by turn cap and by wall-clock cap.
+  trials per leg, by turn cap and by wall-clock cap. One exception, on `--resume` only: a
+  trial killed before the agent's first message names no model, so its task is not saved
+  and the command stops; resume it again.
 - **Run identity** (#1425): an alias such as `sonnet` moves to a new model on release, so a
   run is matched by what answered, not by what was asked for. Every trial, judge verdict and
   review records `model` (requested), `actual_model` and `effort`.

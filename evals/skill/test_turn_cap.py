@@ -86,11 +86,12 @@ def test_turn_cap_scores_one_capped_fail_without_retry(replay):
     assert "turn cap" in t.reason
 
 
-def test_turn_cap_stays_a_scored_fail_when_the_org_query_fails(replay, tmp_path):
+def test_turn_cap_stays_a_scored_fail_when_the_org_query_fails(replay, tmp_path, capsys):
     crm = tmp_path / "bin" / "crm"
     crm.write_text(_STUB_CRM.replace("echo '{\"data\": []}'", "exit 1"), encoding="utf-8")
     [t] = replay([_assistant(), _TURN_CAP])
     assert (t.passed, t.cap) == (False, "turns")
+    assert "org query failed" in capsys.readouterr().err
     with pytest.raises(runner.RunError):
         replay([_assistant(), {"type": "result", "subtype": "success", "is_error": False}])
 

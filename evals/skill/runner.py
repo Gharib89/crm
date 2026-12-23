@@ -325,9 +325,10 @@ def run_task(
                     data = _crm_json(
                         ["--profile", profile, *spec.query], iso.env, resolved_bin, work
                     )
-                except RunError:
+                except RunError as exc:
                     if cap is None:
                         raise
+                    print(f"[score] capped trial, org query failed: {exc}", file=sys.stderr)
             if cap is not None:
                 hit = f"wall-clock {wall_clock_s}s exceeded" if capped else "turn cap reached"
                 passed, reason = False, f"cap-hit: {hit} (scored fail)"
