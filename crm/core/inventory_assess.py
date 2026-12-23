@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, cast
 from xml.etree.ElementTree import Element, ParseError
 
+from crm.core.code_text import READABLE, live_code
 from crm.core.inventory import (
     KINDS,
     MANIFEST_NAME,
@@ -115,10 +116,15 @@ _GAP = r"(?:\s|/\*[\s\S]*?\*/|//[^\n]*+)*+"
 
 @dataclass(frozen=True)
 class ContentPattern:
-    """A regular expression over the text artifacts of the web resource types listed."""
+    """A regular expression over the text artifacts of the web resource types listed.
+
+    With *code_only*, a match in a comment, in a string or in anything else a browser does not
+    run is no hit (`live_code`).
+    """
 
     pattern: re.Pattern[str]
     web_resource_types: tuple[int, ...]
+    code_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -400,7 +406,14 @@ def _detection(
         types = _items(obj, "web_resource_types", where)
         if not all(type(t) is int for t in types):
             raise InventoryError(f"rules file {where}.web_resource_types must hold integers")
-        return ContentPattern(pattern, tuple(cast(list[int], types)))
+        code_only = obj.get("code_only", False)
+        if type(code_only) is not bool:
+            raise InventoryError(f"rules file {where}.code_only must be true or false")
+        if code_only and not all(t in READABLE for t in types):
+            raise InventoryError(
+                f"rules file {where}: code_only reads web resource types {READABLE} only"
+            )
+        return ContentPattern(pattern, tuple(cast(list[int], types)), code_only)
     if detection_type == "host_pattern":
         types = _items(obj, "web_resource_types", where) if "web_resource_types" in obj else []
         if not all(type(t) is int for t in types):
@@ -1563,6 +1576,7 @@ def _assess_record(
     ]
     sources: list[_Source] | None = None
     texts: dict[str, str] = {}
+    live: dict[str, tuple[str, bool]] = {}
     if content:
         texts, problem = _texts(record, folder)
         if problem is not None:
@@ -1648,6 +1662,14 @@ def _assess_record(
             continue
         for path, text in sorted(texts.items()):
             locations, count = _locations(d.pattern, text)
+            if count and isinstance(d, ContentPattern) and d.code_only:
+                if path not in live:
+                    live[path] = live_code(record.fields["web_resource_type"], text)
+                code, parsed = live[path]
+                locations, count = _locations(d.pattern, code)
+                if not count and not parsed:
+                    reason = f"a script does not parse, so a match may be live code: {path}"
+                    out.append(finding("unknown", rule.id, reason))
             if count:
                 evidence = ContentEvidence(path, sha[path], locations, count)
                 out.append(finding(rule.cls, rule.id, None, evidence))

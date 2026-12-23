@@ -926,7 +926,7 @@ applies (see [Convert code](#convert-code)). The rules file is
 [`crm/rules/compatibility-rules.json`](https://github.com/Gharib89/crm/blob/main/crm/rules/compatibility-rules.json),
 published with its format,
 [`compatibility-rules-v1.schema.json`](https://github.com/Gharib89/crm/blob/main/crm/schemas/compatibility-rules-v1.schema.json).
-The rules cover web resource scripts (HTML and JavaScript) and Silverlight web resources, plug-in assembly
+The rules cover web resource scripts (HTML and JavaScript), XML, XSL and Silverlight web resources, plug-in assembly
 registration, how forms and ribbon diffs call those scripts, classic dialogs (process records of category 1), what a classic workflow's stored XAML holds (process records of category 0) and the data provider of a Reporting Services report:
 
 | Rule | Class | Targets |
@@ -948,6 +948,10 @@ registration, how forms and ribbon diffs call those scripts, classic dialogs (pr
 | `web-resource-activex`: `new ActiveXObject(` in a script or HTML web resource; Internet Explorer only, and IE11 is blocked for Dynamics 365 | blocker | both |
 | `web-resource-attach-event`: `.attachEvent(` in a script or HTML web resource; Internet Explorer only | blocker | both |
 | `web-resource-show-modal-dialog`: `showModalDialog(` in a script or HTML web resource; Chromium browsers removed it | blocker | both |
+| `web-resource-xslt-processor`: `XSLTProcessor` in the live code of a script or HTML web resource; Edge 159 and Chrome 158 turned browser XSLT off (see [Browser XSLT](#browser-xslt-found-by-assess)) | blocker | both |
+| `web-resource-transform-node`: `.transformNode` or `.transformNodeToObject` in the live code of a script or HTML web resource; an MSXML method that Edge and Chrome do not have | blocker | both |
+| `web-resource-xml-stylesheet-xsl`: an XML web resource (type 4) whose `xml-stylesheet` instruction applies an XSL stylesheet | blocker | both |
+| `web-resource-xsl-stylesheet`: an XSL web resource (type 9), which declares the XSL namespace; it matters only where a browser applies it | deprecated | both |
 | `web-resource-dom-access`: a script web resource (type 3) that reads the page's DOM directly: `document.getElementById`, `getElementsBy*`, `querySelector*`, `document.all` or `document.forms`, `parent`, `top` or `opener` `.document`, or a jQuery id selector (`$('#…')`). Microsoft does not support direct DOM access, and a vendored library carrying the match is reviewed, not rewritten | deprecated | both |
 | `web-resource-parent-dom-access`: an HTML web resource (type 1) that reaches into the parent form's DOM (`parent`, `top` or `opener` `.document`); the page's own DOM is not flagged | deprecated | both |
 | `form-handler-no-execution-context`: an enabled form handler without `passExecutionContext` whose library carries a `web-resource-xrm-page` finding (kind `form`) | deprecated | both |
@@ -1027,6 +1031,27 @@ each uncovered kind with its record count. Findings are a verdict, so a blocker
 still exits **0**; an unreadable inventory, an unknown `schema_version`, a source map made
 from another inventory or an `--out` inside the inventory folder exits **1**. `--source-map`
 without `--repo`, or `--repo` without `--source-map`, is a usage error (exit **2**).
+
+### Browser XSLT found by assess
+
+Edge 159 and Chrome 158 turned browser XSLT off. The `XSLTEnabled` browser policy brings it back
+only until version 176 of each
+([Edge release notes](https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel),
+[Chrome](https://developer.chrome.com/docs/web-platform/deprecating-xslt)). Edge 159 and
+Chrome 159 on Linux were run against one page per pattern on 2026-12-23: `XSLTProcessor` is not
+defined, `transformNode` is not a function, and an XML page with an XSL `xml-stylesheet`
+instruction shows its XML tree in place of the transformed page. The three rules for those
+patterns are therefore `blocker`. The rule for the stylesheet itself is `deprecated`, since a
+stylesheet that only server code reads still works.
+
+Unlike the other script rules, these four read live code only: a match in a comment, a string or
+the text of a page is no hit. In a page they read the inline scripts, the event handler attributes
+and the `javascript:` addresses. A script that does not parse and whose only matches look like
+comments or strings is `unknown` (`a script does not parse, so a match may be live code: <path>`).
+In an XML file only an instruction before the root element counts, with a `type` that browsers
+applied as XSL (`text/xsl`, `text/xml`, `application/xml`, or the XHTML, RSS and Atom types) and
+without `alternate="yes"`. An SVG web resource is not read, because the inventory stores it as a
+binary file. A `clear` XML or XSL web resource means only that these rules found nothing.
 
 ### Source host found by assess
 

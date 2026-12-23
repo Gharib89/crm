@@ -1,0 +1,125 @@
+"""The live code of a web resource's text, with everything a browser does not run blanked out.
+
+A `code_only` content rule of `crm inventory assess` searches this text, so a name in a comment
+or a string is no match. Blanked characters become spaces and newlines stay, so a match keeps
+its line and column.
+"""
+
+from __future__ import annotations
+
+import re
+
+from crm.core.code_parse import error_count, parse
+
+HTML, SCRIPT, XML, XSL = 1, 3, 4, 9
+READABLE = (HTML, SCRIPT, XML, XSL)
+"""The ``web_resource_type`` values `live_code` reads."""
+
+_INERT = frozenset(
+    ("comment", "html_comment", "string", "string_fragment", "escape_sequence", "regex")
+)
+_VALUE = r"\"[^\"]*\"|'[^']*'|[^\s\"'>]+"
+_TAG = r"(?:=\s*\"[^\"]*(?:\"|\Z)|=\s*'[^']*(?:'|\Z)|[^>])*+(?:>|\Z)"
+_HTML = re.compile(
+    r"<!--[\s\S]*?(?:-->|\Z)"
+    rf"|<script(?=[\s/>])(?P<attrs>{_TAG})"
+    r"(?P<body>[\s\S]*?)(?:(?P<close></script(?=[\s/>])[^>]*>)|\Z)"
+    rf"|<[a-z](?P<tag>{_TAG})",
+    re.IGNORECASE,
+)
+"""Reads a tag as a browser does: a quote counts after ``=`` only, and an open tag, string,
+comment or script runs to the end of the page. So every alternative ends, and no page is
+scanned twice.
+"""
+_ATTR = re.compile(rf"(?P<name>[^\s=>\"'/]+)\s*=\s*(?P<value>{_VALUE})")
+_RUNS = re.compile(r"|module|(?:text|application)/(?:x-)?(?:java|ecma|j|live)script[\d.]*")
+"""The ``type`` values of a script a browser runs; any other value marks a data block."""
+_XML = re.compile(r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)|<\?[\s\S]*?\?>|<[^!?/]")
+
+
+def _blank(text: str) -> str:
+    return re.sub(r"[^\n]", " ", text)
+
+
+def _script(text: str) -> tuple[str, bool]:
+    data = text.encode("utf-8")
+    root = parse("javascript", data)
+    inert: list[tuple[int, int]] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type in _INERT:
+            inert.append((node.start_byte, node.end_byte))
+        else:
+            stack.extend(node.children)
+    out: list[str] = []
+    at = 0
+    for start, end in sorted(inert):
+        out += (data[at:start].decode("utf-8"), _blank(data[start:end].decode("utf-8")))
+        at = end
+    out.append(data[at:].decode("utf-8"))
+    return "".join(out), error_count(root) == 0
+
+
+def _page(text: str) -> tuple[str, bool]:
+    """Keep the inline scripts, the event handler attributes and the ``javascript:`` addresses."""
+    live: list[tuple[int, int]] = []
+    for m in _HTML.finditer(text):
+        group = "attrs" if m["attrs"] is not None else "tag"
+        if m[group] is None:
+            continue
+        attrs = {
+            a["name"].lower(): (m.start(group) + a.start("value"), a["value"])
+            for a in _ATTR.finditer(m[group])
+        }
+        for name, (start, value) in attrs.items():
+            quoted = value[0] in "\"'"
+            code = value.strip("\"'").lstrip().lower()
+            if name.startswith("on") or code.startswith("javascript:"):
+                live.append((start + quoted, start + len(value) - quoted))
+        kind = attrs.get("type", (0, ""))[1].strip("\"'").strip().lower()
+        if m["close"] is not None and "src" not in attrs and _RUNS.fullmatch(kind):
+            live.append(m.span("body"))
+    out: list[str] = []
+    at, parsed = 0, True
+    for start, end in live:
+        code, whole = _script(text[start:end])
+        out += (_blank(text[at:start]), code)
+        at, parsed = end, parsed and whole
+    out.append(_blank(text[at:]))
+    return "".join(out), parsed
+
+
+def _markup(text: str) -> str:
+    """Drop comments, CDATA sections and each processing instruction after the root element opens.
+
+    A browser applies an ``xml-stylesheet`` instruction from the prolog only.
+    """
+    out: list[str] = []
+    at, prolog = 0, True
+    for m in _XML.finditer(text):
+        instruction = m[0].startswith("<?")
+        if not m[0].startswith("<!") and not instruction:
+            prolog = False
+        elif not (instruction and prolog):
+            out += (text[at : m.start()], _blank(m[0]))
+            at = m.end()
+    out.append(text[at:])
+    return "".join(out)
+
+
+def live_code(web_resource_type: int, text: str) -> tuple[str, bool]:
+    """*text* with its inert parts blanked, and whether every script in it parsed cleanly.
+
+    A script that does not parse is still read, but its strings and comments may be misplaced.
+
+    Raises:
+        ValueError: *web_resource_type* is not one of `READABLE`.
+    """
+    if web_resource_type == SCRIPT:
+        return _script(text)
+    if web_resource_type == HTML:
+        return _page(text)
+    if web_resource_type in (XML, XSL):
+        return _markup(text), True
+    raise ValueError(f"web resource type {web_resource_type} holds no readable code")

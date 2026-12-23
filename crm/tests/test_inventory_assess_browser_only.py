@@ -1,7 +1,8 @@
 """Browser-only code in web resources (#1276): Silverlight, ActiveX, attachEvent, showModalDialog.
 
-Each script rule reads text, so a match inside a comment still counts, the way every other
-script rule behaves; the Silverlight rule reads the web resource type, since a XAP holds no text.
+Each script rule reads text, so a match inside a comment still counts, as for every script rule
+that is not `code_only`; the Silverlight rule reads the web resource type, since a XAP holds no
+text.
 """
 
 # pyright: basic
@@ -101,7 +102,7 @@ def test_a_script_rule_matches_script_and_html_but_not_the_lookalike(folder, rul
 
 
 @pytest.mark.parametrize("rule", sorted(SCRIPT_RULES))
-def test_commented_out_code_is_a_hit_like_every_other_script_rule(folder, rule):
+def test_commented_out_code_is_a_hit(folder, rule):
     result = assess.assess(folder, "online")
     assert _rules(result, f"new_/{rule}-comment.js") == {rule: "blocker"}
 

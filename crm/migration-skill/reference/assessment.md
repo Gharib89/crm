@@ -28,6 +28,9 @@ Rule families that need a word beside their class:
 
 - **A plug-in step on `systemuser`** (`step-on-systemuser`): "Confirmed blocker".
   Judge every other step from the plug-in's source.
+- **An XSL web resource** (`web-resource-xsl-stylesheet`): "Deprecated but working" only
+  when server code alone reads it. When a page or script applies it in the browser, it has
+  already stopped: "Confirmed blocker", cited with that page's own finding.
 - **A classic dialog** (`process-dialog`): "Deprecated but working"; name the
   replacement, a business process flow or a canvas app.
 - **A classic workflow's wait condition or custom activity**: "Optional

@@ -1,0 +1,67 @@
+{
+  "rule": "web-resource-transform-node",
+  "transform": null,
+  "language": "javascript",
+  "cases": {
+    "plain": {
+      "variant": "",
+      "source": "var x = xml.transformNode(xsl);",
+      "detected": true
+    },
+    "window-qualified": {
+      "variant": "qualified-window-xrm",
+      "source": "var x = window.xml.transformNode(xsl);",
+      "detected": true
+    },
+    "comment-only": {
+      "variant": "comment-node",
+      "source": "// var x = xml.transformNode(xsl);",
+      "detected": false
+    },
+    "string-only": {
+      "variant": "",
+      "source": "var x = 'xml.transformNode(xsl)';",
+      "detected": false
+    },
+    "template-text": {
+      "variant": "",
+      "source": "var x = `xml.transformNode(xsl)`;",
+      "detected": false
+    },
+    "template-substitution": {
+      "variant": "template-substitution",
+      "source": "var x = `${xml.transformNode(xsl)}`;",
+      "detected": true
+    },
+    "arrow-handler": {
+      "variant": "arrow-handler",
+      "source": "var h = () => xml.transformNode(xsl);",
+      "detected": true
+    },
+    "method-handler": {
+      "variant": "method-handler",
+      "source": "var o = { m() { return xml.transformNode(xsl); } };",
+      "detected": true
+    },
+    "gap-between-tokens": {
+      "variant": "comment-node",
+      "source": "var x = xml /* a */ . /* b */ transformNode(xsl);",
+      "detected": true
+    },
+    "to-object": {
+      "variant": "",
+      "source": "xml.transformNodeToObject(xsl, out);",
+      "detected": true
+    },
+    "receiver-binding": {
+      "variant": "receiver-binding",
+      "source": "var t = xml.transformNode; t(xsl);",
+      "detected": true
+    },
+    "substring-name": {
+      "variant": "",
+      "source": "xml.transformNodes(xsl);",
+      "detected": false
+    }
+  }
+}

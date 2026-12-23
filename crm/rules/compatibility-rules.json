@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 15,
+  "version": 16,
   "rules": [
     {
       "id": "web-resource-xrm-page",
@@ -471,6 +471,120 @@
       "fix": "Open the dialog with Xrm.Navigation.openDialog or openAlertDialog, or build it in the page, and take the result from a callback instead of a return value.",
       "sources": [
         "https://learn.microsoft.com/power-platform/important-changes-coming"
+      ]
+    },
+    {
+      "id": "web-resource-xslt-processor",
+      "kind": "web_resource",
+      "class": "blocker",
+      "title": "Uses XSLTProcessor, which Edge 159 and Chrome 158 turned off",
+      "source": {
+        "from": "5.0",
+        "before": null
+      },
+      "targets": [
+        "onprem-9.1",
+        "online"
+      ],
+      "detection": {
+        "type": "content_pattern",
+        "pattern": "(?<![\\w$])XSLTProcessor(?![\\w$])",
+        "code_only": true,
+        "web_resource_types": [
+          1,
+          3
+        ]
+      },
+      "fix": "Build the markup in JavaScript, or run the transformation on the server. The XSLTEnabled browser policy brings XSLT back only until Edge 176 and Chrome 176.",
+      "sources": [
+        "https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel",
+        "https://learn.microsoft.com/microsoft-edge/web-platform/site-impacting-changes",
+        "https://developer.chrome.com/docs/web-platform/deprecating-xslt"
+      ]
+    },
+    {
+      "id": "web-resource-transform-node",
+      "kind": "web_resource",
+      "class": "blocker",
+      "title": "Calls transformNode, an MSXML method Edge and Chrome do not have",
+      "source": {
+        "from": "5.0",
+        "before": null
+      },
+      "targets": [
+        "onprem-9.1",
+        "online"
+      ],
+      "detection": {
+        "type": "content_pattern",
+        "pattern": "\\.<gap>transformNode(?:ToObject)?(?![\\w$])",
+        "code_only": true,
+        "web_resource_types": [
+          1,
+          3
+        ]
+      },
+      "fix": "Build the markup in JavaScript, or run the transformation on the server. Do not move the call to XSLTProcessor: Edge 159 and Chrome 158 turned it off.",
+      "sources": [
+        "https://learn.microsoft.com/previous-versions/windows/desktop/ms761399(v=vs.85)",
+        "https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel",
+        "https://developer.chrome.com/docs/web-platform/deprecating-xslt"
+      ]
+    },
+    {
+      "id": "web-resource-xml-stylesheet-xsl",
+      "kind": "web_resource",
+      "class": "blocker",
+      "title": "Applies an XSL stylesheet through an xml-stylesheet instruction, which Edge 159 and Chrome 158 ignore",
+      "source": {
+        "from": "5.0",
+        "before": null
+      },
+      "targets": [
+        "onprem-9.1",
+        "online"
+      ],
+      "detection": {
+        "type": "content_pattern",
+        "pattern": "<\\?xml-stylesheet(?=(?:(?!\\?>)[\\s\\S])*\\stype\\s*=\\s*([\\\"'])(?:text/xsl|text/xml|application/(?:(?:xhtml|rss|atom)\\+)?xml)\\1)(?!(?:(?!\\?>)[\\s\\S])*\\salternate\\s*=\\s*[\\\"']yes[\\\"'])",
+        "code_only": true,
+        "web_resource_types": [
+          4
+        ]
+      },
+      "fix": "Replace the page with an HTML web resource that reads the XML and builds the markup in JavaScript. An XML file that scripts only read as data is not affected: remove the instruction. The XSLTEnabled browser policy brings XSLT back only until Edge 176 and Chrome 176.",
+      "sources": [
+        "https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel",
+        "https://learn.microsoft.com/microsoft-edge/web-platform/site-impacting-changes",
+        "https://developer.chrome.com/docs/web-platform/deprecating-xslt"
+      ]
+    },
+    {
+      "id": "web-resource-xsl-stylesheet",
+      "kind": "web_resource",
+      "class": "deprecated",
+      "title": "Is an XSL stylesheet, which Edge 159 and Chrome 158 no longer apply",
+      "source": {
+        "from": "5.0",
+        "before": null
+      },
+      "targets": [
+        "onprem-9.1",
+        "online"
+      ],
+      "detection": {
+        "type": "content_pattern",
+        "pattern": "\\bxmlns(?::[\\w.-]+)?\\s*=\\s*[\\\"']http://www\\.w3\\.org/(?:1999/XSL/Transform|TR/WD-xsl)[\\\"']",
+        "code_only": true,
+        "web_resource_types": [
+          9
+        ]
+      },
+      "fix": "Find what applies the stylesheet. A page or script that applies it in the browser no longer works: replace it, then delete the stylesheet. Tool judgment: a stylesheet that only server code reads is not affected, so this is not a blocker.",
+      "sources": [
+        "https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel",
+        "https://learn.microsoft.com/power-apps/developer/model-driven-apps/stylesheet-xsl-web-resources",
+        "https://developer.chrome.com/docs/web-platform/deprecating-xslt"
       ]
     },
     {

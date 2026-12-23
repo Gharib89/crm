@@ -1,0 +1,168 @@
+"""Browser XSLT in web resources (#1437), through `crm inventory assess`.
+
+Edge 159 and Chrome 159 have no `XSLTProcessor` and no `transformNode`, and show the XML tree in
+place of a page whose prolog applies an XSL stylesheet. Which instructions a browser applied
+was read off Chrome 157, the last version tried that still had XSLT.
+"""
+
+# pyright: basic
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from crm.cli import cli
+from crm.core import inventory as inv
+from crm.tests.test_inventory_convert import ORG, _record
+
+PROCESSOR = "web-resource-xslt-processor"
+TRANSFORM_NODE = "web-resource-transform-node"
+APPLIED = "web-resource-xml-stylesheet-xsl"
+STYLESHEET = "web-resource-xsl-stylesheet"
+RULES = {PROCESSOR, TRANSFORM_NODE, APPLIED, STYLESHEET}
+XSL_NS = 'xmlns:xsl="http://www.w3.org/1999/XSL/Transform"'
+PI = '<?xml-stylesheet type="text/xsl" href="s.xsl"?>'
+HTML, SCRIPT, XML, XSL = 1, 3, 4, 9
+
+
+def _assess(tmp_path: Path, content: str, code: int, target: str = "online") -> dict:
+    """Findings of one web resource by rule id: class, reason and [line, column] locations."""
+    folder = tmp_path / "inv"
+    folder.mkdir()
+    record = _record("new_/item", content, folder, code=code, ext="txt")
+    manifest = inv.Inventory(
+        schema_version=inv.SCHEMA_VERSION,
+        source=inv.Source("crm2011", ORG, None, "5.0.9690.4376"),
+        extracted_at="2026-12-23T10:00:00Z",
+        cli_version="1.129.8",
+        scope=inv.Scope("org", ()),
+        publication="published",
+        records=(record,),
+        coverage={"web_resource": inv.KindCoverage("complete", 1, 1, False, ())},
+        gaps=(),
+    )
+    (folder / inv.MANIFEST_NAME).write_text(inv.dump_manifest(manifest), encoding="utf-8")
+    out = tmp_path / "findings.json"
+    args = ["--json", "inventory", "assess", str(folder), "--target", target, "--out", str(out)]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    data = json.loads(out.read_text(encoding="utf-8"))
+    return {
+        f["rule"]: (
+            f["class"],
+            f["reason"],
+            [[at["line"], at["column"]] for at in (f["evidence"] or {}).get("locations", [])],
+        )
+        for f in data["findings"]
+    }
+
+
+@pytest.mark.parametrize("target", ["online", "onprem-9.1"])
+@pytest.mark.parametrize(
+    ("rule", "cls", "code", "content", "at"),
+    [
+        (PROCESSOR, "blocker", SCRIPT, "var a;\nvar p = new XSLTProcessor();\n", [2, 13]),
+        (TRANSFORM_NODE, "blocker", SCRIPT, "var a;\nx = doc.transformNode(s);\n", [2, 8]),
+        (PROCESSOR, "blocker", HTML, "<p>\n<script>\nnew XSLTProcessor();</script>", [3, 5]),
+        (APPLIED, "blocker", XML, f'<?xml version="1.0"?>\n{PI}\n<r/>', [2, 1]),
+        (STYLESHEET, "deprecated", XSL, f"<xsl:stylesheet\n {XSL_NS}/>", [2, 2]),
+    ],
+    ids=["processor", "transform-node", "page", "applied", "stylesheet"],
+)
+def test_each_pattern_is_flagged_with_its_line_on_both_targets(
+    tmp_path, target, rule, cls, code, content, at
+):
+    assert _assess(tmp_path, content, code, target) == {rule: (cls, None, [at])}
+
+
+@pytest.mark.parametrize(
+    ("code", "content"),
+    [
+        (SCRIPT, "// new XSLTProcessor()\n/* d.transformNode(s) */\n"),
+        (SCRIPT, "var s = 'new XSLTProcessor()' + \"d.transformNode(s)\";\n"),
+        (SCRIPT, "var s = `XSLTProcessor ${1} d.transformNode(s)`;\n"),
+        (SCRIPT, "var r = /XSLTProcessor/;\n"),
+        (SCRIPT, "new MyXSLTProcessor(); d.transformNodes();\n"),
+        (HTML, "<!-- <script>new XSLTProcessor();</script> -->"),
+        (HTML, "<script>// new XSLTProcessor()\nvar s = 'd.transformNode(s)';</script>"),
+        (HTML, "<p title='XSLTProcessor'>XSLTProcessor and d.transformNode(s)</p>"),
+        (HTML, "<script type='text/template'>new XSLTProcessor()</script>"),
+        (HTML, "<script>new XSLTProcessor()"),
+        (HTML, "<script src='x.js'>new XSLTProcessor()</script>"),
+        (HTML, f"{PI}<html><body>x</body></html>"),
+        (XML, f"<!-- {PI} -->\n<r/>"),
+        (XML, f"<r><![CDATA[{PI}]]></r>"),
+        (XML, f"<r>{PI}</r>"),
+        (XML, '<?xml-stylesheet type="text/css" href="s.css"?><r/>'),
+        (XML, '<?xml-stylesheet href="s.xsl"?><r/>'),
+        (XML, '<?xml-stylesheet type="text/xsl" href="s.xsl" alternate="yes"?><r/>'),
+        (XSL, f"<!-- {XSL_NS} --><r/>"),
+    ],
+)
+def test_the_same_text_outside_live_code_is_not_flagged(tmp_path, code, content):
+    assert not RULES & _assess(tmp_path, content, code).keys()
+
+
+@pytest.mark.parametrize(
+    ("content", "column"),
+    [
+        ("var s = `é ${new XSLTProcessor()}`;", 18),
+        ("var s = 'é//'; new XSLTProcessor();", 20),
+        ("/* é */ window.XSLTProcessor;", 16),
+    ],
+    ids=["template-substitution", "after-string", "after-comment"],
+)
+def test_live_code_beside_a_string_or_comment_is_flagged_at_its_column(tmp_path, content, column):
+    assert _assess(tmp_path, content, SCRIPT) == {PROCESSOR: ("blocker", None, [[1, column]])}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '<a onclick="new XSLTProcessor()">x</a>',
+        "<a href='javascript:new XSLTProcessor()'>x</a>",
+        "<script type=module>new XSLTProcessor()</script>",
+        "<p don't><script>new XSLTProcessor()</script><p title='x'>",
+        "<SCRIPT TYPE='text/jscript'>new XSLTProcessor()</SCRIPT >",
+        "<script><!--\nnew XSLTProcessor()\n//--></script>",
+    ],
+)
+def test_every_place_a_page_runs_script_from_is_read(tmp_path, content):
+    assert _assess(tmp_path, content, HTML).keys() == {PROCESSOR}
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "<?xml-stylesheet type='text/xsl' href='s.xsl'?>",
+        '<?xml-stylesheet\n href="s.xsl?v=1"\n type = "text/xml" ?>',
+        '<?xml-stylesheet type="application/xml" href="s.xsl"?>',
+        '<?xml-stylesheet type="application/xhtml+xml" href="s.xsl"?>',
+        '<?xml-stylesheet type="application/rss+xml" href="s.xsl"?>',
+        '<?xml-stylesheet type="application/atom+xml" href="s.xsl"?>',
+    ],
+)
+def test_every_type_a_browser_applied_as_xsl_is_flagged(tmp_path, instruction):
+    assert _assess(tmp_path, f"{instruction}<r/>", XML) == {APPLIED: ("blocker", None, [[1, 1]])}
+
+
+def test_a_match_only_in_a_script_that_does_not_parse_is_unknown(tmp_path):
+    """A broken file leaves no way to tell a string from code, so it must not read `clear`."""
+    found = _assess(tmp_path, "var s = 'new XSLTProcessor()';\nfunction ( {{\n", SCRIPT)
+    assert found[PROCESSOR][0] == "unknown"
+    assert "does not parse" in found[PROCESSOR][1]
+
+
+def test_a_page_of_unclosed_tags_is_read_in_linear_time(tmp_path):
+    started = time.monotonic()
+    _assess(tmp_path, "<a b " * 40_000 + "XSLTProcessor", HTML)
+    assert time.monotonic() - started < 10
+
+
+def test_a_web_resource_no_xslt_rule_hits_is_clear(tmp_path):
+    assert _assess(tmp_path, "<r/>", XML) == {None: ("clear", None, [])}
