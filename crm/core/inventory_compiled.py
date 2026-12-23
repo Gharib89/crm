@@ -144,17 +144,17 @@ def assembly_use(
 
     A library it reaches that uses the assembly counts: the compiler asks for the assembly of a
     base type wherever a member inherited from it is used (CS0012), and the library's own reference
-    does not reach the project. A library that does not name the assembly cannot use it.
+    does not reach the project. Every library is read, because one that does not name the assembly
+    can get it from a build file.
     """
     reached = (project, *reached_projects(references, project))
     for at in reached:
         text = _text(repo / at)
         if text is None:
             return f"{at} cannot be read"
-        if assembly.lower() in text.lower():
-            use = namespace_use(repo, files, at, text, assembly)
-            if use is not None:
-                return use if at == project else f"it references {at}: {use}"
+        use = namespace_use(repo, files, at, text, assembly)
+        if use is not None:
+            return use if at == project else f"it references {at}: {use}"
     for at in reached:
         for ref, why in references[at].outside if at in references else ():
             return f"it references {ref}, which {why}"

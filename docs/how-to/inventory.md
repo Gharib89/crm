@@ -1638,17 +1638,18 @@ reflection, or through the types of a prebuilt library, is not seen: the note sa
 reference if the code has one.
 
 These are **manual-review entries**. A `Microsoft.Xrm.Client` reference that a compiled file uses is
-kept as written, and the reason names the file, or the referenced project that uses it. It is also kept when the compiled files cannot be
-settled: a listed file that is absent or does not parse, a build task that adds compiled files, a
-path with an MSBuild property only a build resolves, a wildcard that starts outside `--repo` or meets a symbolic link or a folder that
-cannot be listed, a referenced project convert does not follow, an import that may add files (the nearest `Directory.Build.props` and
-`Directory.Build.targets` included), or the assembly named elsewhere in the project (a build event
-that copies it). Any ILMerge use is flagged with the merge step kept, and so is a
-`ProjectReference` whose path only a build resolves (an MSBuild property, an item list or a
-wildcard) or that names something that is not a C# project under `--repo`, which is not retargeted.
-A project that is not a class library, is already SDK-style, sets `ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not
-well-formed, or is missing or not UTF-8 under `--repo`, is left untouched, with one whole-file
-entry (no `line`).
+kept as written, and the reason names the file, or the referenced project that uses it. It is also
+kept when the compiled files cannot be settled: a listed file that is absent or does not parse, a
+build task that adds compiled files, a path with an MSBuild property only a build resolves, a
+wildcard that starts outside `--repo` or meets a symbolic link or a folder that cannot be listed, a
+referenced project convert does not follow or cannot parse, an import that may add files (the
+nearest `Directory.Build.props` and `Directory.Build.targets` included), or the assembly named
+elsewhere in the project (a build event that copies it). Any ILMerge use is flagged with the merge
+step kept, and so is a `ProjectReference` whose path only a build resolves (an MSBuild property, an
+item list or a wildcard) or that names something that is not a C# project under `--repo`, which is
+not retargeted. A project that is not a class library, is already SDK-style, sets
+`ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not well-formed, or is
+missing or not UTF-8 under `--repo`, is left untouched, with one whole-file entry (no `line`).
 
 The ledger entry has `kind` `plugin_assembly`, the assembly's component key, one entry per work
 package holding it (`unpackaged` when none does); a patched entry has `edits` 1 and `repo_path`

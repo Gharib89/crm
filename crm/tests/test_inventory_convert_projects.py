@@ -25,7 +25,7 @@ USERS = (CLIENT, PLUGINS)
 PLAIN = "using System;\nnamespace Contoso { public class AccountPlugin { } }\n"
 SOURCES: dict[str, str | bytes] = {
     f"src/{name}/{path}": PLAIN
-    for name in ("Contoso.Client", "Contoso.Plugins", "Contoso.Shared")
+    for name in ("Contoso.Client", "Contoso.Plugins", "Contoso.Shared", "Contoso.Middle")
     for path in ("AccountPlugin.cs", "Properties/AssemblyInfo.cs")
 }
 COMPILE = '<Compile Include="AccountPlugin.cs" />'
@@ -284,6 +284,28 @@ def test_a_library_that_does_not_use_the_namespace_holds_no_reference(tmp_path: 
     text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
     shared = _project("Contoso.Shared", extra_reference=CLIENT_REF)
     _assert_dropped(*_convert(tmp_path, {CLIENT: text, LIBRARY: shared}))
+
+
+def test_a_library_given_the_assembly_by_a_build_file_keeps_the_reference(tmp_path: Path) -> None:
+    text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
+    files = {
+        CLIENT: text,
+        LIBRARY: _project("Contoso.Shared"),
+        "src/Contoso.Shared/Directory.Build.props": f"<Project><ItemGroup>{CLIENT_REF}"
+        "</ItemGroup></Project>",
+        "src/Contoso.Shared/AccountPlugin.cs": CONTEXT,
+    }
+    assert f"it references {LIBRARY}" in _kept(*_convert(tmp_path, files))
+
+
+def test_a_library_project_in_an_encoding_no_parser_reads_keeps_the_reference(
+    tmp_path: Path,
+) -> None:
+    text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
+    shared = _project("Contoso.Shared").replace("utf-8", "gb2312")
+    assert "gb2312" in shared
+    world, ledger = _convert(tmp_path, {CLIENT: text, LIBRARY: shared})
+    assert f"it references {LIBRARY}" in _kept(world, ledger)
 
 
 @pytest.mark.parametrize("broken", ["&", "<Unclosed>"])
