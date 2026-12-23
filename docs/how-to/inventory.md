@@ -1303,7 +1303,7 @@ once per work package next to the patched files, defines `CrmODataV2` and an ins
 returns the v4 body in the v2 shape: `d.results`, `d.__count` (a string), `{Value}` for option sets and money (money as a
 string), `/Date(ms)/` dates, lookups as `{Id, LogicalName, Name}` (an empty option set, money or lookup keeps its object with null members, as v2 sent it), and an error as `{message: {lang, value}}`. It also sets the
 `OData-MaxVersion` and `OData-Version` headers and asks for the annotations the lookups need. A v2 reply carried `d.__next` for the next page; the adapter does not map `@odata.nextLink`, so a caller that follows pages sees the first one only. Entity set and attribute names
-come from the target inventory (`--target-inventory DIR`, a v9 extract), never from pluralising a name, and a `$select` is
+come from the target inventory (`--target-inventory DIR`, a v9 extract made with `--include-system`: see [Target inventory warnings](#target-inventory-warnings)), never from pluralising a name, and a `$select` is
 required because the v2 attribute spelling comes from it. A URL held in a variable converts the same way: convert follows each
 name in the `open` URL to its one assignment, in the call's own function or a function around it in the same file, and
 rewrites the literal pieces where they are written, most often an endpoint base such as
@@ -1438,7 +1438,37 @@ Under `--out`, per work package and component:
 | `<package id>/<stem>.diff` | unified diff against the extracted text, normalized (no BOM, LF) |
 | `<package id>/<stem>.patched.js` | the patched text |
 | `<package id>/<stem>.repo.diff` | diff against the repository file, only when `--source-map` marks the web resource `matched` by hash |
-| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)) |
+| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
+
+### Target inventory warnings
+
+An OData v2 call converts only when the target inventory holds the names it needs. Extract the target
+from the v9 or Dataverse org, after your solutions are imported, with the stock components kept:
+
+```bash
+crm --profile target inventory extract --out target-inv --include-system
+```
+
+`convert` checks the inventory you pass to `--target-inventory` and gives one warning for each cause,
+not one per call:
+
+| The target inventory | What to do |
+|---|---|
+| records no entity set names (an extract from an older crm, or of a CRM 2011 org) | extract the v9 or Dataverse target again with a current crm |
+| was extracted without the stock components (the default scope), so stock tables such as `contact`, and stock columns and relationships, can be missing | extract it again with `--include-system` |
+| has neither problem, but lacks tables that the source's OData v2 calls name | the warning lists them by logical name: check that the extract is of the right org, was made without `--solution`, and is newer than the import of the solutions that hold them |
+
+The table list covers each OData v2 URL whose table name convert can follow to literals in the same
+file through variables and `+`, a call it does not rewrite (`$.ajax`) included. The endpoint path
+(`/XRMServices/2011/OrganizationData.svc`) must sit whole in one literal. Any other name is not in the
+list, for example one built at run time, joined in another file, read from an object property, or behind a
+variable the follow stops at (assigned twice, a function parameter).
+
+The warnings are in `meta.warnings` with `--json`, on stderr without it, and in the ledger's
+`target_warnings`. A manual-review `reason` that a warning can explain says
+"see `target_warnings` in the ledger": fix the target inventory and run convert again before you work
+those entries by hand. A warning does not change the exit code, and the transforms that need no target
+run as usual.
 
 ### Residual sites
 
@@ -1507,7 +1537,7 @@ Builds stay outside convert's gate, on any host with the .NET SDK (Linux is enou
 A component with no transformable finding gets no patch and no entry. `--out` must be new or empty
 and not inside the inventory. The repo diff keeps the repository file's CRLF line endings and BOM, read from the source map's `text_form`, so
 `git apply` takes it as written; a map written before that field existed gives an LF diff, so re-run `map-source`. `data` holds `patched`, `manual_review`, `entries`, `residual_sites` and
-`out`; an unreadable or foreign input or a bad `--out` exits **1**.
+`out`, and `meta.warnings` any [target inventory warnings](#target-inventory-warnings); an unreadable or foreign input or a bad `--out` exits **1**.
 
 ## Check that a repository carries the patches
 

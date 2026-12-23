@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -56,6 +56,7 @@ _PATH = re.compile(
     r"(\(guid'(?:[0-9a-f-]{36}|\x00)'\))?(?:\?(.*))?",
     re.S,
 )
+_NAMED = re.compile(r"(?i:/XRMServices/2011/OrganizationData\.svc)/(\w+)Set\b")
 _GUID_OPEN = len("(guid'")
 """Length of the ``(guid'`` that opens a by-key segment."""
 _LOOKUPS = frozenset(("lookup", "customer", "owner"))
@@ -111,6 +112,8 @@ class TargetEntity:
     """Each lookup's navigation property by the entity it points at."""
     unwritable: str | None = None
     """Why a write to the entity cannot be translated, or None."""
+    partial: bool = False
+    """Whether the extract left out stock components, so stock attributes can be missing."""
 
 
 @dataclass(frozen=True)
@@ -124,12 +127,21 @@ class Target:
     On-premises v9.1 rejects it and ignores ``<nav>: null`` (#1320 live probe), so a converted
     write to an on-premises target throws on a null lookup.
     """
+    stock_left_out: bool = False
+    """Whether the extract's scope left out the stock components."""
+
+    @property
+    def unnamed(self) -> bool:
+        """Whether the inventory holds entities and records an entity set name for none."""
+        return bool(self.entities) and all(e.set_name is None for e in self.entities.values())
 
 
 _REEXTRACT = (
     "the target inventory was extracted before writes were translated: {what}; re-extract it"
     " with `crm inventory extract`"
 )
+_SEE = "; see `target_warnings` in the ledger"
+"""Added to a refusal that a `check_target` warning can explain."""
 _OWNERS = ("systemuser", "team")
 """The entities an owner lookup points at, all through its one relationship to ``owner``."""
 
@@ -168,6 +180,7 @@ def read_target(folder: Path) -> Target:
                 for each in _OWNERS if to == "owner" else (to,):
                     lookup[each] = str(f["navigation_property"])
     entities: dict[str, TargetEntity] = {}
+    stock_left_out = inv.scope.system == "excluded"
     for r in inv.records:
         if r.kind == "entity":
             name = str(r.fields["logical_name"])
@@ -182,8 +195,43 @@ def read_target(folder: Path) -> Target:
                 date_only=frozenset(dates.get(name, ())),
                 navigation=navs.get(name, {}),
                 unwritable=_REEXTRACT.format(what=stale) if stale else None,
+                partial=stock_left_out,
             )
-    return Target(entities, clears_lookups=inv.source.platform == "cloud")
+    return Target(
+        entities,
+        clears_lookups=inv.source.platform == "cloud",
+        stock_left_out=stock_left_out,
+    )
+
+
+def check_target(target: Target, tables: Iterable[str] = ()) -> tuple[str, ...]:
+    """Why *target* cannot support a rewrite to Web API names, one warning per cause.
+
+    *tables* are the logical names the source code uses. The ones the target lacks are listed
+    only when nothing else is wrong: a target with no set names or no stock components has to be
+    extracted again first, which changes what it lacks.
+    """
+    out: list[str] = []
+    if target.unnamed:
+        out.append(
+            "the target inventory records no entity set names, so no OData v2 call can be"
+            " rewritten: extract it again from the v9 or Dataverse target org with a current crm"
+            " (`crm inventory extract`)"
+        )
+    if target.stock_left_out:
+        out.append(
+            "the target inventory was extracted without the stock components, so stock tables,"
+            " columns and relationships can be missing from it: extract it again with"
+            " `crm inventory extract --include-system`"
+        )
+    missing = sorted(set(tables) - target.entities.keys())
+    if missing and not out:
+        out.append(
+            "the target inventory lacks tables that the source's OData v2 calls name:"
+            f" {', '.join(missing)}. Check that it was extracted from the right org, without"
+            " `--solution`, after the solutions that hold these tables were imported"
+        )
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -205,7 +253,10 @@ def _field(entity: TargetEntity, name: str) -> tuple[str, str]:
     logical = name.lower()
     kind = entity.attributes.get(logical)
     if kind is None:
-        raise _No(f"{name} is not an attribute of {entity.logical} in the target inventory")
+        raise _No(
+            f"{name} is not an attribute of {entity.logical} in the target inventory"
+            + (_SEE if entity.partial else "")
+        )
     return logical, kind
 
 
@@ -346,9 +397,15 @@ def translate(template: str, target: Target, method: str = "GET") -> _Url:
         raise _No(f"{v2_set} is not a v2 entity set name (<SchemaName>Set)")
     entity = target.entities.get(v2_set[:-3].lower())
     if entity is None:
-        raise _No(f"entity {v2_set[:-3]} is not in the target inventory")
+        explained = target.stock_left_out or not target.unnamed
+        raise _No(
+            f"entity {v2_set[:-3]} is not in the target inventory" + (_SEE if explained else "")
+        )
     if entity.set_name is None:
-        raise _No(f"the target inventory records no entity set name for {entity.logical}")
+        raise _No(
+            f"the target inventory records no entity set name for {entity.logical}"
+            + (_SEE if target.unnamed else "")
+        )
     key = f"({m.group(2)[_GUID_OPEN:-2]})" if m.group(2) else ""
     api = f"/api/data/{API_VERSION}"
     path = f"{api}/{entity.set_name}{key}"
@@ -394,15 +451,30 @@ def translate(template: str, target: Target, method: str = "GET") -> _Url:
     return _Url(text, entity, used, cuts)
 
 
+def _is_plus(node: Node | None) -> bool:
+    """Whether *node* is one ``<a> + <b>``."""
+    if node is None or node.type != "binary_expression":
+        return False
+    return any(c.type == "+" for c in node.children)
+
+
 def _flatten(node: Node) -> list[Node]:
-    """The operands of a ``+`` chain, left to right; any other node is one operand."""
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _flatten(node.named_children[0])
-    op = node.child_by_field_name("operator")
-    left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-    if node.type == "binary_expression" and op is not None and op.text == b"+" and left and right:
-        return _flatten(left) + _flatten(right)
-    return [node]
+    """The operands of a ``+`` chain, left to right; any other node is one operand.
+
+    A loop, not recursion: a script can join more pieces than Python's stack is deep.
+    """
+    out: list[Node] = []
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+        if _is_plus(n) and left is not None and right is not None:
+            stack += [right, left]
+        elif n.type == "parenthesized_expression" and n.named_child_count == 1:
+            stack.append(n.named_children[0])
+        else:
+            out.append(n)
+    return out
 
 
 def _literal(node: Node) -> str | None:
@@ -1059,6 +1131,33 @@ def _shared(
     return next((b for b in via if {r.id for r in scopes.reads.get(b, [])} - reached[b]), None)
 
 
+def _urls(strings: list[Node], scopes: _Scopes) -> list[Node]:
+    """The ``+`` chains the v2 literals *strings* are part of, directly or through a variable."""
+    held = {v.id: b for b, values in scopes.values.items() for v in values}
+    out: dict[int, Node] = {}
+    todo = list(strings)
+    while todo:
+        top = todo.pop()
+        while top.parent is not None and (
+            _is_plus(top.parent) or top.parent.type == "parenthesized_expression"
+        ):
+            top = top.parent
+        if top.id not in out:
+            out[top.id] = top
+            if top.id in held:
+                todo.extend(scopes.reads.get(held[top.id], ()))
+    return list(out.values())
+
+
+def _tables(leaves: list[_Leaf]) -> set[str]:
+    """The logical name of each table the v2 URL made of *leaves* names in its literals."""
+    text = "".join(
+        _text(x.node)[1:-1] if x.node.type in ("string", "template_string") else _HOLE
+        for x in leaves
+    )
+    return {m.group(1).lower() for m in _NAMED.finditer(text)}
+
+
 def _unreached(s: Node, scopes: _Scopes) -> str:
     """Why the v2 literal *s*, which no ``open`` call's URL reaches, is not rewritten."""
     top = s
@@ -1105,6 +1204,9 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
     written, a non-literal piece, as it would be had the follow not taken it. Rewrites are all
     or nothing per variable: a followed variable is rewritten only when every read of it sits
     in a call that converts, and every such call wants the same text from it.
+
+    The plan's tables come from every ``+`` chain an endpoint literal is part of, directly or
+    through a variable, so a URL that no ``open`` call takes (``$.ajax``) names its table too.
     """
     stack = [root]
     strings: list[Node] = []
@@ -1176,6 +1278,9 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         tuple(unproven),
         cleared=len({h.id for x in done for h in x.hits}),
         adapter=tuple(u for x in done for u in x.selected),
+        tables=frozenset[str]().union(
+            *(_tables(_expand(u, scopes)) for u in _urls(strings, scopes))
+        ),
     )
 
 

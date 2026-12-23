@@ -166,6 +166,7 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
     unproven: list[Unproven] = []
     cleared = 0
     adapter = ()
+    tables: frozenset[str] = frozenset()
     for tag in tags:
         if tag.src is not None or not tag.javascript:
             continue
@@ -176,7 +177,8 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
         unproven += [Unproven(u.line + shift, u.reason) for u in sub.unproven]
         cleared += len(sub.edits) if sub.cleared is None else sub.cleared
         adapter += sub.adapter
-    return Plan(tuple(edits), tuple(unproven), cleared=cleared, adapter=adapter)
+        tables |= sub.tables
+    return Plan(tuple(edits), tuple(unproven), cleared=cleared, adapter=adapter, tables=tables)
 
 
 def inline_errors(text: bytes, language: str) -> int | None:

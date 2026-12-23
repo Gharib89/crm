@@ -646,8 +646,8 @@ def inventory_verify_cmd(
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="An inventory extracted from the target org: its entity set and attribute names,"
     " and for a write its schema names, date behaviours and navigation properties, are the"
-    " Web API names the OData v2 rewrite writes. Without it each v2 call is a manual-review"
-    " entry.",
+    " Web API names the OData v2 rewrite writes. Extract it with --include-system: the default"
+    " scope leaves stock tables out. Without it each v2 call is a manual-review entry.",
 )
 @click.option(
     "--repo",
@@ -722,7 +722,10 @@ def inventory_convert_cmd(
     before anything is written). A component with no
     transformable finding gets no patch and no entry. The ledger's `residual_sites` gives, per
     file and compatibility rule, the sites the rule still finds after the patches, also for a
-    rule with no transform. Nothing is written outside --out; apply a
+    rule with no transform. A --target-inventory that cannot support the OData v2 rewrite (it
+    records no entity set names, was extracted without the stock components, or lacks tables the
+    calls name) gives one warning per cause, also under the ledger's `target_warnings`; the exit
+    code stays 0 and the other transforms run. Nothing is written outside --out; apply a
     patch yourself with `git apply`. An unreadable input, an input made from another
     inventory, a non-empty --out or one inside the inventory exits 1. Returns the
     counts of patched components and manual-review entries, the residual sites and the files
@@ -748,8 +751,9 @@ def inventory_convert_cmd(
     except OSError as exc:
         ctx.emit(False, error=str(exc))
         return
+    warnings = list(result.target_warnings or ())
     if ctx.json_mode:
-        ctx.emit(True, data={**result.summary(), "out": str(out_dir)})
+        ctx.emit(True, data={**result.summary(), "out": str(out_dir)}, warnings=warnings)
         return
     rows = [
         [e.package, e.key, e.status, str(e.edits), str(len(e.manual_review))]
@@ -760,7 +764,7 @@ def inventory_convert_cmd(
         f"residual {rule}": f"{n['sites']} in {n['files']} file(s), {n['uncounted']} not counted"
         for rule, n in result.residual_by_rule().items()
     }
-    ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta)
+    ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta, warnings=warnings)
 
 
 @inventory_group.command("assess")

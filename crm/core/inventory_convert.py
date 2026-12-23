@@ -15,6 +15,8 @@ and writes, under *out* only, per work package:
   the transform cannot prove.
 - in the same ``ledger.json``, the **residual sites**: what each rule still finds in each file
   after the emit gate, whether or not a transform wrote an entry,
+- with a target inventory, also in ``ledger.json``, the **target warnings**: why that inventory
+  cannot support the OData v2 rewrite (`check_target`),
 - with a source map and the repository, ``<project>.diff`` and ``<project>.patched.csproj``
   for each plug-in assembly the map matches to one project: the SDK-style retarget
   (`inventory_csproj`), its ledger entry keyed by the assembly and held in its work packages.
@@ -89,7 +91,13 @@ from crm.core.inventory_html import (
     script_tags,
 )
 from crm.core.inventory_html import adapter_gate as page_adapter_gate
-from crm.core.inventory_odata import ADAPTER_NAME, Target, read_target, render_adapter
+from crm.core.inventory_odata import (
+    ADAPTER_NAME,
+    Target,
+    check_target,
+    read_target,
+    render_adapter,
+)
 from crm.core.inventory_packages import PACKAGE_ID
 from crm.core.inventory_packages import SCHEMA_VERSION as PACKAGES_VERSION
 from crm.core.inventory_ribbon import (
@@ -288,6 +296,8 @@ class ConvertResult:
     adapters: Mapping[str, dict[str, Any]] = field(default_factory=lambda: {})
     """The generated OData v2 adapter module of each work package that has one."""
     residual: tuple[Residual, ...] = ()
+    target_warnings: tuple[str, ...] | None = None
+    """Why the target inventory cannot support the OData v2 rewrite; None when the run has none."""
 
     def ledger(self) -> dict[str, Any]:
         call_graph: dict[str, dict[str, int]] = {}
@@ -296,7 +306,7 @@ class ConvertResult:
                 total = call_graph.setdefault(e.package, {k: 0 for k in GRAPH_COUNTS})
                 for k in GRAPH_COUNTS:
                     total[k] += e.graph[k]
-        return {
+        out: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "inventory": {"manifest_sha256": self.manifest_sha256},
             "call_graph": call_graph,
@@ -304,6 +314,9 @@ class ConvertResult:
             "entries": [e.to_dict() for e in self.entries],
             "residual_sites": [r.to_dict() for r in self.residual],
         }
+        if self.target_warnings is not None:
+            out["target_warnings"] = list(self.target_warnings)
+        return out
 
     def residual_by_rule(self) -> dict[str, dict[str, int]]:
         """Per rule: the residual sites, the files that hold them and the files not counted."""
@@ -1139,6 +1152,7 @@ def convert(
 
     entries: list[Entry] = []
     adapter_uses: dict[str, set[Used]] = {}
+    tables: set[str] = set()
     rewrote: dict[str, set[str]] = {}
 
     def is_page(record: Record | None) -> bool:
@@ -1232,6 +1246,7 @@ def convert(
                         plan = transform.plan(tree, target)
                     else:
                         plan = transform.plan(tree)
+                tables |= plan.tables
             elif not reason:
                 reason = f"transform {rule.transform} does not read this web resource type"
             if transform.accounts_all and not (reason or plan.edits or plan.unproven):
@@ -1500,7 +1515,8 @@ def convert(
             entries.extend(_project_entries(out, repo, key, rel, held))
     entries.sort(key=lambda e: (e.package, e.kind, e.key))
     residual = _residual_sites(inventory_dir, findings, rules, records, held, converted)
-    result = ConvertResult(manifest_sha, tuple(entries), adapters, residual)
+    warnings = check_target(target, tables) if target is not None else None
+    result = ConvertResult(manifest_sha, tuple(entries), adapters, residual, warnings)
     out.mkdir(parents=True, exist_ok=True)
     (out / LEDGER_NAME).write_text(
         json.dumps(result.ledger(), sort_keys=True, ensure_ascii=False, indent=2) + "\n",
