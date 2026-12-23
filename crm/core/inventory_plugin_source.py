@@ -7,12 +7,19 @@ full type name. A ``using`` alone, a comment and a string literal are not uses, 
 same simple name declared in the same file (a type, a variable, a parameter, a field or a
 property in scope) wins over an import. Only the syntax tree is read, so
 nothing is compiled and no type is looked up in another file.
+
+Preprocessor conditions are not evaluated: code in every branch of an ``#if`` counts. The
+branches are split here and not by the grammar, because tree-sitter-c-sharp 0.25 leaves
+everything after an ``#elif`` or ``#else`` unparsed and reports no error.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
+from dataclasses import dataclass
 from itertools import pairwise
+from math import inf
 from typing import TYPE_CHECKING
 
 from crm.core.code_parse import error_count, parse
@@ -43,6 +50,8 @@ _MEMBER_DECLARATIONS = frozenset(
         "implicit_parameter",
         "foreach_statement",
         "tuple_pattern",
+        "parenthesized_variable_designation",
+        "invocation_expression",
         "from_clause",
         "let_clause",
         "join_clause",
@@ -66,6 +75,7 @@ _SCOPES = frozenset(
         "using_statement",
         "fixed_statement",
         "query_expression",
+        "switch_expression_arm",
     )
 )
 _VALUE_PARENTS = frozenset(
@@ -87,6 +97,117 @@ _VALUE_PARENTS = frozenset(
         "cast_expression",
     )
 )
+
+_DIRECTIVE_OR_TEXT = re.compile(
+    rb"""
+      ^(?:\xef\xbb\xbf)?[ \t]*\#[ \t]*(?P<directive>\w+)[^\r\n]*
+    | //[^\r\n]*
+    | /\*.*?\*/
+    | @\$?"(?:[^"]|"")*"
+    | (?P<raw>"{3,}).*?(?P=raw)
+    | "(?:\\[^\r\n]|[^"\\\r\n])*"
+    | '(?:\\[^\r\n]|[^'\\\r\n])+'
+    """,
+    re.VERBOSE | re.MULTILINE | re.DOTALL,
+)
+_ERROR_ONLY = re.compile(rb"\s*#[ \t]*error\b[^\r\n]*\s*")
+
+
+def _blank(source: bytearray, start: int, end: int) -> None:
+    """Overwrite a range with spaces, keeping every offset and line break."""
+    source[start:end] = re.sub(rb"[^\r\n]", b" ", source[start:end])
+
+
+@dataclass
+class _Branch:
+    """One branch of a conditional: a byte range and the variants that keep it."""
+
+    start: int
+    first: int
+    last: float
+    end: int = 0
+
+
+def _variants(source: bytes) -> list[bytes] | None:
+    """Copies of *source* that together hold every conditional branch as ordinary code.
+
+    Each copy keeps one branch of every ``#if`` and blanks the others and the directives, so a
+    byte offset means the same place in all of them. Sibling conditionals advance together, the
+    shorter one staying on its last branch: a ``{`` and its ``}`` that sit in the same branch of
+    two of them stay paired. A branch that holds only ``#error`` has no code and gets no copy.
+    None when the directives do not pair up.
+    """
+    text = bytearray(source)
+    kept: list[_Branch] = []
+    opened = [_Branch(0, 0, 0)]
+    siblings: list[list[_Branch]] = []
+    for match in _DIRECTIVE_OR_TEXT.finditer(source):
+        word = match["directive"]
+        if word not in (b"if", b"elif", b"else", b"endif"):
+            continue
+        _blank(text, *match.span())
+        if word == b"if":
+            first = opened[-1].first
+            siblings.append([])
+        elif not siblings:
+            return None
+        else:
+            branch = opened.pop()
+            branch.end = match.start()
+            first = branch.first
+            if _ERROR_ONLY.fullmatch(text, branch.start, branch.end):
+                _blank(text, branch.start, branch.end)
+            else:
+                siblings[-1].append(branch)
+                first = int(branch.last) + 1
+        if word != b"endif":
+            opened.append(_Branch(match.end(), first, first))
+            continue
+        group = siblings.pop()
+        if group:
+            opened[-1].last = max(opened[-1].last, group[-1].last)
+            group[-1].last = inf
+            kept.extend(group)
+    if siblings:
+        return None
+    variants: list[bytes] = []
+    for number in range(int(opened[0].last) + 1):
+        variant = bytearray(text)
+        for branch in kept:
+            if not branch.first <= number <= branch.last:
+                _blank(variant, branch.start, branch.end)
+        variants.append(bytes(variant))
+    return variants
+
+
+def _is_var_pattern(node: Node) -> bool:
+    """Whether the call *node* is really a ``var (a, b)`` pattern the grammar read as a call.
+
+    Every version reads ``o is var (a, b)`` as a call of ``o is var``, and 0.25 reads
+    ``case var (a, b)`` as a call of ``var``.
+    """
+    function = node.child_by_field_name("function")
+    if node.type != "invocation_expression" or function is None:
+        return False
+    while function.children:
+        if function.type == "member_access_expression":
+            return False
+        function = function.children[-1]
+    return function.text == b"var"
+
+
+def _identifiers(node: Node | None) -> list[Node]:
+    """Every identifier in the subtree of *node*."""
+    if node is None:
+        return []
+    if node.type == "identifier":
+        return [node]
+    return [name for child in node.named_children for name in _identifiers(child)]
+
+
+def _scope_key(node: Node) -> tuple[str, int]:
+    """What identifies the scope *node* in every variant of the source."""
+    return node.type, node.start_byte
 
 
 def _is_value(node: Node) -> bool:
@@ -135,19 +256,20 @@ class _Imports:
     """What a file's ``using`` directives and declarations make of a name.
 
     ``types`` holds the types this file declares: they win over an import everywhere in
-    the file. ``scoped`` maps a variable or member name to the ids of the scope nodes it
-    wins over an import inside.
+    the file. ``scoped`` maps a variable or member name to the keys of the scope nodes it
+    wins over an import inside. *roots* are the trees of one file's variants: a declaration
+    in one conditional branch counts in all of them.
     """
 
-    def __init__(self, root: Node, listed: Collection[str]) -> None:
+    def __init__(self, roots: list[Node], listed: Collection[str]) -> None:
         self.listed = listed
         self.namespaces: list[str] = []
         self.aliases: dict[str, str] = {}
         self.static: list[str] = []
         self.types: set[str] = set()
-        self.scoped: dict[str, set[int]] = {}
+        self.scoped: dict[str, set[tuple[str, int]]] = {}
         self.methods: set[str] = set()
-        stack = [root]
+        stack = list(roots)
         while stack:
             node = stack.pop()
             stack.extend(node.children)
@@ -171,15 +293,19 @@ class _Imports:
 
         An implicit lambda parameter is its own name; a foreach variable is its ``left`` field.
         A deconstruction binds its direct identifiers (a nested pattern is its own node), and a
-        query clause binds its range variable for the whole query expression.
+        query clause binds its range variable for the whole query expression. A variable in a
+        case label is scoped to its switch section, one in the section's statements is not.
         """
         names = self._bound(node)
+        inner = node
         scope = node if node.type in ("foreach_statement", "query_expression") else node.parent
         while scope is not None and scope.type not in _SCOPES:
-            scope = scope.parent
+            if scope.type == "switch_section" and inner.type.endswith(("_pattern", "when_clause")):
+                break
+            inner, scope = scope, scope.parent
         if scope is not None:
             for name in names:
-                self.scoped.setdefault((name.text or b"").decode(), set()).add(scope.id)
+                self.scoped.setdefault((name.text or b"").decode(), set()).add(_scope_key(scope))
 
     @staticmethod
     def _bound(node: Node) -> list[Node]:
@@ -190,8 +316,11 @@ class _Imports:
         kind = node.type
         if kind == "implicit_parameter":
             return [node]
+        if kind == "invocation_expression":
+            arguments = node.child_by_field_name("arguments")
+            return _identifiers(arguments) if _is_var_pattern(node) else []
         pairs = pairwise(node.children)
-        if kind in ("tuple_pattern", "join_into_clause"):
+        if kind in ("tuple_pattern", "parenthesized_variable_designation", "join_into_clause"):
             return [c for c in node.children if c.type == "identifier"]
         if kind == "query_expression":
             return [c for p, c in pairs if p.type == "into" and c.type == "identifier"]
@@ -202,10 +331,10 @@ class _Imports:
         return [] if field is None else [field]
 
     def _hidden(self, name: str, at: Node) -> bool:
-        ids = self.scoped.get(name)
+        keys = self.scoped.get(name)
         node = at.parent
-        while ids and node is not None:
-            if node.id in ids:
+        while keys and node is not None:
+            if _scope_key(node) in keys:
                 return True
             node = node.parent
         return False
@@ -284,33 +413,42 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
     the member, so such a name can over-report (``Path.Combine`` next to ``using static
     System.IO.File``). A target-typed ``new(...)`` takes its type from the declaration it
     initializes. A name inside ``nameof(...)`` is not a use: ``nameof(File.Delete)`` never runs
-    File. Returns None when the file has syntax errors,
-    since a tree recovered from them proves nothing.
+    File. Returns None when the file, or any one branch of its conditionals, has syntax errors,
+    since a tree recovered from them proves nothing. An empty identifier is one: 0.25 reads
+    ``*(Foo<T>*)(d)`` as a product with a name missing, and `error_count` does not see it.
     """
-    root = parse("c_sharp", source)
-    if error_count(root):
+    variants = _variants(source)
+    if variants is None:
         return None
-    imports = _Imports(root, listed)
+    roots = [parse("c_sharp", variant) for variant in variants]
+    if any(error_count(root) for root in roots):
+        return None
+    imports = _Imports(roots, listed)
     static_types = [s for s in imports.static if s in listed]
-    found: dict[str, list[tuple[int, int]]] = {}
+    found: dict[str, set[tuple[int, int]]] = {}
 
     def add(full: str | None, node: Node) -> None:
         if full is not None:
-            found.setdefault(full, []).append(_position(source, node))
+            found.setdefault(full, set()).add(_position(source, node))
 
     def add_static(name: str, node: Node) -> None:
         if name[0].isupper() and imports.unshadowed(name, node):
             for owner in static_types:
                 add(owner, node)
 
-    stack = [root]
+    stack = roots[::-1]
     while stack:
         node = stack.pop()
+        if node.type == "identifier" and not node.text:
+            return None
         function = node.child_by_field_name("function")
         if (
             node.type == "invocation_expression"
             and (function.text if function else b"") == b"nameof"
         ):
+            continue
+        if function is not None and _is_var_pattern(node):
+            stack.append(function)
             continue
         stack.extend(reversed(node.children))
         if node.type == "object_creation_expression":
