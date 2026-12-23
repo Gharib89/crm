@@ -1522,7 +1522,9 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
   page a dashboard, the site map, a ribbon or another web resource opens keeps a manual-review entry
   that names the opener, and one no form holds keeps an entry that says so. The graph does not see a
   page opened through `navigateTo` or by a name built at run time, or one opened from a component a
-  narrowed extract left out, so check for those before you apply the patch.
+  narrowed extract left out, so check for those before you apply the patch. When a form, ribbon,
+  site map or web resource file the graph is read from is missing or changed since extraction, no
+  page's qualified calls are rewritten.
 - An unqualified `Xrm.Page.context` call is rewritten only when the page loads
   `ClientGlobalContext.js.aspx`. On Dataverse online 9.2 that script sets `window.Xrm` when the
   host page has one, but Microsoft does not support it: `GetGlobalContext()` is the documented call.

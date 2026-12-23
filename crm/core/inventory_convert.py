@@ -1249,7 +1249,7 @@ def convert(
     def graph() -> set[Edge] | str:
         """The dependency graph, or why it cannot be read."""
         try:
-            return reference_edges(inv, inventory_dir)
+            return reference_edges(inv, inventory_dir, verified=True)
         except InventoryError as exc:
             return f"the dependency graph cannot be read: {exc}"
 

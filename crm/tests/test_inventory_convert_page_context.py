@@ -124,8 +124,8 @@ def _url(page: str) -> str:
 
 
 def _run(root: Path, *flags: str, drop: str | None = None, text: str | None = None) -> dict:
-    """*drop* names a form or script artifact to delete, or to overwrite with *text*, after the
-    packages are made.
+    """*drop* names a form, a script or the sitemap whose artifact to delete, or to overwrite
+    with *text*, after the packages are made.
     """
     folder = root / "inv"
     folder.mkdir(parents=True)
@@ -158,7 +158,7 @@ def _run(root: Path, *flags: str, drop: str | None = None, text: str | None = No
     built = build_packages(folder, source, None, assess.read_findings(findings))
     write_packages(built, root / "packages")
     if drop is not None:
-        gone = next(r for r in records if r.fields.get("name") == drop)
+        gone = next(r for r in records if drop in (r.kind, r.fields.get("name")))
         artifact = folder / gone.artifacts[0].path
         artifact.unlink() if text is None else artifact.write_text(text, encoding="utf-8")
     args = ["--json", "inventory", "convert", str(folder), "--findings", str(findings)]
@@ -332,10 +332,14 @@ def test_a_page_whose_adapter_cannot_register_keeps_its_context_edits(run, tmp_p
     assert "<script src=" not in _patched(named, _entries(named, "calls")[PAGE_RULE])
 
 
-def test_an_unreadable_graph_leaves_the_qualified_calls(tmp_path):
-    run = _run(tmp_path, drop="Main")
+@pytest.mark.parametrize(
+    ("drop", "text", "said"),
+    [("Main", None, "unreadable"), ("sitemap", "<SiteMap />", "changed")],
+)
+def test_an_unproven_graph_leaves_the_qualified_calls(tmp_path, drop, text, said):
+    run = _run(tmp_path, drop=drop, text=text)
     ((_, reason),) = _reviews(run, "both")
-    assert "cannot be read" in reason
+    assert "graph cannot be read" in reason and said in reason
 
 
 @pytest.mark.parametrize(("text", "said"), [(None, "unreadable"), ("var a;", "changed")])
