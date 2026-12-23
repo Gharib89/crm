@@ -88,8 +88,9 @@ class Names:
             )
         elif inv.scope.mode == "solutions":
             self._scope = (
-                "the target inventory was extracted with --solution, so tables outside"
-                f" {', '.join(inv.scope.solutions)} are left out: extract the whole org"
+                "the target inventory was extracted with --solution, so it can lack a table or a"
+                f" part of one that {', '.join(inv.scope.solutions)} does not hold: extract the"
+                " whole org"
             )
         self._unread = {
             kind: f"the target inventory's {kind} records were not completely read"
@@ -174,9 +175,10 @@ class Names:
     def _table_gaps(self, table: str, *kinds: str) -> list[str]:
         """What could hide a column or a navigation property (*kinds*) of *table*."""
         gaps = [self._unread.get(kind, "") for kind in kinds]
-        if self._target.stock_left_out or any(t not in self._target.entities for t in
-                                         self._lines(table)):  # fmt: skip
-            gaps.append(self._scope or f"the target inventory does not hold all of `{table}`")
+        if self._scope:
+            gaps.append(self._scope)
+        elif any(t not in self._target.entities for t in self._lines(table)):
+            gaps.append(f"the target inventory does not hold all of `{table}`")
         if "relationship" in kinds and self._stale.intersection(self._lines(table)):
             gaps.append(_STALE.format(f"`{table}`"))
         return gaps

@@ -494,7 +494,10 @@ class _Reader:
             why = "the target inventory does not record functions and actions"
             self._unchecked(segment.line, OPERATION, name, _on(table), why)
             return None
-        return self._column(segment[slice(0, segment.text.find(name) + len(name))], table)
+        to = self._column(segment[slice(0, segment.text.find(name) + len(name))], table)
+        if to is not None:
+            self._key(segment, to)
+        return to
 
     def _column(self, text: _Text, table: str, use: Use = "query") -> str | None:
         """Look a column, or the navigation path to one, up on *table*."""

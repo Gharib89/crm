@@ -244,6 +244,10 @@ BAD = {
     ),
     "segment": (f'fetch("{API}/accounts({ID})/nope");', [(1, PROP, "nope", A)]),
     "alternate-key": (f"fetch(\"{API}/accounts(nope='x')\");", [(1, PROP, "nope", A)]),
+    "alternate-key-on-a-later-segment": (
+        f"fetch(\"{API}/accounts({ID})/contact_customer_accounts(nope='x')\");",
+        [(1, PROP, "nope", C)],
+    ),
     "line-of-the-literal": (
         f'var o = "?$select=name" +\n  ",nope";\nfetch("{API}/accounts" + o);',
         [(2, PROP, "nope", A)],
@@ -461,6 +465,15 @@ def test_a_table_left_out_of_the_target_gives_not_run(check, scope, says):
     assert says in " ".join(envelope["data"]["checks"][0]["reasons"])
 
 
+@pytest.mark.parametrize(
+    ("query", "kind"), [("$select=nope", PROP), ("$expand=nope", NAV)], ids=["column", "navigation"]
+)
+def test_a_solution_target_can_hold_a_table_in_part(check, query, kind):
+    code, envelope = check(OK_CALL + f'fetch("{API}/accounts?{query}");', scope=SOLUTION)
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert _names(envelope, "not_answered") == [(2, kind, "nope", A)]
+
+
 def test_a_kind_the_extract_did_not_completely_read_does_not_rule_a_name_out(check):
     script = OK_CALL + f'fetch("{API}/accounts?$select=nope");'
     code, envelope = check(script, partial="attribute")
@@ -469,10 +482,10 @@ def test_a_kind_the_extract_did_not_completely_read_does_not_rule_a_name_out(che
 
 
 def test_a_name_the_target_can_rule_out_still_fails_beside_one_it_cannot(check):
-    script = OK_CALL + f'fetch("{API}/incidents");\nfetch("{API}/accounts?$select=nope");'
+    script = OK_CALL + f'fetch("{API}/incidents");\nfetch("{API}/accounts?$select=Name");'
     code, envelope = check(script, scope=SOLUTION)
     assert (code, _status(envelope)) == (1, "fail")
-    assert _names(envelope, "unknown") == [(3, PROP, "nope", A)]
+    assert _names(envelope, "unknown") == [(3, PROP, "Name", A)]
     assert _names(envelope, "not_answered") == [(2, SET, "incidents", "the target")]
 
 
