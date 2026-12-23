@@ -43,7 +43,8 @@ from evals.skill import record as record_mod
 from evals.skill import report as report_mod
 from evals.skill import target as target_mod
 from evals.skill import trace
-from evals.skill.judge import Judge, make_judge
+from evals.skill.judge import DEFAULT_JUDGE_CMD, Judge, make_judge
+from evals.skill.llm_cmd import DEFAULT_EFFORT, EFFORT_LEVELS
 from evals.skill.presets import DEFAULT_SEED, PRESETS, resolve_tasks
 from evals.skill.regression import RegressionReport, detect_regression, find_baseline
 from evals.skill.results import (
@@ -56,11 +57,17 @@ from evals.skill.results import (
     is_reportable,
     load_trials,
     rewrite_trials,
+    run_identity,
     stamp_run_start,
     write_results,
 )
 from evals.skill.runner import RunError, RunResult, cleanup_org, run_task
-from evals.skill.sandbox import AAD_LOGIN_HOST, probe_enforcement, sandbox_settings
+from evals.skill.sandbox import (
+    AAD_LOGIN_HOST,
+    probe_agent,
+    probe_enforcement,
+    sandbox_settings,
+)
 from evals.skill.set_runner import should_skip
 from evals.skill.taskspec import parse_task_file
 
@@ -120,7 +127,11 @@ WALL_CLOCK_S = 600
 
 
 def agent_argv(
-    *, model: str = DEFAULT_MODEL, max_turns: int = MAX_TURNS, claude_bin: str = "claude"
+    *,
+    model: str = DEFAULT_MODEL,
+    effort: str = DEFAULT_EFFORT,
+    max_turns: int = MAX_TURNS,
+    claude_bin: str = "claude",
 ) -> list[str]:
     """The headless ``claude -p`` argv with the ADR-0028 guardrails baked in.
 
@@ -129,6 +140,7 @@ def agent_argv(
     Skill), ``--max-turns`` is the turn cap, and ``stream-json`` is the trace :mod:`trace`
     parses for the command sequence + metrics. ``--dangerously-skip-permissions`` turns off
     the permission gate but is orthogonal to the Bash sandbox, whose enforcement stays on.
+    ``--effort`` is always passed, because it is part of the run's series identity.
     The wall-clock cap is enforced by the runner, not a flag.
     """
     return [
@@ -144,6 +156,8 @@ def agent_argv(
         str(max_turns),
         "--model",
         model,
+        "--effort",
+        effort,
     ]
 
 
@@ -284,6 +298,10 @@ def run_pair(
                     transcript_ref=ref,
                     invoked=invoked,
                     judge=verdict,
+                    cap=result.cap,
+                    model=result.model,
+                    actual_model=trace.parse_model(result.transcript),
+                    effort=result.effort,
                 )
             )
     return trials
@@ -335,11 +353,33 @@ def build_reset_org(task_file: str | Path, crm_bin: str) -> Callable[[], None]: 
     return _reset
 
 
+def check_resume_identity(
+    run_id: str, completed: list[TrialRecord], *, actual_model: str, effort: str
+) -> None:
+    """Refuse to continue a run whose completed trials ran on another model or effort.
+
+    The requested model alone cannot show this, because an alias moves on release (#1425).
+    A completed or current value that is unknown or mixed is refused too: nothing proves it
+    is the same. With no completed trial there is nothing to mix with.
+    """
+    if not completed:
+        return
+    now = {"actual_model": actual_model, "effort": effort}
+    for key, was in run_identity(completed).items():
+        if was != now[key] or was in (trace.UNKNOWN, trace.MIXED):
+            retry = now[key] == trace.UNKNOWN and was not in (trace.UNKNOWN, trace.MIXED)
+            raise RunError(
+                f"--resume {run_id}: {key} mismatch (completed trials ran on {was!r}, this "
+                f"resume would run on {now[key]!r}) — "
+                + ("resume it again" if retry else "start a new run instead")
+            )
+
+
 def _resume_command(run_id: str, args: argparse.Namespace) -> str:
     """The exact ``--resume`` invocation to continue an aborted run, from its own flags.
 
     ``--resume`` re-reads the stamped ``run.json`` and refuses any flag that would change
-    the series/corpus identity (model, k, preset, subset, sandbox, tasks), so the abort
+    the series/corpus identity (model, effort, k, preset, subset, sandbox, tasks), so the abort
     hint must replay the flags the run was launched with — only the ones that were actually
     set, to keep the line minimal (#943).
     """
@@ -354,6 +394,8 @@ def _resume_command(run_id: str, args: argparse.Namespace) -> str:
         args.preset,
         "--model",
         args.model,
+        "--effort",
+        args.effort,
         "--k",
         str(args.k),
     ]
@@ -405,6 +447,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     meaningless. ``skill_sha`` is excluded deliberately: resuming across a skill edit is
     legitimate only if the caller accepts the mix, and the stamp records the original.
     An interrupted task reruns from scratch, so its partial rows must not double-count.
+    The model an alias resolves to is only observable, so a probe agent's stream is checked
+    against the completed trials (:func:`check_resume_identity`) before ``trials.jsonl`` is
+    touched, and each later task's trials again before they are saved, since the alias can
+    move while the run is going.
     The in-progress ``run.json`` is stamped before the first trial so an interrupted run
     leaves a valid, never-reportable record carrying the meta the resume validates.
 
@@ -438,6 +484,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     )
     parser.add_argument(
         "--model", default=DEFAULT_MODEL, help=f"agent model (default {DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--effort",
+        choices=EFFORT_LEVELS,
+        default=DEFAULT_EFFORT,
+        help=f"agent effort, part of the run's series (default {DEFAULT_EFFORT})",
     )
     parser.add_argument(
         "--k", type=int, default=1, help="trials per leg (default 1; a reportable full run is ≥3)"
@@ -479,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
         "--judge-cmd",
         default=None,
         metavar="CMD",
-        help="judge command (default: $CRM_EVAL_JUDGE_CMD, else 'claude -p --model opus')",
+        help=f"judge command (default: $CRM_EVAL_JUDGE_CMD, else {DEFAULT_JUDGE_CMD!r})",
     )
     parser.add_argument(
         "--resume",
@@ -507,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     subset = only is not None or args.sample is not None
     meta: dict[str, object] = {
         "model": args.model,
+        "effort": args.effort,
         "target": active,
         "k": args.k,
         "preset": args.preset,
@@ -528,21 +581,36 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
         if not stamp_path.exists():
             raise RunError(f"--resume {run_id}: no run.json under {run_dir} — not a resumable run")
         stamped = json.loads(stamp_path.read_text(encoding="utf-8")).get("meta", {})
-        for key in ("model", "target", "k", "preset", "paired", "subset", "sandbox", "tasks"):
+        stamped.setdefault("effort", trace.UNKNOWN)
+        for key in (
+            "model",
+            "effort",
+            "target",
+            "k",
+            "preset",
+            "paired",
+            "subset",
+            "sandbox",
+            "tasks",
+        ):
             if stamped.get(key) != meta[key]:
+                advice = (
+                    "start a new run instead"
+                    if stamped.get(key) == trace.UNKNOWN
+                    else "rerun with the original flags"
+                )
                 raise RunError(
                     f"--resume {run_id}: {key} mismatch (run was {stamped.get(key)!r}, "
-                    f"flags say {meta[key]!r}) — rerun with the original flags"
+                    f"flags say {meta[key]!r}) — {advice}"
                 )
         prior_trials = load_trials(run_dir)
         done_tasks = complete_task_ids(prior_trials, k=args.k, paired=preset.paired)
         prior_trials = [t for t in prior_trials if t.task_id in done_tasks]
-        rewrite_trials(run_dir, prior_trials)
     else:
         run_id = _make_run_id()
     print(
         f"[paired] run {run_id}: preset={args.preset} tasks={len(task_files)} model={args.model} "
-        f"target={active} host={host} k={args.k} paired={preset.paired}"
+        f"effort={args.effort} target={active} host={host} k={args.k} paired={preset.paired}"
         + (f" resume(complete={len(done_tasks)})" if args.resume else ""),
         file=sys.stderr,
     )
@@ -553,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     try:
         crm_bin = build_session_crm(repo_root, session)
         leg_kwargs: dict[str, object] = {
-            "agent_cmd": shlex.join(agent_argv(model=args.model)),
+            "agent_cmd": shlex.join(agent_argv(model=args.model, effort=args.effort)),
             "crm_bin": crm_bin,
             "wall_clock_s": WALL_CLOCK_S,
         }
@@ -588,6 +656,11 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
                     skill=parse_task_file(task_file).skill,
                     **leg_kwargs,
                 )
+                if prior_trials:
+                    for model in {r.actual_model for r in records}:
+                        check_resume_identity(
+                            run_id, prior_trials, actual_model=model, effort=args.effort
+                        )
                 trials.extend(records)
                 append_trials(run_dir, records)
                 passed = sum(1 for r in records if r.passed)
@@ -601,12 +674,15 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
 
         if args.no_sandbox:
             print("[paired] WARNING: --no-sandbox — outbound web is NOT blocked", file=sys.stderr)
+            probe_out = probe_agent(model=args.model, effort=args.effort) if prior_trials else ""
         else:
             leg_kwargs["sandbox_settings"] = sandbox_settings(
                 host, auth_hosts=(AAD_LOGIN_HOST,) if active == "cloud" else ()
             )
             _stderr("preflight: verifying sandbox network enforcement (one probe agent)…")
-            org_reachable, web_blocked, _probe_out = probe_enforcement(host, model=args.model)
+            org_reachable, web_blocked, probe_out = probe_enforcement(
+                host, model=args.model, effort=args.effort
+            )
             if not (org_reachable and web_blocked):
                 raise RunError(
                     f"sandbox preflight failed for {host} "
@@ -616,7 +692,15 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
                     f"sandbox network proxy is reliable, or pass --no-sandbox for an "
                     f"explicitly-unsandboxed wiring check."
                 )
-        if not args.resume:
+        if args.resume:
+            check_resume_identity(
+                run_id,
+                prior_trials,
+                actual_model=trace.parse_model(probe_out),
+                effort=args.effort,
+            )
+            rewrite_trials(run_dir, prior_trials)
+        else:
             stamp_run_start(args.results_dir, run_id=run_id, meta=meta)
         try:
             trials = _go()
@@ -625,7 +709,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
             return 1
 
         aggregates = [aggregate_task(t, trials) for t in dict.fromkeys(x.task_id for x in trials)]
-        baseline = find_baseline(args.results_dir, model=args.model, target=active, k=args.k)
+        identity = run_identity(trials)
+        meta.update(identity)
+        baseline = find_baseline(args.results_dir, **identity, target=active, k=args.k)
         write_results(
             args.results_dir, run_id=run_id, meta=meta, trials=trials, aggregates=aggregates
         )
@@ -638,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
             k=args.k,
             subset=subset,
             sandbox=not args.no_sandbox,
+            **identity,
         ):
             _finalize_reporting(
                 repo_root, args.results_dir, run_dir, run_id, meta, aggregates, trials, regression

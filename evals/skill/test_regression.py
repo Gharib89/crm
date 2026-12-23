@@ -1,8 +1,9 @@
 """Offline tests for baseline lookup + advisory regression detection (#892, ADR 0028).
 
 Regression is advisory: a run's with-skill numbers are compared to the newest reportable
-baseline of the **same series** (model × target × k) and drops are *flagged for a human*,
-never gated. These pin the baseline scan (reportable + series filter, newest wins) and the
+baseline of the **same series** (actual model × effort × target × k) and drops are
+*flagged for a human*, never gated. These pin the baseline scan
+(reportable + series filter, newest wins) and the
 two flags (>5 pp macro drop; k/k→0/k per-task flip) against hand-built run records — no
 live org.
 
@@ -45,7 +46,7 @@ def _write_run(
     run_dir.mkdir(parents=True, exist_ok=True)
     data = {
         "run_id": run_id,
-        "meta": {"model": model, "target": target, "k": k},
+        "meta": {"actual_model": model, "effort": "medium", "target": target, "k": k},
         "reportable": reportable,
         "aggregates": [a.to_dict() for a in (aggregates or [])],
     }
@@ -61,26 +62,35 @@ def test_macro_pass_rate_is_mean_over_tasks():
 
 
 def test_find_baseline_none_when_root_missing(tmp_path):
-    assert find_baseline(tmp_path / "nope", model="sonnet", target="cloud", k=3) is None
+    assert (
+        find_baseline(
+            tmp_path / "nope", actual_model="sonnet", effort="medium", target="cloud", k=3
+        )
+        is None
+    )
 
 
 def test_find_baseline_ignores_non_reportable(tmp_path):
     _write_run(tmp_path, "20260101T000000Z-aaaa", reportable=False)
-    assert find_baseline(tmp_path, model="sonnet", target="cloud", k=3) is None
+    assert (
+        find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3) is None
+    )
 
 
 def test_find_baseline_matches_series_exactly(tmp_path):
     _write_run(tmp_path, "20260101T000000Z-aaaa", reportable=True, model="opus")
     _write_run(tmp_path, "20260101T000000Z-bbbb", reportable=True, target="onprem")
     _write_run(tmp_path, "20260101T000000Z-cccc", reportable=True, k=5)
-    assert find_baseline(tmp_path, model="sonnet", target="cloud", k=3) is None
+    assert (
+        find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3) is None
+    )
 
 
 def test_find_baseline_returns_newest_of_series(tmp_path):
     _write_run(tmp_path, "20260101T000000Z-old0", reportable=True)
     _write_run(tmp_path, "20260615T120000Z-new0", reportable=True)
     _write_run(tmp_path, "20260301T000000Z-mid0", reportable=True)
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=3)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3)
     assert baseline is not None
     assert baseline["run_id"] == "20260615T120000Z-new0"
 
@@ -101,7 +111,7 @@ def test_macro_drop_over_five_pp_flags(tmp_path):
         reportable=True,
         aggregates=[_agg("a", k=3, passes_skill=3), _agg("b", k=3, passes_skill=3)],
     )
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=3)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3)
     current = [_agg("a", k=3, passes_skill=3), _agg("b", k=3, passes_skill=1)]
     report = detect_regression(current, baseline, k=3)
     assert report.macro_flag is True
@@ -119,7 +129,7 @@ def test_macro_drop_within_five_pp_does_not_flag(tmp_path):
         reportable=True,
         aggregates=[_agg(f"t{i}", k=20, passes_skill=20) for i in range(10)],
     )
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=20)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=20)
     current = [_agg(f"t{i}", k=20, passes_skill=20) for i in range(9)] + [
         _agg("t9", k=20, passes_skill=19)
     ]
@@ -138,7 +148,7 @@ def test_all_pass_to_all_fail_flip_flags(tmp_path):
         reportable=True,
         aggregates=[_agg("a", k=3, passes_skill=3), _agg("b", k=3, passes_skill=3)],
     )
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=3)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3)
     current = [_agg("a", k=3, passes_skill=0), _agg("b", k=3, passes_skill=3)]
     report = detect_regression(current, baseline, k=3)
     assert report.flipped_tasks == ["a"]
@@ -152,7 +162,7 @@ def test_partial_drop_is_not_a_flip(tmp_path):
         reportable=True,
         aggregates=[_agg("a", k=3, passes_skill=3)],
     )
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=3)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3)
     current = [_agg("a", k=3, passes_skill=1)]
     report = detect_regression(current, baseline, k=3)
     assert report.flipped_tasks == []
@@ -169,7 +179,7 @@ def test_flip_ignores_tasks_absent_from_baseline(tmp_path):
         reportable=True,
         aggregates=[_agg("a", k=3, passes_skill=3)],
     )
-    baseline = find_baseline(tmp_path, model="sonnet", target="cloud", k=3)
+    baseline = find_baseline(tmp_path, actual_model="sonnet", effort="medium", target="cloud", k=3)
     current = [_agg("a", k=3, passes_skill=3), _agg("new", k=3, passes_skill=0)]
     report = detect_regression(current, baseline, k=3)
     assert report.flipped_tasks == []

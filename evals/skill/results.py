@@ -21,6 +21,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
+from evals.skill.trace import MIXED, UNKNOWN, Cap
+
 RESULTS_ROOT = Path(__file__).parent.parent / "results"
 """Where every paired run's dir lands (``<repo>/evals/results/<run-id>/``).
 
@@ -48,8 +50,19 @@ def hake_gain(pass_skill: float, pass_bare: float) -> float | None:
     return (pass_skill - pass_bare) / headroom
 
 
+def _known(value: str) -> bool:
+    return value not in (UNKNOWN, MIXED)
+
+
 def is_reportable(
-    *, preset: str, paired: bool, k: int, subset: bool = False, sandbox: bool = True
+    *,
+    preset: str,
+    paired: bool,
+    k: int,
+    subset: bool = False,
+    sandbox: bool = True,
+    actual_model: str = UNKNOWN,
+    effort: str = UNKNOWN,
 ) -> bool:
     """Whether a run counts as reportable: a full, paired, whole-corpus run at k≥3 (ADR 0028).
 
@@ -58,18 +71,35 @@ def is_reportable(
     is not the "whole corpus" the ADR requires — so none is reportable. The walking-skeleton
     default (k=1) is deliberately *not* reportable. ``sandbox=False`` (an explicit
     ``--no-sandbox`` run) is a wiring check with unrestricted agent egress — never
-    reportable and never a baseline.
+    reportable and never a baseline. A run whose ``actual_model`` or ``effort`` is unknown or
+    mixed belongs to no series (:func:`series_key`), so it is not reportable either; the
+    defaults make a caller that forgets them fail safe.
     """
-    return preset == "full" and paired and k >= REPORTABLE_MIN_K and not subset and sandbox
+    return (
+        preset == "full"
+        and paired
+        and k >= REPORTABLE_MIN_K
+        and not subset
+        and sandbox
+        and _known(actual_model)
+        and _known(effort)
+    )
 
 
-def series_key(meta: dict[str, Any]) -> tuple[str, str, int]:
-    """A run's *series* identity — ``(model, target, k)``.
+def series_key(meta: dict[str, Any]) -> tuple[str, str, str, int] | None:
+    """A run's *series* identity: ``(actual model, effort, target, k)``, or None without one.
 
-    The unit baselines and the matrix group by (ADR 0028: per-target/per-model/per-k series
-    are never merged).
+    The unit baselines and the matrix group by (ADR 0028: such series are never merged). The
+    requested model is not part of it, because an alias moves to a new model on release. A
+    run whose model or effort is mixed or unknown (every run from before #1425) has no
+    series, so it matches nothing, not even another such run: callers must not compare two
+    ``None`` keys as equal.
     """
-    return (str(meta.get("model")), str(meta.get("target")), int(meta.get("k", 0)))
+    actual_model = str(meta.get("actual_model", UNKNOWN))
+    effort = str(meta.get("effort", UNKNOWN))
+    if not (_known(actual_model) and _known(effort)):
+        return None
+    return (actual_model, effort, str(meta.get("target")), int(meta.get("k", 0)))
 
 
 def iter_run_records(results_root: str | Path) -> Iterator[dict[str, Any]]:
@@ -107,6 +137,12 @@ class TrialRecord:
     ``None`` when no judge ran. It is deliberately **never read** by :func:`aggregate_task`,
     :func:`hake_gain`, :func:`is_reportable`, or the regression code, so lift stats and
     regression verdicts are provably unaffected by it (ADR 0028: the judge never gates).
+
+    ``cap`` says which cap was hit (``"turns"`` or ``"wall-clock"``). ``model`` is the
+    requested model (often an alias), ``actual_model`` the one that answered
+    (:func:`evals.skill.trace.parse_model`), ``effort`` the requested effort. All four have
+    defaults because :func:`load_trials` drops a row that fails to construct, and rows from
+    before #1425 carry none of them.
     """
 
     task_id: str
@@ -119,9 +155,31 @@ class TrialRecord:
     transcript_ref: str = ""
     invoked: bool | None = None
     judge: dict[str, Any] | None = None
+    cap: Cap | None = None
+    model: str = UNKNOWN
+    actual_model: str = UNKNOWN
+    effort: str = UNKNOWN
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
+
+
+def run_identity(trials: list[TrialRecord]) -> dict[str, str]:
+    """The ``actual_model`` and ``effort`` all ``trials`` share, for the run's ``meta``.
+
+    A value that differs between trials is mixed; otherwise one trial that does not know it
+    makes the whole run's unknown, because that trial may have run on anything.
+    """
+
+    def shared(values: set[str]) -> str:
+        if MIXED in values or len(values - {UNKNOWN}) > 1:
+            return MIXED
+        return values.pop() if len(values) == 1 else UNKNOWN
+
+    return {
+        "actual_model": shared({t.actual_model for t in trials}),
+        "effort": shared({t.effort for t in trials}),
+    }
 
 
 @dataclasses.dataclass
@@ -266,7 +324,9 @@ def write_results(
 
     ``run.json`` bundles the run metadata, the per-task aggregates, and a computed
     ``reportable`` stamp (from ``meta``'s ``preset``/``paired``/``k``). ``trials.jsonl``
-    is one JSON object per leg-trial. The dir is created if absent.
+    is one JSON object per leg-trial. The dir is created if absent. The recorded meta takes
+    its ``actual_model`` and ``effort`` from the trials (:func:`run_identity`), never from
+    the caller, so a run stamped with one model cannot hold trials of another.
 
     Every flag read from ``meta`` fails safe: a run that omits ``paired`` or ``sandbox``
     is treated as unpaired or unsandboxed, and one that omits ``subset`` as a subset.
@@ -276,12 +336,15 @@ def write_results(
     run_dir = Path(results_root) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    meta = {**meta, **run_identity(trials)}
     reportable = is_reportable(
         preset=meta.get("preset", ""),
         paired=bool(meta.get("paired", False)),
         k=int(meta.get("k", 1)),
         subset=bool(meta.get("subset", True)),
         sandbox=bool(meta.get("sandbox", False)),
+        actual_model=meta["actual_model"],
+        effort=meta["effort"],
     )
     run_json = {
         "run_id": run_id,

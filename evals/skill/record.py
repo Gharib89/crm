@@ -58,6 +58,13 @@ class TaskRunRecord:
     counterfactual: bool = False
     """True for the skill-**absent** leg of a ``--counterfactual`` pair, so it lands in a
     separate file and the review can compare it against the skill-present leg."""
+    model: str = trace.UNKNOWN
+    """The model the agent command asked for, often an alias. This and the two fields below
+    are unknown on records from before #1425."""
+    actual_model: str = trace.UNKNOWN
+    """The model that ran the agent, read from the trace (:func:`evals.skill.trace.parse_model`)."""
+    effort: str = trace.UNKNOWN
+    """The effort the agent command asked for."""
     efficacy_review: dict[str, Any] | None = None
     """Filled in by the review step (``None`` until then)."""
 
@@ -209,4 +216,7 @@ def build_record(
         skill=spec.skill,
         target=target,
         counterfactual=counterfactual,
+        model=result.model,
+        actual_model=trace.parse_model(result.transcript),
+        effort=result.effort,
     )

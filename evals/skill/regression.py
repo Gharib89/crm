@@ -2,7 +2,7 @@
 
 Regression here is **advisory, never blocking**: a run's numbers are compared to a
 baseline and any drop is *flagged for a human*, never gated. The baseline is the **newest
-reportable run of the same series** (model × target × k) — a subset or k<3 run is
+reportable run of the same series** (actual model × effort × target × k) — a subset or k<3 run is
 non-reportable (:func:`evals.skill.results.is_reportable`) and so is never a baseline. The
 compared metric is the **with-skill macro pass rate** (the mean of per-task
 ``pass_skill_rate``), *not* lift. Two flags fire: the macro rate dropping **>5 pp** below
@@ -33,17 +33,20 @@ def macro_pass_rate(pass_skill_rates: list[float]) -> float:
 
 
 def find_baseline(
-    results_root: str | Path, *, model: str, target: str, k: int
+    results_root: str | Path, *, actual_model: str, effort: str, target: str, k: int
 ) -> dict[str, Any] | None:
-    """Newest reportable ``run.json`` of the same series (model × target × k), or ``None``.
+    """Newest reportable ``run.json`` of the same series, or ``None``.
 
     Scans the committed run records (:func:`evals.skill.results.iter_run_records`), keeps
     only runs stamped ``reportable`` whose ``meta`` matches the series exactly, and returns
     the newest by ``run_id`` — the id's UTC-timestamp prefix sorts lexicographically. A
     subset or k<3 run is not reportable, so it is excluded here for free. Returns the parsed
-    dict, or ``None`` when the series has no reportable history yet.
+    dict, or ``None`` when the series has no reportable history yet, or when the model or
+    effort is mixed or unknown and so names no series.
     """
-    want = (model, target, k)
+    want = series_key({"actual_model": actual_model, "effort": effort, "target": target, "k": k})
+    if want is None:
+        return None
     matches = [
         d
         for d in iter_run_records(results_root)

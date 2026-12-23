@@ -34,6 +34,7 @@ from typing import Any
 from evals.skill import both_runner, review, set_runner
 from evals.skill import record as record_mod
 from evals.skill import target as target_mod
+from evals.skill.llm_cmd import DEFAULT_EFFORT, EFFORT_LEVELS
 
 DEFAULT_MODEL = "sonnet"
 """The default model baked into the agent command.
@@ -50,13 +51,14 @@ class FrontDoorError(RuntimeError):
     """Raised on a front-door usage error (e.g. ``--model`` combined with ``--agent-cmd``)."""
 
 
-def build_agent_cmd(agent_cmd: str | None, model: str | None) -> str:
+def build_agent_cmd(agent_cmd: str | None, model: str | None, effort: str | None = None) -> str:
     """Resolve the agent command (#585 AC2).
 
     With no ``--agent-cmd``, default to headless Claude with the permission gate
-    disabled and ``--model`` (or :data:`DEFAULT_MODEL`) — the gate footgun is gone by
-    default. ``--agent-cmd`` overrides the whole command; combining it with ``--model``
-    is rejected rather than silently appending a model to a custom command.
+    disabled, ``--model`` (or :data:`DEFAULT_MODEL`) and ``--effort`` (or
+    :data:`~evals.skill.llm_cmd.DEFAULT_EFFORT`) — the gate footgun is gone by default.
+    ``--agent-cmd`` overrides the whole command; combining it with ``--model`` or
+    ``--effort`` is rejected rather than silently appending a flag to a custom command.
 
     The default emits a ``stream-json`` event stream (``--verbose`` is required for the
     full per-``tool_use`` stream under ``-p``), so the run record captures the ordered
@@ -64,14 +66,15 @@ def build_agent_cmd(agent_cmd: str | None, model: str | None) -> str:
     custom ``--agent-cmd`` that drops these silently blinds the review.
     """
     if agent_cmd:
-        if model:
-            raise FrontDoorError(
-                "--model cannot be combined with --agent-cmd; bake the model into --agent-cmd"
-            )
+        for flag, value in (("--model", model), ("--effort", effort)):
+            if value:
+                raise FrontDoorError(
+                    f"{flag} cannot be combined with --agent-cmd; bake it into --agent-cmd"
+                )
         return agent_cmd
     return (
         "claude -p --dangerously-skip-permissions --output-format stream-json --verbose "
-        f"--model {model or DEFAULT_MODEL}"
+        f"--model {model or DEFAULT_MODEL} --effort {effort or DEFAULT_EFFORT}"
     )
 
 
@@ -101,6 +104,7 @@ def run(
     *,
     target: str = "both",
     model: str | None = None,
+    effort: str | None = None,
     agent_cmd: str | None = None,
     repeat: int = 1,
     update_baseline: bool = False,
@@ -127,7 +131,7 @@ def run(
 
     ``run`` is a public, importable seam (tested directly), so a bad target is a readable
     :class:`FrontDoorError` rather than a ``KeyError`` from the profile lookup, and an
-    unusable ``agent_cmd``/``model`` pair fails fast before any I/O. ``update_baseline``
+    unusable ``agent_cmd``/``model``/``effort`` mix fails fast before any I/O. ``update_baseline``
     is rejected for a single target: the baseline trend is one row per target across a
     both-targets run, so a single target has nothing to append, and the flag is refused
     rather than silently ignored.
@@ -145,7 +149,7 @@ def run(
     """
     if target not in ("cloud", "onprem", "both"):
         raise FrontDoorError(f"--target must be cloud|onprem|both, got {target!r}")
-    resolved_cmd = build_agent_cmd(agent_cmd, model)
+    resolved_cmd = build_agent_cmd(agent_cmd, model, effort)
     if update_baseline and target != "both":
         raise FrontDoorError("--update-baseline applies only to --target both")
 
@@ -232,9 +236,17 @@ def main(argv: list[str] | None = None) -> int:
         "not allowed together with --agent-cmd",
     )
     run_p.add_argument(
+        "--effort",
+        choices=EFFORT_LEVELS,
+        default=None,
+        help=f"effort for the default agent command (default: {DEFAULT_EFFORT}); "
+        "not allowed together with --agent-cmd",
+    )
+    run_p.add_argument(
         "--agent-cmd",
         default=None,
-        help="full agent command override (for a non-Claude agent); --model is rejected with it",
+        help="full agent command override (for a non-Claude agent); --model and --effort are "
+        "rejected with it",
     )
     run_p.add_argument(
         "--repeat",
@@ -293,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     review_p.add_argument(
         "--review-cmd",
         default=None,
-        help="reviewer command (default: $CRM_EVAL_REVIEW_CMD, else 'claude -p --model opus')",
+        help="reviewer command (default: $CRM_EVAL_REVIEW_CMD, else "
+        f"{review.DEFAULT_REVIEW_CMD!r})",
     )
     args = parser.parse_args(argv)
 
@@ -313,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         return run(
             target=args.target,
             model=args.model,
+            effort=args.effort,
             agent_cmd=args.agent_cmd,
             repeat=args.repeat,
             update_baseline=args.update_baseline,

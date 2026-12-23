@@ -34,7 +34,7 @@ def test_default_agent_cmd_is_skip_permissions_streamjson_sonnet():
     """
     assert build_agent_cmd(None, None) == (
         "claude -p --dangerously-skip-permissions --output-format stream-json --verbose "
-        "--model sonnet"
+        "--model sonnet --effort medium"
     )
     assert DEFAULT_MODEL == "sonnet"
 
@@ -42,7 +42,7 @@ def test_default_agent_cmd_is_skip_permissions_streamjson_sonnet():
 def test_model_swaps_the_default_model():
     assert build_agent_cmd(None, "opus") == (
         "claude -p --dangerously-skip-permissions --output-format stream-json --verbose "
-        "--model opus"
+        "--model opus --effort medium"
     )
 
 
