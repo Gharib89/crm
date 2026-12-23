@@ -407,9 +407,10 @@ def test_a_branch_that_cannot_be_read_is_none(body: str) -> None:
         "var a =\n#if A\nX();\n#elif B\nFile.Open(p);\n#else\n#error Unknown\n#endif",
         "var a =\n#if A\n# error No // A\n#elif B\nFile.Open(p);\n#else\nX();\n#endif",
         "#if A\n#error No\n#endif\n\nFile.Open(p);",
+        "var a =\n#if A\nFile.Open(p);\n#else\n#\ferror No\n#endif",
         "#if A\n#if B\n#error No\n#endif\n#endif\nFile.Open(p);",
     ],
-    ids=["last", "first", "only", "nested"],
+    ids=["last", "first", "only", "form-feed", "nested"],
 )
 def test_a_branch_that_only_raises_an_error_is_skipped(body: str) -> None:
     line = 2 + body[: body.index("File")].count("\n") + 1
@@ -539,7 +540,7 @@ def test_a_comment_opener_inside_text_hides_no_directive(opener: str) -> None:
 
 @pytest.mark.parametrize("indent", ["\f", "\v", "\t "], ids=["form-feed", "vertical-tab", "tab"])
 def test_a_directive_may_follow_any_ascii_blank(indent: str) -> None:
-    body = f"{indent}#if A\nX();\n{indent}#{indent}else\nFile.Delete(p);\n{indent}#endif"
+    body = f"{indent}#{indent}if A\nX();\n{indent}#{indent}else\nFile.Delete(p);\n{indent}#endif"
     assert _uses(body, "using System.IO;") == {"System.IO.File": [(6, 1)]}
 
 
@@ -574,7 +575,9 @@ def test_the_arguments_of_a_method_named_var_are_read() -> None:
     assert _uses("x.var(File.Open(p));", "using System.IO;") == {"System.IO.File": [(3, 7)]}
 
 
-@pytest.mark.parametrize("pattern", ["Pt(var (a, b), 1)", "Pt(Qt(var (a, b)), 1)"])
+@pytest.mark.parametrize(
+    "pattern", ["Pt(var (a, b), 1)", "Pt(Qt(var (a, b)), 1)", "Pt((Qt(var (a, b)), 3), 2)"]
+)
 def test_the_type_of_a_positional_pattern_is_not_a_call(pattern: str) -> None:
     body = f"switch (o) {{ case {pattern}: break; }}"
     assert _uses(body, "using static System.IO.File;") == {}

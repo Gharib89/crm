@@ -199,7 +199,7 @@ def _is_var_pattern(node: Node) -> bool:
 
 
 def _is_positional_pattern(node: Node) -> bool:
-    """Whether the call *node* is really a ``Type(...)`` pattern 0.25 read as a call.
+    """Whether the call *node* is really a ``Type(...)`` pattern the grammar read as a call.
 
     A constant pattern cannot hold a call, so a call in one, nested ones included, names a type.
     """
@@ -208,6 +208,8 @@ def _is_positional_pattern(node: Node) -> bool:
         "argument",
         "argument_list",
         "invocation_expression",
+        "parenthesized_expression",
+        "tuple_expression",
     ):
         parent = parent.parent
     return parent is not None and parent.type == "constant_pattern"
