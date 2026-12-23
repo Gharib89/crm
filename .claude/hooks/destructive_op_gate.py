@@ -9,9 +9,9 @@ Gated classes:
   * Destructive `crm` verbs without an explicit `--yes` confirm flag.
   * `git add -A` / `--all` / `.` — CLAUDE.md branch discipline: stage with
     explicit paths, never blanket-stage.
-  * Non-docs `git commit` on `main` in the MAIN checkout of this repo (linked
-    worktrees pass): development happens in a worktree on a fresh branch; the
-    shared checkout takes only small docs-only commits.
+  * Any `git commit` on `main` in the MAIN checkout of this repo, docs included
+    (linked worktrees pass): the shared checkout is read-only, and every change
+    happens in a worktree on a fresh branch.
 
 Pure stdlib: no network, no crm/D365 import — runs fast and offline on every
 Bash call. Git subprocesses run only for `git commit` segments and fail OPEN
@@ -402,12 +402,6 @@ def _shell_view(command: str) -> str:
 
 BLANKET_ADD: set[str] = {"-A", "--all", ".", "./", ":/", ":/."}
 
-_DOCS_PREFIXES = ("docs/",)
-
-
-def _is_docs_path(path: str) -> bool:
-    return path.endswith(".md") or path.startswith(_DOCS_PREFIXES) or path == "mkdocs.yml"
-
 
 def _strip_assignments(tokens: list[str]) -> list[str]:
     i = 0
@@ -501,8 +495,8 @@ def _git_add_reason(sub: str | None, rest: list[str]) -> str | None:
     )
 
 
-def _main_commit_reason(rest: list[str], repo_dir: str) -> str | None:
-    """Block a non-docs commit on `main` in the MAIN checkout of this repo.
+def _main_commit_reason(repo_dir: str) -> str | None:
+    """Block any commit on `main` in the MAIN checkout of this repo.
 
     Linked worktrees are identified by `--git-dir` differing from
     `--git-common-dir` and always pass. Any lookup failure -> None (fail open).
@@ -521,24 +515,12 @@ def _main_commit_reason(rest: list[str], repo_dir: str) -> str | None:
     branch = _git_run(repo_dir, ["branch", "--show-current"])
     if branch is None or branch.strip() != "main":
         return None
-    staged = _git_run(repo_dir, ["diff", "--cached", "--name-only"])
-    if staged is None:
-        return None
-    paths = [p for p in staged.splitlines() if p.strip()]
-    if "-a" in rest or "--all" in rest:
-        unstaged = _git_run(repo_dir, ["diff", "--name-only"])
-        if unstaged is not None:
-            paths += [p for p in unstaged.splitlines() if p.strip()]
-    non_docs = [p for p in paths if not _is_docs_path(p)]
-    if not non_docs:
-        return None
-    shown = ", ".join(non_docs[:5]) + (", ..." if len(non_docs) > 5 else "")
     return (
-        f"BLOCKED: non-docs `git commit` on `main` in the shared MAIN checkout ({shown}). "
-        "CLAUDE.md worktree discipline: develop in a git worktree on a fresh branch "
-        "(`git worktree add ../crm.worktrees/<slug> -b <type>/<topic> main`) and PR "
-        "from there; the shared checkout takes only small "
-        "docs-only commits (*.md, docs/, mkdocs.yml)."
+        "BLOCKED: `git commit` on `main` in the shared MAIN checkout. "
+        "CLAUDE.md worktree discipline: every change, docs included, happens in a git "
+        "worktree on a fresh branch "
+        "(`git worktree add ../crm.worktrees/<slug> -b <type>/<topic> main`) and PRs "
+        "from there."
     )
 
 
@@ -634,7 +616,7 @@ def _block_reason(command: str, effective: str | None, depth: int = 0) -> str | 
             if repo_override is not None and effective is not None:
                 repo_dir = _resolve_dir(effective, repo_override)
             if repo_dir is not None:
-                reason = _main_commit_reason(rest, repo_dir)
+                reason = _main_commit_reason(repo_dir)
         if reason is not None:
             return reason
     return None

@@ -52,7 +52,7 @@ Gating: no
 Fallback-for: Codex
 Instructions: .github/copilot-instructions.md
 
-Fallback for Codex, capped at two rounds: ship requests it only when Codex exits not reviewed (never-queued, blocked, silent, infra-error, unreachable), stops not landed, or is capped with findings still open, and never when Codex converged (it then exits `not invoked: Codex reviewed`). Outside ship, any OWNER, MEMBER or COLLABORATOR `@claude` comment on a PR one of them authored also fires the workflow. Copilot and CodeRabbit are not in this profile: the repo's Copilot ruleset is disabled, and CodeRabbit is comment-triggered with no workflow for a round to be read off (Gharib89/skills#302).
+Fallback for Codex, capped at two rounds: ship requests it only when Codex exits not reviewed (never-queued, blocked, silent, infra-error, unreachable), stops not landed, or is capped with findings still open, and never when Codex converged (it then exits `not invoked: Codex reviewed`). Outside ship, any OWNER, MEMBER or COLLABORATOR `@claude` comment on a PR one of them authored also fires the workflow. Copilot and CodeRabbit are not in this profile: the repo has no Copilot ruleset, and CodeRabbit is comment-triggered with no workflow for a round to be read off (Gharib89/skills#302).
 
 ### Codex
 

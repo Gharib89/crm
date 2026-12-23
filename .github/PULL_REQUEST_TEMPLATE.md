@@ -50,11 +50,12 @@ Closes #
 - [ ] New/changed D365-touching command has a live e2e test (`@covers("<group> <verb>")`) under `crm/tests/e2e/`, **or** an `E2E_SKIP` entry with a reason in `crm/tests/e2e/coverage.py` (offline coverage gate enforces this).
 - [ ] Live target verified — [ ] cloud · [ ] on-prem · [ ] both · [ ] N/A. <!-- A target-specific bug must be verified on THAT target: cloud-green ≠ on-prem fixed. -->
 
-## Local gate — mirrors CI, all green
+## Checks
 
-- [ ] `pytest`
-- [ ] `npx --yes --package=pyright@1.1.414 pyright --pythonpath .venv/bin/python`
-- [ ] `mkdocs build --strict` (if `crm/**`, `docs/**`, `setup.py`, or `mkdocs.yml` touched)
+<!-- CI runs the full suite, pyright and the docs build. Run locally what the change affects, and say so when that is nothing. -->
+
+- Affected tests run locally: <!-- the command and its result, or `none: <reason>` -->
+- CI on the head commit: <!-- `green`, or the failing check and why -->
 - [ ] Secret/credential scan clean (no real org GUIDs / fingerprints / secrets — public repo).
 
 ## Attribution
