@@ -34,7 +34,11 @@ _OWNER = "owner"
 _ACTIVITY = "activitypointer"
 _BINARY = {"annotation": "documentbody_binary", "webresource": "content_binary"}
 """The columns served beside a text column that no attribute record names."""
-Use = Literal["query", "value", "key", "body"]
+_STALE = (
+    "the target inventory records relationships of {} without their navigation property names:"
+    " extract it again with a current crm (`crm inventory extract`)"
+)
+Use = Literal["query", "compared", "key", "body"]
 """Where a column name stands: a query, a query's comparison or order (which takes no navigation
 property), an alternate key or a query function's ``PropertyName``, or a request body."""
 
@@ -174,10 +178,7 @@ class Names:
                                          self._lines(table)):  # fmt: skip
             gaps.append(self._scope or f"the target inventory does not hold all of `{table}`")
         if "relationship" in kinds and self._stale.intersection(self._lines(table)):
-            gaps.append(
-                f"the target inventory records relationships of `{table}` without their navigation"
-                " property names: extract it again with a current crm (`crm inventory extract`)"
-            )
+            gaps.append(_STALE.format(f"`{table}`"))
         return gaps
 
     def navigation(self, table: str, name: str) -> Answer:
@@ -199,7 +200,7 @@ class Names:
             return Answer(FOUND)
         gaps = [self._scope, self._unread.get("relationship", "")]
         if self._stale:
-            gaps += self._table_gaps(min(self._stale), "relationship")
+            gaps.append(_STALE.format("some tables"))
         if gap := next((g for g in gaps if g), None):
             return Answer(NOT_ANSWERED, gap)
         return self._absent(name, everywhere, "navigation property", ())
@@ -219,7 +220,7 @@ class Names:
         }
         served.add(_BINARY.get(table, ""))
         navs = self._navigation(table)
-        if name in navs and use != "value":
+        if name in navs and use != "compared":
             return Answer(FOUND, table=navs[name])
         if name in served or (lookup and use == "key"):
             return Answer(FOUND)

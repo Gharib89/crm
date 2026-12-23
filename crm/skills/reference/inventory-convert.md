@@ -203,8 +203,8 @@ To cite a script's `evidence` in a verification result, pass the file to
 
 ## Checking the names in an edited script (`crm inventory check-edit`)
 
-Run it on each script you wrote or finished by hand, before deploying it. It takes the same
-target inventory as convert (`reference/inventory.md` says how to extract it).
+Run it on each script you wrote or finished by hand, before deploying it. For a script inside an
+HTML page, copy the script to a `.js` file first. It takes the same target inventory as convert (`reference/inventory.md` says how to extract it).
 
 Exit 0 covers `not_run` too. In `checks`, read `status` first: on `not_run`, `reasons` says
 whether to fix the target inventory and run the check again, or that the script spells out no

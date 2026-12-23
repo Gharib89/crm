@@ -1832,7 +1832,7 @@ with a value needs its query name, so `$filter=primarycontactid eq <id>` is unkn
 
 An entity set name with a capital or a publisher prefix that the target lacks can be an action or a
 function, which no inventory records. It reads `unchecked`, unless a record id or a query option
-follows it.
+follows it (after a name with a capital, a record id the script spells out).
 
 `data.checks` has one entry per check. The one there is today is `web_api_names`:
 

@@ -181,8 +181,12 @@ GOOD = {
     '["/contacts(1)", `/contacts(${id})`]});',
     "nested-variable": 'var c = {fullname: "x"};\n'
     'Xrm.WebApi.createRecord("account", {primarycontactid: c});',
-    "record-that-holds-itself": 'var c = {fullname: "x"};\nc.parentcustomerid_account = '
-    '{primarycontactid: c};\nXrm.WebApi.createRecord("contact", c);',
+    "address-only-measured": f'var u = "{API}/accounts";\nlog(u.length);\nfetch(u);',
+    "record-only-read": 'var d = {name: "x"};\nObject.keys(d);\nObject.assign({}, d);\n'
+    'Xrm.WebApi["createRecord"]("account", d);',
+    "run-time-version": 'fetch("/api/data/v" + v + "/accounts?$select=name");\n'
+    'fetch("/api/data/v9." + minor + "/accounts?$select=name");\n'
+    'fetch("/api/data/" + v + "/accounts?$select=name");',
     "logged-record": 'var d = {name: "x"};\nconsole.log(JSON.stringify(d));\n'
     'Xrm.WebApi.createRecord("account", d);',
     "comment": f'// fetch("{API}/nopes")\nXrm.WebApi.deleteRecord("account", id);',
@@ -353,6 +357,29 @@ RUN_TIME = {
     "webapi-in-a-parameter": 'function f(api) { api.deleteRecord("nope", id); }',
     "webapi-in-a-property": 'this.api.deleteRecord("nope", id);',
     "webapi-destructured": 'const {WebApi: w} = Xrm;\nw.deleteRecord("nope", id);',
+    "path-after-the-version": f'fetch(b + "{API}" + path + "?$select=nope");',
+    "path-for-the-version": 'fetch(b + "/api/data/" + path + "?$filter=nope eq 1");',
+    "prefix-after-the-version": f'fetch("{API}" + prefix + "nopes(1)");',
+    "replaced-word": f'fetch("{API}/accounts?$select=COLS".replace("COLS", c));',
+    "replaced-set": f'fetch("{API}/entity(1)?$select=name".replace("entity", c));',
+    "nested-key-set-later": "var d = {primarycontactid: {}};\nd.primarycontactid.nope = 1;\n"
+    'Xrm.WebApi.createRecord("account", d);',
+    "nested-record-pushed": "var d = {contact_customer_accounts: []};\n"
+    'd.contact_customer_accounts.push({nope: 1});\nXrm.WebApi.createRecord("account", d);',
+    "method-destructured": 'const {deleteRecord} = Xrm.WebApi;\ndeleteRecord("nope", id);',
+    "method-in-a-variable": 'var del = Xrm.WebApi.deleteRecord;\ndel("nope", id);',
+    "method-by-call": 'Xrm.WebApi.deleteRecord.call(Xrm.WebApi, "nope", id);',
+    "record-with-a-default-name": "var d = {};\nvar e = d || {};\ne.nope = 1;\n"
+    'Xrm.WebApi.createRecord("account", d);',
+    "record-that-holds-itself": 'var c = {fullname: "x"};\nc.parentcustomerid_account = '
+    '{primarycontactid: c};\nXrm.WebApi.createRecord("contact", c);',
+    "record-in-another": "var d = {};\nvar r = {data: d};\nr.data.nope = 1;\n"
+    'Xrm.WebApi.createRecord("account", d);',
+    "option-as-a-key": f'$.ajax({{url: "{API}/accounts", data: {{$select: "nope"}}}});',
+    "deleted-key": 'var d = {name: "x", tmp: 1};\ndelete d.tmp;\n'
+    'Xrm.WebApi.createRecord("account", d);',
+    "key-set-after-the-call": 'var d = {name: "x"};\nXrm.WebApi.createRecord("account", d);\n'
+    "d.result = 1;",
     "record-filled-by-a-call": "var d = {};\nObject.assign(d, {nope: 1});\n"
     'Xrm.WebApi.createRecord("account", d);',
     "record-with-a-second-name": "var d = {};\nvar e = d;\ne.nope = 1;\n"
@@ -443,6 +470,12 @@ def test_a_name_in_another_case_on_no_known_table_can_be_one_outside_the_scope(c
     code, envelope = check(script, scope=SOLUTION)
     assert (code, _status(envelope)) == (0, "not_run")
     assert _names(envelope, "not_answered") == [(1, NAV, "PrimaryContactId", "any table")]
+
+
+def test_a_surrogate_escape_does_not_break_the_terminal_output(check):
+    code, text = check(f'fetch("{API}/accounts?$select=no\\uD83Dpe");', args=())
+    assert code == 0
+    assert "not spelled as a name" in text
 
 
 def test_the_output_gives_no_score_and_nothing_is_written(check, tmp_path):

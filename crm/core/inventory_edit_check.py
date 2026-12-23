@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -47,10 +47,14 @@ _HOLE = "\x00"
 """Stands in for a piece of text the script builds at run time."""
 
 _API_PATH = "api/data/"
-_API = re.compile(rf"(?<!\w){_API_PATH}(?:v[\d.\x00]*|\x00)", re.IGNORECASE)
+_API = re.compile(
+    rf"(?<!\w){_API_PATH}(?:v(?:\d*\.)?\x00(?=/)|v[\d.]+|\x00(?=[/?]|$))", re.IGNORECASE
+)
+"""The address up to its version, which can be built at run time where a path follows it."""
 _URL_END = re.compile(r"\s+HTTP/\d|#")
 """What ends a URL in a longer text: the protocol of a ``$batch`` request line, or a fragment."""
 _NAME = re.compile(r"[A-Za-z_]\w*")
+_OPTION_NAMES = ("$select", "$orderby", "$expand", "$filter")
 _OPTION = re.compile(r"\$(?:select|filter|expand|orderby)(?:=|['\"`]$)", re.IGNORECASE)
 """A query option with its value, or alone as the whole end of a literal."""
 _V2 = re.compile(r"OrganizationData\.svc", re.IGNORECASE)
@@ -64,11 +68,15 @@ _METHODS = {
     "deleteRecord": (None, None),
 }
 """The Xrm.WebApi methods, with the position of their query options and of their record."""
-_KEEPS_RECORD = re.compile(r"^(?:console|JSON)\.|\.(?:createRecord|updateRecord)$")
+_KEEPS_RECORD = re.compile(
+    r"^(?:console|JSON)\.|^Object\.(?:keys|values|entries|freeze)$"
+    r"|(?:\.|\[['\"])(?:createRecord|updateRecord)(?:['\"]\])?$"
+)
 """The calls that take a record and leave its keys alone."""
 _LITERALS = frozenset(("string", "template_string", "number", "true", "false", "null", "undefined"))
 _EXECUTES = frozenset(("execute", "executeMultiple"))
 _MEMBERS = ("member_expression", "subscript_expression")
+_TEXTS = ("string", "template_string", "property_identifier")
 _ASSIGNS = ("assignment_expression", "augmented_assignment_expression")
 _METADATA_SETS = frozenset(
     (
@@ -215,7 +223,7 @@ def _escape(text: str) -> str:
     """The character a JavaScript escape sequence stands for."""
     if m := re.fullmatch(r"\\(?:x|u\{?)([0-9a-fA-F]+)\}?", text):
         code = int(m.group(1), 16)
-        return chr(code) if code <= 0x10FFFF else " "
+        return chr(code) if code < 0xD800 or 0xDFFF < code <= 0x10FFFF else "\ufffd"
     return {"n": " ", "r": " ", "t": " ", "\n": ""}.get(text[1:], text[1:])
 
 
@@ -233,6 +241,8 @@ class _Reader:
     """The ids of the literals a URL, an option list or a bind key was read from."""
     records: set[tuple[int, str]] = field(default_factory=set[tuple[int, str]])
     """The variables whose record is being read, so one that holds itself ends."""
+    unsettled: str = ""
+    """Why a name being read may not be the one that is sent; a miss is then unchecked."""
 
     def __post_init__(self) -> None:
         self.nodes = walk(self.root)
@@ -242,6 +252,8 @@ class _Reader:
         for node in self.nodes:
             if node.type == "call_expression":
                 self._call(node)
+            else:
+                self._renamed(node)
         self._urls()
         self._bind_keys()
         self._left_over()
@@ -256,6 +268,8 @@ class _Reader:
         name = name or text.name
         if answer.state == FOUND:
             self.found.add((text.line, kind, name, on))
+        elif self.unsettled:
+            self._unchecked(text.line, kind, name, on, self.unsettled)
         else:
             self.rows[NameRow(answer.state, text.line, kind, name, on, answer.reason)] = None
         return answer.table
@@ -320,17 +334,42 @@ class _Reader:
         if record is not None and len(args) > record:
             self._body(args[record], table)
 
+    def _renamed(self, node: Node) -> None:
+        """List an ``Xrm.WebApi`` method that is taken off it and not called there."""
+        if node.type in _MEMBERS:
+            source, key = _member_of(node)
+            home = node.parent
+            called = home is not None and home.type == "call_expression"
+            if key is None or _raw(key).strip("'\"") not in _METHODS:
+                return
+            if called and home is not None and home.child_by_field_name("function") == node:
+                return
+        elif node.type == "variable_declarator":
+            pattern, source = (node.child_by_field_name(f) for f in ("name", "value"))
+            if pattern is None or pattern.type != "object_pattern":
+                return
+        else:
+            return
+        if source is not None and _WEBAPI.search(re.sub(r"\s+", "", _raw(source))):
+            why = "the script calls this under another name, which this check does not follow"
+            self._unchecked(_line(node), OPERATION, _short(node), None, why)
+
+    def _spelled(self, kind: str, name: str, text: _Text, on: str | None) -> bool:
+        """Whether the script spells *name* out; lists *text*, which holds it, where not."""
+        if _HOLE in name:
+            why = f"the name is {_RUN_TIME}"
+        elif not _NAME.fullmatch(name):
+            why = "this is not spelled as a name"
+        else:
+            return True
+        self._unchecked(text.line, kind, text.shown, on, why)
+        return False
+
     def _name(
         self, kind: str, text: _Text, on: str | None, look: Callable[[str], Answer]
     ) -> str | None:
         """Look one whole *text* up with *look*, or list it when a piece of it is not known."""
-        if _HOLE in text.text:
-            self._unchecked(text.line, kind, text.shown, on, f"the name is {_RUN_TIME}")
-            return None
-        if not text.name:
-            return None
-        if not _NAME.fullmatch(text.name):
-            self._unchecked(text.line, kind, text.shown, on, "this is not spelled as a name")
+        if not text.name or not self._spelled(kind, text.name, text, on):
             return None
         return self._record(kind, text, on, look(text.name))
 
@@ -349,9 +388,11 @@ class _Reader:
                 reads = self.scopes.reads.get(binding, [])
                 if reads and all(self.scopes.why_not_at(binding, r) is None for r in reads):
                     continue
-            if method := _passed_through(chain):
+            method = _passed_through(chain)
+            if method is not None:
                 why = f"the address goes through `.{method}(...)`, which this check does not follow"
                 self._unchecked(text.line, QUERY, text.shown, None, why)
+                self.unsettled = f"`.{method}(...)` can change this name"
             starts = list(_API.finditer(text.text))
             for i, m in enumerate(starts):
                 last = i + 1 == len(starts)
@@ -366,6 +407,7 @@ class _Reader:
                 else:
                     why = "the names added to this address are not in a place this check can follow"
                     self._unchecked(text.line, QUERY, text.shown, None, why)
+            self.unsettled = ""
 
     def _url(self, rest: _Text) -> None:
         """Read the path and the query options after ``/api/data/v<n>``."""
@@ -373,9 +415,9 @@ class _Reader:
         path = rest if query < 0 else rest[slice(0, query)]
         options = None if query < 0 else rest[slice(query + 1, None)]
         segments = [s for s in path.decoded().split("/") if s.name]
-        if not segments or segments[0].text.startswith("$"):
+        if segments and segments[0].text.startswith("$"):
             return
-        table = self._first_segment(segments[0], options)
+        table = self._first_segment(segments[0], options) if segments else None
         for segment in segments[1:]:
             if table is None:
                 break
@@ -387,13 +429,12 @@ class _Reader:
         """The table an entity set segment names.
 
         A name with a capital or a publisher prefix can be a function or an action, which no
-        inventory records, unless a record key or a system query option follows it.
+        inventory records, unless a record key or a system query option follows it. After a
+        capital, a key built at run time can be the arguments of a function.
         """
         m = _SEGMENT.fullmatch(segment.text)
         name, key = (m.group(1).strip(), m.group(2) or "") if m else (segment.name, "")
-        if _HOLE in name:
-            self._unchecked(segment.line, ENTITY_SET, segment.shown, _TARGET,
-                            f"the name is {_RUN_TIME}")  # fmt: skip
+        if not self._spelled(ENTITY_SET, name, segment, _TARGET):
             return None
         answer = self.target.entity_set(name)
         queried = options is not None and "$" in options.text
@@ -410,10 +451,9 @@ class _Reader:
             why = "this can be a function or an action, which the target inventory does not record"
             self._unchecked(segment.line, OPERATION, name, _TARGET, why)
             return None
-        if not _NAME.fullmatch(name):
-            why = "this is not spelled as a name"
-            self._unchecked(segment.line, ENTITY_SET, segment.shown, _TARGET, why)
-            return None
+        if answer.state == UNKNOWN and "_" in name and _HOLE in key and not answer.miscased:
+            why = f"{answer.reason}, and an inventory does not record functions"
+            answer = replace(answer, reason=why)
         table = self._record(ENTITY_SET, segment, _TARGET, answer, name)
         if table is not None:
             self._key(segment, table)
@@ -444,22 +484,27 @@ class _Reader:
 
     def _column(self, text: _Text, table: str, use: Use = "query") -> str | None:
         """Look a column, or the navigation path to one, up on *table*."""
-        at: str | None = table
-        parts = list(text.split("/"))
-        for part in parts:
+        head, slash, _ = text.text.rpartition("/")
+        at = self._walk(COLUMN, text[slice(0, len(head))], table, self.target.column)
+        last = text[slice(len(head) + len(slash), None)]
+        return self._walk(COLUMN, last, at, partial(self.target.column, use=use))
+
+    def _walk(
+        self, kind: str, path: _Text, at: str | None, look: Callable[[str, str], Answer]
+    ) -> str | None:
+        """The table a *path* leads to from the table *at*, each part looked up with *look*.
+
+        A type cast (``Microsoft.Dynamics.CRM.<table>``) names the table itself.
+        """
+        for part in path.split("/"):
             if at is None or part.name.startswith("$"):
                 break
             if part.name.startswith(_NAMESPACE):
-                at = self._cast(part)
-                continue
-            how = partial(self.target.column, at, use=use if part is parts[-1] else "query")
-            at = self._name(COLUMN, part, _on(at), how)
+                name = part[slice(part.text.find(_NAMESPACE) + len(_NAMESPACE), None)]
+                at = self._name(TABLE, name, _TARGET, self.target.table)
+            elif part.name:
+                at = self._name(kind, part, _on(at), partial(look, at))
         return at
-
-    def _cast(self, part: _Text) -> str | None:
-        """The table a type cast (``Microsoft.Dynamics.CRM.<table>``) names."""
-        name = part[slice(part.text.find(_NAMESPACE) + len(_NAMESPACE), None)]
-        return self._name(TABLE, name, _TARGET, self.target.table)
 
     def _options(self, options: _Text, table: str | None) -> None:
         """Read the query options of a URL, a ``?...`` argument or a nested ``$expand``."""
@@ -479,7 +524,7 @@ class _Reader:
             return
         if key in _UNREAD_OPTIONS:
             self._unchecked(option.line, QUERY, option.shown, _on(table), _UNREAD_OPTIONS[key])
-        elif key not in ("$select", "$orderby", "$expand", "$filter"):
+        elif key not in _OPTION_NAMES:
             return
         elif table is None:
             why = "the table these names belong to is not known"
@@ -496,20 +541,13 @@ class _Reader:
                     lead = len(item.text) - len(item.text.lstrip())
                     end = _DIRECTION.search(item.text)
                     column = item[slice(lead, end.start() if end else None)]
-                    self._column(column, table, "value" if key == "$orderby" else "query")
+                    self._column(column, table, "compared" if key == "$orderby" else "query")
 
     def _expand(self, item: _Text, table: str) -> None:
         """Read one ``$expand`` item: a navigation property, with its nested options."""
         start = item.text.find("(")
         head = item if start < 0 else item[slice(0, start)]
-        to: str | None = table
-        for part in head.split("/"):
-            if to is None or part.name.startswith("$"):
-                break
-            if part.name.startswith(_NAMESPACE):
-                to = self._cast(part)
-                continue
-            to = self._name(NAVIGATION, part, _on(to), partial(self.target.navigation, to))
+        to = self._walk(NAVIGATION, head, table, self.target.navigation)
         if start >= 0:
             for option in item[slice(start + 1, item.text.rfind(")"))].split(";"):
                 self._option(option, to)
@@ -567,7 +605,7 @@ class _Reader:
                 continue
             value_of = tokens[i + 2][1].text if i + 2 < len(tokens) else ""
             compared = after in _COMPARES | {"in"} and value_of != "null"
-            self._path(token, table, variables, "value" if compared else "query")
+            self._path(token, table, variables, "compared" if compared else "query")
 
     def _path(
         self, path: _Text, table: str, variables: dict[str, str | None], use: Use = "query"
@@ -595,9 +633,17 @@ class _Reader:
             if binding in self.records:
                 return
             self.records.add(binding)
-            for read in self.scopes.reads.get(binding, []):
-                self._assigned(read, table)
+            outer = self.unsettled
+            reads = [r for r in self.scopes.reads.get(binding, []) if r != node]
+            if any(_deleted(r) for r in reads):
+                self.unsettled = "the script deletes a key of this record"
             self._body(self.scopes.values[binding][0], table)
+            whole = self.unsettled
+            for read in reads:
+                late = read.start_byte > node.start_byte
+                self.unsettled = "the script sets this after the call" if late else whole
+                self._assigned(read, table)
+            self.unsettled = outer
             self.records.discard(binding)
             return
         if node.type == "array":
@@ -628,25 +674,24 @@ class _Reader:
         home = member.parent if member is not None else None
         if member is None or home is None:
             return
-        if member.type == "arguments":
+        if member.type in _MEMBERS and _member_of(member)[0] == read:
+            if home.type in _ASSIGNS and home.child_by_field_name("left") == member:
+                key = _member_of(member)[1]
+                if key is not None:
+                    self._member(self._key_text(key), home.child_by_field_name("right"), table)
+            elif _changed_inside(member):
+                why = "the script adds to a record inside this one"
+                self._unchecked(_line(read), COLUMN, _short(home), None, why)
+        elif member.type == "arguments":
             called = home.child_by_field_name("function") or home.child_by_field_name("constructor")
             to = _short(called) if called is not None else ""
-            if not _KEEPS_RECORD.search(to):
+            only_read = to == "Object.assign" and member.named_children[0] != read
+            if not only_read and not _KEEPS_RECORD.search(to):
                 why = f"the record is passed to `{to}`, which can add names to it"
                 self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
-            return
-        if read in (member.child_by_field_name("value"), member.child_by_field_name("right")):
-            if member.type in ("variable_declarator", "assignment_expression"):
-                why = "the record gets a second name, and names can be added through it"
-                self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
-            return
-        if member.child_by_field_name("object") != read:
-            return
-        if home.type not in _ASSIGNS or home.child_by_field_name("left") != member:
-            return
-        key = _member_of(member)[1]
-        if key is not None:
-            self._member(self._key_text(key), home.child_by_field_name("right"), table)
+        elif _aliased(read, member):
+            why = "the record gets a second name, and names can be added through it"
+            self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
 
     def _key_text(self, key: Node) -> _Text:
         if key.type == "computed_property_name" and key.named_child_count == 1:
@@ -736,10 +781,13 @@ class _Reader:
     def _left_over(self) -> None:
         """List each literal with query options that no URL or call was read from."""
         for node in self.nodes:
-            if node.type not in ("string", "template_string") or node.id in self.used:
+            raw = _raw(node) if node.type in _TEXTS else ""
+            if not raw or node.id in self.used:
                 continue
-            raw = _raw(node)
-            if _OPTION.search(raw) and not _V2.search(raw):
+            if node.type == "property_identifier" and raw.lower() in _OPTION_NAMES:
+                why = "the table these names belong to is not known"
+                self._unchecked(_line(node), QUERY, raw, None, why)
+            elif _OPTION.search(raw) and not _V2.search(raw):
                 text = self._text_of(node)
                 why = "the table these names belong to is not known"
                 self._unchecked(text.line, QUERY, text.shown, None, why)
@@ -758,9 +806,43 @@ def _passed_through(chain: Node) -> str | None:
         chain, over = over, over.parent
     if over is None or over.type != "member_expression" or _member_of(over)[0] != chain:
         return None
+    if over.parent is None or over.parent.type != "call_expression":
+        return None
     key = _member_of(over)[1]
     method = _raw(key) if key is not None else ""
     return method if chain.type != "array" or method == "join" else None
+
+
+def _deleted(read: Node) -> bool:
+    """Whether a key of the record *read* is deleted: ``delete <read>.<key>``."""
+    over = read.parent.parent if read.parent is not None else None
+    return over is not None and over.type == "unary_expression" and _raw(over).startswith("delete")
+
+
+def _changed_inside(member: Node) -> bool:
+    """Whether a longer path through *member* is assigned to or pushed to."""
+    top = member
+    while top.parent is not None and top.parent.type in _MEMBERS and (
+        _member_of(top.parent)[0] == top
+    ):  # fmt: skip
+        top = top.parent
+    over = top.parent
+    if over is None:
+        return False
+    if over.type in _ASSIGNS:
+        return over.child_by_field_name("left") == top
+    return over.type == "call_expression" and _raw(top).endswith(".push")
+
+
+def _aliased(read: Node, over: Node) -> bool:
+    """Whether the record *read* gets another name in the node *over* it."""
+    if read.type == "shorthand_property_identifier" or over.type == "array":
+        return True
+    if over.type == "binary_expression":
+        operator = over.child_by_field_name("operator")
+        return operator is not None and _raw(operator) in ("||", "??")
+    held = over.child_by_field_name("value") or over.child_by_field_name("right")
+    return over.type in ("variable_declarator", "assignment_expression", "pair") and held == read
 
 
 def _short(node: Node) -> str:
