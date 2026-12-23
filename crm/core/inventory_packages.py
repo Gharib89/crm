@@ -457,11 +457,14 @@ class PackagesOutput:
     *sha256* is a SHA-256 over the lines ``<file sha256>  <file name>``, ``index.json``
     first, then each package file in index order, so changing any file changes it.
     *requirements* maps each package id to its requirements, empty when its
-    verification is unknown.
+    verification is unknown. *index* and *documents* are ``index.json`` and each package
+    file as read, their other fields unchecked.
     """
 
     sha256: str
     requirements: Mapping[str, tuple[Requirement, ...]]
+    index: Mapping[str, Any]
+    documents: Mapping[str, Mapping[str, Any]]
 
 
 PACKAGE_ID = re.compile(r"pkg-[0-9a-f]{12}")
@@ -494,10 +497,12 @@ def read_packages(folder: Path) -> PackagesOutput:
         digest.update(f"{hashlib.sha256(raw).hexdigest()}  {name}\n".encode())
         return cast(dict[str, Any], data)
 
-    entries = load(INDEX_NAME).get("packages")
+    index = load(INDEX_NAME)
+    entries = index.get("packages")
     if type(entries) is not list:
         raise InventoryError(f"{folder / INDEX_NAME}: packages is not a list")
     requirements: dict[str, tuple[Requirement, ...]] = {}
+    documents: dict[str, dict[str, Any]] = {}
     for entry in cast(list[Any], entries):
         pid = cast(dict[str, Any], entry).get("id") if type(entry) is dict else None
         if not (isinstance(pid, str) and PACKAGE_ID.fullmatch(pid)):
@@ -516,8 +521,8 @@ def read_packages(folder: Path) -> PackagesOutput:
                 raise InventoryError(f"{folder / pid}.json: malformed requirement {item!r}")
             rid, kind, member = cast(list[str], fields)
             reqs.append(Requirement(rid, kind, member, item.get("details") or {}))
-        requirements[pid] = tuple(reqs)
-    return PackagesOutput(digest.hexdigest(), requirements)
+        requirements[pid], documents[pid] = tuple(reqs), package
+    return PackagesOutput(digest.hexdigest(), requirements, index, documents)
 
 
 @dataclass

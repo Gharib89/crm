@@ -2,8 +2,8 @@
 
 Steps 6 and 7 of the workflow. `crm inventory verify` is the only route to
 "complete"; this page is how to feed it honest results. Run order: confirm the
-target, collect evidence, pick tests, record outcomes, run the gate, write the
-checkpoint.
+target, start the results file, pick and run tests, collect evidence, record
+outcomes, run the gate, write the checkpoint.
 
 ## Confirm the target before any mutation
 
@@ -52,11 +52,15 @@ when `verify` says so.
 The `crm` skill owns the how: its troubleshooting page covers errors, retries,
 connection diagnostics, `session audit` and `audit history`; its automation page
 covers plug-in steps, workflows and plug-in trace logs only. Pull the evidence a
-failing or blocked requirement needs from those commands, save each artifact
-under the results file's folder, and cite it in the result's `evidence` or
-`errors`. Done when each failing or blocked requirement has its error or trace saved.
+failing or blocked requirement needs from those commands, save each artifact,
+and cite it when you record the result (`--evidence`, `--error`). Done when each
+failing or blocked requirement has its error or trace saved.
 
 ## Choose the test kind each requirement needs
+
+Start the verification results file once with `crm inventory results init`, passing
+the convert output as `--convert`. Test the requirements whose `touched_by_patch`
+is `true` first, then `null` (a patch may reach them), then `false`.
 
 Read each package's `verification` entries from `crm inventory packages`
 (`index.json` lists the packages, `<package id>.json` holds each). A requirement states its kind; the test that proves it:
@@ -94,44 +98,41 @@ an open question.
 
 ## Record each outcome with its evidence
 
-Write one result per requirement into the verification results file; the `crm`
-skill's inventory page gives its shape. Set `packages_sha256` from
-`data.packages_sha256` of the packages run being judged.
+Write one result per requirement with `crm inventory results record`; the `crm`
+skill's work packages page has the details.
 
-- `pass`: the check ran and its assertion held. Attach evidence files, each by
-  relative path and SHA-256; a pass without evidence is a `not_tested`.
+- `pass`: the check ran and its assertion held. Attach its evidence files with
+  `--evidence`.
 - `fail`: the check ran and its assertion did not hold. Put the observed result
-  in `actual` and the traces in `errors`.
+  in `--actual` and the traces in `--error`.
 - `blocked`: the check could not run (environment down, missing data, missing
-  access, no runner). Say what blocked it in `errors`. A blocked check is never
+  access, no runner). Say what blocked it in `--error`. A blocked check is never
   a `pass`.
 - `not_tested`: nobody ran it.
 
-A requirement takes the worst of its results, so a later `pass` never clears an
-earlier `fail`: fix the component, then replace the failed result.
+A requirement holds one result, and `record` replaces it whole. When a requirement
+needs several tests (a browser test and a permission test), run them all, then record
+once: the worst outcome (`fail`, then `blocked`, `not_tested`, `pass`), with every
+test's evidence. After a `fail`, fix the component, re-run every test of the
+requirement and record again, repeating the details that still hold, such as an
+`--open-decision`. Keep the results file's folder whole: the gate re-reads each
+evidence copy in it.
 
-Keep every evidence file inside the results file's folder and cite it by a path
-relative to that folder; `..`, an absolute path, `\` and `:` are refused. Copy a
-step log kept elsewhere into the folder first, then cite its new path and
-SHA-256.
-
-Record `deployed` (component and hash) for the artifact the test exercised, and
-`environment` with the profile and org from the `whoami` check. A result
+Give `--deployed` for the artifact the test exercised, and `--environment` with the profile and org from the `whoami` check. A result
 produced with no org (a unit suite on a local checkout) records
-`{"profile": "local", "org": "none"}`; a recorded `environment` needs both keys
-as strings, so `{"runner": "pytest"}` is refused.
+`--environment local none`.
 
 **A failing assertion is a finding.** Fix the component and re-run the same
 assertion; changing the expected value, loosening a match or skipping the check
 to turn it green hides the defect. Change an assertion only when the user
-confirms the expected behavior was wrong, and record that as an `open_decisions`
-entry.
+confirms the expected behavior was wrong, and record that with
+`--open-decision`.
 
 **A negative control shows a check can catch the defect it guards.** Make the
 regression in a throwaway export or copy that never reaches the branch or the
-target. Run the check and record it with `"negative_control": true`, then revert
+target. Run the check and record it with `--negative-control`, then revert
 the regression and run the same check green, recorded as an ordinary result
-(no `negative_control`) with its own evidence: the gate derives a requirement's
+(no `--negative-control`) with its own evidence: the gate derives a requirement's
 status from its ordinary results alone, so a control row cannot stand in for it.
 The gate maps the control's outcome:
 
@@ -143,24 +144,18 @@ The gate maps the control's outcome:
 
 When the only check that covers a pattern runs on the target (a browser case
 needing the regression deployed), keep the target untouched: record the control
-`blocked` with the reason in `errors`.
+`blocked` with the reason in `--error`.
 
-A worked control row, a unit suite run offline against a throwaway copy:
+A worked control, a unit suite run offline against a throwaway copy:
 
-```json
-{
-  "package": "pkg-example",
-  "requirement": "req-example",
-  "outcome": "fail",
-  "negative_control": true,
-  "evidence": [{"path": "evidence/control-unit.txt", "sha256": "9e71be1f6eab21541fd197ed90f19d113c67cb05074533d7c38c668e900adb21"}],
-  "actual": "unit suite failed on the seeded regression: 1 failed, 41 passed",
-  "environment": {"profile": "local", "org": "none"}
-}
+```
+crm --json inventory results record PACKAGES --results RESULTS --requirement req-example \
+  --outcome fail --negative-control --evidence control-unit.txt --environment local none \
+  --actual "unit suite failed on the seeded regression: 1 failed, 41 passed"
 ```
 
-Done when every requirement of every package has a result, or is named as
-unrecorded in the final report.
+Done when every requirement whose check could not run is recorded `blocked`, and the
+final report names each one still `not_tested` and why nobody ran it.
 
 ## Run the gate and report its verdicts
 
@@ -191,9 +186,9 @@ it>; no completion is claimed." A summary line counting `complete` packages
 carries the count of the others beside it. Done when every package appears in
 the report with the gate's verdict and, if not `complete`, its reason.
 
-A results file recorded against another packages output is refused (exit 1):
-re-record against the current output, or re-run `crm inventory packages` if the
-inventory changed.
+A results file recorded against another packages output is refused (exit 1), by
+`record` too: re-run `crm inventory packages` first if the inventory changed, then
+start a new file with `crm inventory results init` and record against it.
 
 ## Checkpoints: resume from the latest stage
 

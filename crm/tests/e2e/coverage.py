@@ -48,6 +48,8 @@ LOCAL_VERBS = frozenset(
         "inventory check-applied",
         "inventory compare-behavior",
         "inventory readiness",
+        "inventory results init",
+        "inventory results record",
     }
 )
 """Verbs that touch no Web API inside a group whose other verbs do, unit-tested elsewhere.
@@ -56,8 +58,9 @@ LOCAL_VERBS = frozenset(
 one and a repo, `inventory packages` reads one and its source map, `inventory verify`
 reads a packages folder and a results file, `inventory assess` reads one and the
 packaged rules, `inventory check-applied` reads a convert output and a repo,
-`inventory compare-behavior` runs a convert output's scripts in a local Node, and
-`inventory readiness` reads a findings file.
+`inventory compare-behavior` runs a convert output's scripts in a local Node,
+`inventory readiness` reads a findings file, and `inventory results init` and
+`inventory results record` write a results file for a packages folder.
 """
 
 E2E_SKIP: dict[str, str] = {}

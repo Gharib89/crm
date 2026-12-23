@@ -26,7 +26,7 @@ test not run".
 
 Done when all four hold. A missing expected behavior or label goes back to the
 user; for any other unmet precondition, record the requirement `blocked`,
-naming it in `errors`, and stop.
+naming it in `--error`, and stop.
 
 ## 2. Install the runner, outside the application repository
 
@@ -42,10 +42,10 @@ Save this as `~/.crm-browser/tool/browser-test.mjs`. It exits 0 on pass, 1 on
 fail, 2 on blocked (a bad URL or check file, the browser did not start, the
 page did not load, or the sign-in did not finish within the window, 600 seconds
 by default), and writes
-`screenshot.png` and `console.log` to the evidence folder.
+`screenshot.png` and `console.log` to the output folder.
 
 ```js
-// node browser-test.mjs <session-dir> <url> <evidence-dir> <check.mjs> [sign-in-seconds]
+// node browser-test.mjs <session-dir> <url> <output-dir> <check.mjs> [sign-in-seconds]
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -113,7 +113,7 @@ taken from its expected behavior. Run it:
 ```sh
 node ~/.crm-browser/tool/browser-test.mjs ~/.crm-browser/session-<profile> \
   '<org url>/main.aspx?pagetype=entityrecord&etn=<entity>' \
-  <results folder>/evidence/<requirement> <results folder>/checks/<requirement>.mjs
+  <results folder>/runs/<requirement> <results folder>/checks/<requirement>.mjs
 ```
 
 Open a new record unless the expected behavior names an existing one; then add
@@ -156,7 +156,7 @@ Cite only the `screenshot.png` (the asserted state; it shows the signed-in
 user's name) and `console.log` (the browser console, where a handler's own
 errors land) the runner writes, as `reference/verification.md` says evidence is
 cited. A Playwright trace records network traffic and browser storage, session
-cookies included, so the runner records none. Before hashing a log, run
+cookies included, so the runner records none. Before recording a log, run
 `grep -inE 'cookie|bearer|token|eyJ|CrmOwinAuth|ReqClientId|ESTSAUTH' console.log`
 (`eyJ` starts a JWT; the last three are Dataverse and Entra session cookie
 names, which a logged `name=value` pair carries without the word "cookie") and
@@ -165,12 +165,12 @@ remove each line it prints.
 Map the exit code to the result:
 
 - `0`: `pass`, with both files as evidence.
-- `1`: `fail`; put the `FAIL:` line in `actual` and the console errors in
-  `errors`, and cite the screenshot.
+- `1`: `fail`; put the `FAIL:` line in `--actual` and each console error in
+  `--error`, and cite the screenshot.
 - `2`, a crash (any other code), or no run (no human available, sign-in
   refused, the runner would not install): `blocked`, with the reason in
-  `errors`, such as "browser test not run: the sign-in was not completed".
+  `--error`, such as "browser test not run: the sign-in was not completed".
 
-`environment` is the `whoami` profile and org, even though the browser ran as
+`--environment` is the `whoami` profile and org, even though the browser ran as
 the signed-in human. Done when each browser requirement has its result and the
 grep prints nothing for every cited log.
