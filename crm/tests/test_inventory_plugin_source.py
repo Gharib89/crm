@@ -218,8 +218,14 @@ def test_a_bare_static_property_read_as_a_value_is_a_use() -> None:
 
 @pytest.mark.parametrize(
     "body",
-    ["Use(CurrentUser);", "k = CurrentUser;", "return CurrentUser;", 'var s = $"{CurrentUser}";'],
-    ids=["argument", "assignment", "return", "interpolation"],
+    [
+        "Use(CurrentUser);",
+        "k = CurrentUser;",
+        "return CurrentUser;",
+        'var s = $"{CurrentUser}";',
+        "CurrentUser?.Flush();",
+    ],
+    ids=["argument", "assignment", "return", "interpolation", "null-conditional"],
 )
 def test_a_bare_static_property_in_each_value_position_is_a_use(body: str) -> None:
     assert set(_uses(body, STATIC_REGISTRY)) == {"Microsoft.Win32.Registry"}
@@ -295,3 +301,289 @@ def test_a_deconstructed_or_query_variable_hides_the_type_only_in_its_scope(bind
     found = _uses(f'{binding} File.ReadAllText("p");', "using System.IO;")
     assert [len(sites) for sites in found.values()] == [1]
     assert set(found) == {"System.IO.File"}
+
+
+@pytest.mark.parametrize(
+    ("body", "sites"),
+    [
+        ("#if A\nX();\n#else\nFile.Delete(p);\n#endif", [(6, 1)]),
+        ("#if A\nX();\n#elif B\n  File.Delete(p);\n#endif", [(6, 3)]),
+        ("#if A\nX();\n#elif B\nY();\n#else\nvar é = 1; File.Delete(p);\n#endif", [(8, 12)]),
+        (
+            "#if A\nFile.Delete(p);\n#else\nFile.Delete(p);\n#endif\nFile.Delete(p);",
+            [(4, 1), (6, 1), (8, 1)],
+        ),
+        ("#if A\nX();\n#else\n#if B\nY();\n#else\nFile.Delete(p);\n#endif\n#endif", [(9, 1)]),
+        (
+            "#if A\n#if B\nY();\n#elif C\nFile.Delete(p);\n#endif\n#else\nFile.Delete(p);\n#endif",
+            [(7, 1), (10, 1)],
+        ),
+        ("# if A // else\r\nX();\r\n # else // no\r\nFile.Delete(p);\r\n#endif // A", [(6, 1)]),
+        ("#if A\nif (x) {\n#else\nif (File.Exists(p)) {\n#endif\nX(); }", [(6, 5)]),
+        ("#if false\nFile.Delete(p);\n#endif", [(4, 1)]),
+    ],
+    ids=[
+        "else",
+        "elif",
+        "else-after-elif",
+        "every-branch",
+        "nested-in-else",
+        "nested-in-if",
+        "spacing-comments-crlf",
+        "split-block",
+        "if-false",
+    ],
+)
+def test_a_use_in_any_conditional_branch_is_reported_where_it_is(
+    body: str, sites: list[tuple[int, int]]
+) -> None:
+    assert _uses(body, "using System.IO;") == {"System.IO.File": sites}
+
+
+def test_a_use_in_a_member_level_else_branch_is_reported() -> None:
+    source = (
+        "using System.IO;\nclass P {\n#if A\nvoid M() { }\n#else\n"
+        "void M(string p) { File.Delete(p); }\n#endif\n}\n"
+    )
+    assert type_uses(source.encode(), LISTED) == {"System.IO.File": [(6, 20)]}
+
+
+def test_a_byte_order_mark_before_the_first_directive_is_read() -> None:
+    source = (
+        "\ufeff#if A\nusing System;\n#else\nusing System.IO;\n#endif\n"
+        "class P { void M() { File.Delete(p); } }\n"
+    )
+    assert type_uses(source.encode(), LISTED) == {"System.IO.File": [(6, 22)]}
+
+
+def test_a_using_in_an_else_branch_imports_for_the_whole_file() -> None:
+    source = (
+        "#if A\nusing System;\n#else\nusing System.IO;\n#endif\n"
+        "class P { void M() {\n#if A\nFile.Delete(p);\n#endif\n} }\n"
+    )
+    assert type_uses(source.encode(), LISTED) == {"System.IO.File": [(8, 1)]}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "using System.IO;\nclass P { void M() {\n"
+        "#if A\nFile.Trim();\n#else\nvar File = s;\n#endif\nFile.Trim(); } }\n",
+        "using System.IO;\n#if A\nclass P { void M() { File.Trim(); } }\n"
+        "#else\nclass File { }\n#endif\n",
+        "using static System.IO.File;\nclass P {\n#if A\nvoid M() { Trim(); }\n"
+        "#else\nvoid Trim() { }\n#endif\n}\n",
+    ],
+    ids=["local", "type", "method"],
+)
+def test_a_declaration_in_one_branch_hides_the_import_in_the_others(source: str) -> None:
+    assert type_uses(source.encode(), LISTED) == {}
+
+
+def test_a_local_in_a_branch_block_hides_the_type_only_in_that_block() -> None:
+    body = "#if A\nX();\n#else\n{ var File = s; File.Trim(); }\n#endif\nFile.Delete(p);"
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(8, 1)]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "#if A\nX();\n#else\nvar = = (;\n#endif",
+        "#if A\nX();\n#elif B\nvar = = (;\n#else\nY();\n#endif",
+        "#if A\nX();\n#else\nFile.Delete(p);",
+        "X();\n#else\nFile.Delete(p);\n#endif",
+        "#if A\nX();\n#else\n#if B\nvar = = (;\n#endif\n#endif",
+    ],
+    ids=["else", "elif", "no-endif", "no-if", "nested"],
+)
+def test_a_branch_that_cannot_be_read_is_none(body: str) -> None:
+    source = f"using System.IO;\nclass P {{ void M() {{\n{body}\n}} }}\n"
+    assert type_uses(source.encode(), LISTED) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "var a =\n#if A\nX();\n#elif B\nFile.Open(p);\n#else\n#error Unknown\n#endif",
+        "var a =\n#if A\n# error No // A\n#elif B\nFile.Open(p);\n#else\nX();\n#endif",
+        "#if A\n#error No\n#endif\n\nFile.Open(p);",
+        "var a =\n#if A\nFile.Open(p);\n#else\n#\ferror No\n#endif",
+        "#if A\n#if B\n#error No\n#endif\n#endif\nFile.Open(p);",
+    ],
+    ids=["last", "first", "only", "form-feed", "nested"],
+)
+def test_a_branch_that_only_raises_an_error_is_skipped(body: str) -> None:
+    line = 2 + body[: body.index("File")].count("\n") + 1
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(line, 1)]}
+
+
+def test_a_pragma_on_an_unterminated_last_line_is_not_a_syntax_error() -> None:
+    source = (
+        "using System.IO;\nclass P { void M() { File.Delete(p); } }\n#pragma warning restore 618"
+    )
+    assert type_uses(source.encode(), LISTED) == {"System.IO.File": [(2, 22)]}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '@"\n#else\n"',
+        '$@"\n#else\n"',
+        '@$"\n#endif\n"',
+        '"""\n#else\n"""',
+        '/*\n#else\n*/ ""',
+        '"/*" + \'"\' + "\\"" + @"\\"',
+        '"" // /* "\n',
+    ],
+)
+def test_a_directive_inside_a_string_or_comment_is_text(text: str) -> None:
+    body = f"#if A\nvar s = {text};\n#else\nFile.Delete(p);\n#endif"
+    line = 6 + text.count("\n")
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(line, 1)]}
+
+
+VAR_PATTERNS = pytest.mark.parametrize(
+    "body",
+    [
+        "var (File, x) = t; File.ToString();",
+        "for (var (File, x) = t;;) { File.ToString(); }",
+        "foreach (var (File, x) in ts) { File.ToString(); }",
+        "var (a, (b, File)) = t; File.ToString();",
+        "switch (o) { case var (File, x): File.ToString(); break; }",
+        "switch (o) { case var (a, (b, File)) when File.Ok: File.ToString(); break; }",
+        "var z = o switch { var (File, x) => File.ToString(), _ => null };",
+        "if (o is var (File, x)) { File.ToString(); }",
+        "if (o is not var (a, (b, File))) { return; } File.ToString();",
+        "if (q && o is var (File, x) && File.Ok) { }",
+        "if (o is { Q: var (File, x) }) { File.ToString(); }",
+        "(var (a, File), int c) = t; File.ToString();",
+    ],
+    ids=[
+        "local",
+        "for",
+        "foreach",
+        "nested",
+        "case",
+        "case-nested-when",
+        "arm",
+        "is",
+        "is-not",
+        "is-and",
+        "property",
+        "tuple",
+    ],
+)
+
+
+@VAR_PATTERNS
+@pytest.mark.parametrize("using", ["using System.IO;", "using static System.IO.File;"])
+def test_a_var_pattern_hides_the_import_and_is_not_a_use(body: str, using: str) -> None:
+    source = f"{using}\nclass P {{ void M(object o, object t) {{ {body} }} }}\n"
+    assert type_uses(source.encode(), LISTED) == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "switch (o) { case var (File, x): File.ToString(); break; default: File.Delete(p); }",
+        "var z = o switch { var (File, x) => File.ToString(), _ => File.ReadAllText(p) };",
+        "{ if (o is var (File, x)) { File.ToString(); } } File.Delete(p);",
+    ],
+    ids=["case", "arm", "is"],
+)
+def test_a_var_pattern_hides_the_type_only_in_its_scope(body: str) -> None:
+    found = _uses(body, "using System.IO;")
+    assert [len(sites) for sites in found.values()] == [1]
+
+
+def test_the_subject_of_a_var_pattern_is_still_read() -> None:
+    found = _uses("if (File.Open(p) is var (a, b)) { }", "using System.IO;")
+    assert found == {"System.IO.File": [(3, 5)]}
+
+
+def test_a_pointer_cast_of_a_generic_type_does_not_raise() -> None:
+    """The grammars disagree on this one: 0.23.0 and 0.25.0 misread it, 0.24.0 does not."""
+    source = "using static System.IO.File;\nclass P { void M() { *(Foo<T>*)(d) = s; } }\n"
+    assert type_uses(source.encode(), LISTED) in (None, {})
+
+
+@pytest.mark.parametrize(
+    ("body", "sites"),
+    [
+        (
+            "#if A\nif (x) {\n#else\nX();\n#endif\nFile.Delete(p);\n#if A\n}\n#else\nY();\n#endif",
+            [(8, 1)],
+        ),
+        (
+            "#if A\nif (x) {\n#elif B\nif (y) {\n#else\n{\n#endif\nFile.Delete(p);\n"
+            "#if A\n}\n#else\n}\n#endif",
+            [(10, 1)],
+        ),
+    ],
+    ids=["same-width", "shorter-second"],
+)
+def test_conditionals_that_split_a_block_stay_paired(
+    body: str, sites: list[tuple[int, int]]
+) -> None:
+    assert _uses(body, "using System.IO;") == {"System.IO.File": sites}
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ['var a = "/*";', "X(); // /*", """var q = '"'; var a = "/*";"""],
+    ids=["string", "line-comment", "char"],
+)
+def test_a_comment_opener_inside_text_hides_no_directive(opener: str) -> None:
+    body = f'{opener}\n#if A\nX();\n#else\nFile.Delete(p);\n#endif\nvar b = "*/";'
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(7, 1)]}
+
+
+@pytest.mark.parametrize("indent", ["\f", "\v", "\t "], ids=["form-feed", "vertical-tab", "tab"])
+def test_a_directive_may_follow_any_ascii_blank(indent: str) -> None:
+    body = f"{indent}#{indent}if A\nX();\n{indent}#{indent}else\nFile.Delete(p);\n{indent}#endif"
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(6, 1)]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\u00a0#if A\nX();\n\u00a0#else\nFile.Delete(p);\n\u00a0#endif",
+        "Y();\r#if A\rX();\r#else\rFile.Delete(p);\r#endif\r",
+        'var a = $"{Get("/*")}";\n#if A\nX();\n#else\nFile.Delete(p);\n#endif\nvar b = "*/";',
+    ],
+    ids=["no-break-space", "bare-cr", "nested-quote"],
+)
+def test_a_conditional_the_scan_cannot_split_is_never_read_as_clean(body: str) -> None:
+    source = f"using System.IO;\nclass P {{ void M() {{\n{body}\n}} }}\n"
+    assert type_uses(source.encode(), LISTED) != {}
+
+
+def test_a_pattern_in_a_when_clause_hides_the_type_only_in_its_section() -> None:
+    body = (
+        "switch (o) { case int n when q is var (File, x): File.ToString(); break;\n"
+        "default: File.Delete(p); break; }"
+    )
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(4, 10)]}
+
+
+def test_a_local_in_a_switch_section_hides_the_type_in_the_other_sections() -> None:
+    body = "switch (o) { case 1: var (File, x) = t; break; case 2: File.ToString(); break; }"
+    assert _uses(body, "using System.IO;") == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["x.var(\nFile.Open(p));", "var(\nFile.Open(p));", "var a = var(1,\nFile.Open(p));"],
+    ids=["member", "bare", "value"],
+)
+def test_the_arguments_of_a_method_named_var_are_read_and_bind_nothing(body: str) -> None:
+    found = _uses(f"{body}\nFile.Delete(p);", "using System.IO;")
+    assert found == {"System.IO.File": [(4, 1), (5, 1)]}
+
+
+@pytest.mark.parametrize(
+    "pattern", ["Pt(var (a, b), 1)", "Pt(Qt(var (a, b)), 1)", "Pt((Qt(var (a, b)), 3), 2)"]
+)
+def test_the_type_of_a_positional_pattern_is_not_a_call(pattern: str) -> None:
+    body = f"switch (o) {{ case {pattern}: break; }}"
+    assert _uses(body, "using static System.IO.File;") == {}
