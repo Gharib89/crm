@@ -17,7 +17,9 @@ packaged compatibility rules over one (see
 per-gate checklist for a move to Dataverse online (see
 [Readiness checklist](#readiness-checklist)), and `crm inventory convert` writes
 patches for the code a rule can rewrite (see [Convert code](#convert-code)), and `crm inventory check-applied` proves a repository carries them (see
-[Check that a repository carries the patches](#check-that-a-repository-carries-the-patches)); packages and assess can drop unused rows (see
+[Check that a repository carries the patches](#check-that-a-repository-carries-the-patches)), and
+`crm inventory compare-behavior` runs an original and an edited script side by side (see
+[Compare a script's behaviour before and after an edit](#compare-a-scripts-behaviour-before-and-after-an-edit)); packages and assess can drop unused rows (see
 [Filter and sort packages and findings by usage](#filter-and-sort-packages-and-findings-by-usage)).
 
 Extraction runs on **every profile**. A `crm2011` profile is read over the CRM 2011
@@ -1507,3 +1509,72 @@ one row per entry (`package`, `kind`, `key`, `rule`, `status`, `path`, `reason`)
 holds a patch and none had a repository file, `nothing_checked` is `true` and a warning
 on stderr names the reason counts, with the exit code still 0. Convert's contract is unchanged:
 it still writes only under `--out`, and applying a patch stays your `git apply`.
+
+## Compare a script's behaviour before and after an edit
+
+```bash
+crm --json inventory compare-behavior ./inventory --convert ./patches --out ./behaviour
+crm inventory compare-behavior --original ./old/account.js --edited ./new/account.js --out ./behaviour-account
+```
+
+`crm inventory compare-behavior` does a **side-by-side run**: it loads the original script and
+the edited one with a recording stand-in for `Xrm`, the form, `XMLHttpRequest` and the page,
+calls every function reachable from the page's global scope with the same inputs in both, and
+compares what each call did, in order: field writes, saves, dialogs, requests, other recorded
+calls and the return value. Use `--convert` for every script convert patched, and
+`--original` with `--edited` for one script you edited by hand. It touches no org and needs
+no profile.
+
+!!! warning "It runs the scripts' code on your machine"
+    The harness runs both scripts in Node.js with your user's rights. Node's `vm` module is
+    not a security boundary. Run only code you trust.
+
+Each function reads one state:
+
+| State | Meaning |
+|---|---|
+| `equal` | it had at least one recorded effect, and both versions had the same ones |
+| `different` | an effect differs; `first_difference` holds the input set and what each version did |
+| `not_exercised` | no effect was recorded, so nothing was compared; `reason` says why |
+
+**`equal` proves no change in behaviour for the inputs that were tried, not that a conversion
+is complete.** A leftover `Xrm.Page` site reads `equal`, because the stand-in answers it in both
+versions. `crm inventory assess` is what finds a leftover site. `equal` is not proof on a form
+either: the stand-in is not the target.
+
+The inputs are eight fixed sets (text, a lookup, a number, yes, no, a date, an empty form and a
+form whose fields are absent), plus up to eight literals the function compares a value with. A
+branch none of them reaches is not compared, and `share_run` shows how much ran. Top-level
+code is the row `(load)`. A name another script defines is replaced by a stub that records
+calls, and the function's `stubbed` lists it.
+
+**Not covered yet:** a script with an OData edit (its requests change by design) and an HTML
+page. Each is listed with the status `not_covered` and a reason, and none of its functions
+gets a state.
+
+`data` holds `ran`, `command`, `note`, `counts` per state, `out` and one `scripts` entry each:
+
+| Field | Meaning |
+|---|---|
+| `name`, `original_sha256`, `edited_sha256` | the script and the hash of each version |
+| `status`, `reason` | `compared`, `not_covered` or `not_run` |
+| `functions` | one row per function: `name`, `state`, `effects`, and `first_difference` or `reason` |
+| `only_in_edited` | functions the original does not have, so there is nothing to compare |
+| `share_run` | the share of each version's statements that ran, 0 to 1 |
+| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file |
+
+`--out` must be new or empty. It gets `harness.js`, `cases.json`, both versions of each
+script, `behavior.json` and one file per script under `evidence/`. A
+[verification result](#verify-work-packages) cites an evidence file by `path` and `sha256`:
+copy it into the results file's folder and give its path from there.
+
+**Node.js 18 or later is optional.** Nothing else in `crm` uses it
+([ADR 0039](../adr/0039-node-is-an-optional-external-tool.md)). Without it, the folder is still
+written, `ran` is `false`, `command` holds what to run, no function is reported, and a warning
+goes to stderr. Copy the folder to a machine with Node and run `node harness.js` in it: it
+writes the same `behavior.json` and evidence files.
+
+Exit **0** when no function reads `different`, also when nothing was compared; **1** when one
+does, or when an input cannot be read or no longer matches the ledger; **2** for a wrong mix of
+inputs. Read `counts` with the exit code: a warning on stderr says when no function had an
+effect to compare.

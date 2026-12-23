@@ -644,6 +644,15 @@ A place where a compatibility rule with a transform matched legacy code but the 
 could not prove an equivalent rewrite, recorded with its file, line, rule and reason and left unchanged. It may also carry a `snippet` of the statement, the rule's `replacement` and, for a `getUserRoles()` call, a `return_use`: optional fields a reader that ignores unknown fields can skip.
 _Avoid_: TODO, warning, low-confidence rewrite.
 
+**Side-by-side run**:
+Running an original script and its edited version, offline, against the same recording
+stand-in with the same inputs, and comparing what each function did
+([ADR 0039](docs/adr/0039-node-is-an-optional-external-tool.md)). A function reads `equal`
+(at least one recorded effect, all the same), `different` or `not_exercised` (no effect).
+`equal` proves no change in behaviour for the inputs tried, never that a code conversion is
+complete: a leftover `Xrm.Page` site reads `equal`.
+_Avoid_: regression test, simulation, parity check.
+
 **Ribbon diff**:
 The customizer's own ribbon changes for one entity or the application, as a solution
 imports them. Distinct from the compiled ribbon, the effective merge of system and

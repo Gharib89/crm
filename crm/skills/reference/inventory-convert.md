@@ -1,7 +1,6 @@
-# Migration inventory: convert code, check it applied
+# Migration inventory: convert code, check it applied, compare its behaviour
 
-Both verbs read files only, need no profile, and never write to the repository or
-an org. Assess, whose findings convert reads, is in `reference/inventory-assess.md`;
+These verbs need no profile and never write to the repository or an org. Assess, whose findings convert reads, is in `reference/inventory-assess.md`;
 the `crm-migration` skill, when installed, says how a migration plan works the
 ledger.
 
@@ -123,3 +122,27 @@ file one status, from the file's normalized hash (no BOM, LF):
 Exit 0 means every checkable entry is `applied`; 1 otherwise. Read `checked` too: with
 `checked` 0 the exit 0 proves nothing, and `nothing_checked` is `true` when the ledger
 held a patch (a warning on stderr names the reason counts).
+
+## Comparing behaviour before and after an edit (`crm inventory compare-behavior`)
+
+A side-by-side run calls each function of the original and the edited script with the same
+inputs against a recording stand-in, and compares the effects. Run it on a convert output
+before applying the patches, and on each script finished by hand (`--original`, `--edited`).
+
+**It runs the scripts' code on this machine with no security boundary.** Run it only on
+code the user trusts; ask when the scripts came from outside their organization.
+
+- `different`: read `first_difference` and explain it before the edit goes further. Exit 1.
+- `equal`: no change in behaviour for the inputs tried. It does not say the conversion is
+  complete, since a leftover `Xrm.Page` site reads `equal` (`assess` finds those), nor that
+  the script works on a form.
+- `not_exercised`: nothing was compared. Report it as unproven, with its `reason`.
+- A script with `status` `not_covered` (an OData edit, an HTML page) or `not_run` has no
+  function states: it needs another test.
+
+Exit 0 can mean nothing was compared: read `ran` and `counts`. `ran` is `false` when Node.js
+(18 or later) is missing. Then `--out` holds a folder that runs anywhere: on a machine with
+Node, `node harness.js` in it writes `behavior.json` and `evidence/`.
+
+Each script's `evidence` is a path relative to `--out` with its SHA-256. To cite it in a
+verification result, copy the file into the results file's folder and give its path from there.

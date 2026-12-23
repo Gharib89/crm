@@ -4,8 +4,8 @@
 CRM 2011 orgs); `diff` reads files only and needs no profile. Mapping to source, work
 packages and verification (`map-source`, `packages`, `verify`) are in
 `reference/inventory-packages.md`; compatibility findings and the readiness roll-up
-(`assess`, `readiness`) in `reference/inventory-assess.md`; code conversion and its check
-(`convert`, `check-applied`) in `reference/inventory-convert.md`.
+(`assess`, `readiness`) in `reference/inventory-assess.md`; code conversion and its checks
+(`convert`, `check-applied`, `compare-behavior`) in `reference/inventory-convert.md`.
 
 ## Extracting an inventory (`crm inventory extract`)
 
