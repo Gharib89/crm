@@ -9,6 +9,29 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.131.1 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Convert reports the legacy sites it left, per file and rule
+  ([#1456](https://github.com/Gharib89/crm/pull/1456),
+  [`c0b51a9`](https://github.com/Gharib89/crm/commit/c0b51a9d7e86dadbbdf31c35c2336e86785e1199))
+
+- **inventory**: Count residual sites with assess's own search and say what is not counted
+  ([#1456](https://github.com/Gharib89/crm/pull/1456),
+  [`c0b51a9`](https://github.com/Gharib89/crm/commit/c0b51a9d7e86dadbbdf31c35c2336e86785e1199))
+
+### Documentation
+
+- **inventory**: Define residual sites and how to read them
+  ([#1456](https://github.com/Gharib89/crm/pull/1456),
+  [`c0b51a9`](https://github.com/Gharib89/crm/commit/c0b51a9d7e86dadbbdf31c35c2336e86785e1199))
+
+- **inventory**: Name every case residual sites leave out or cannot count
+  ([#1456](https://github.com/Gharib89/crm/pull/1456),
+  [`c0b51a9`](https://github.com/Gharib89/crm/commit/c0b51a9d7e86dadbbdf31c35c2336e86785e1199))
+
+
 ## v1.131.0 (2026-12-23)
 
 ### Bug Fixes
