@@ -41,7 +41,8 @@ spans lines are manual review for every row. The exception is a context call thr
   time, and convert does not read a script the page loads from outside the inventory, which
   could replace `parent` or `Xrm`: check for these before you apply the patch. A `reason` about
   coverage, or a file that is unreadable or changed, is missing evidence: extract again before
-  you judge the page, and check by hand a component the `reason` still names. Otherwise the
+  you judge the page (the whole org, when it names a managed solution's ribbon diff), and check
+  by hand a component the `reason` still names. Otherwise the
   `reason` names the opener, or says that no form holds the page: decide there whether the
   page moves onto a form or changes to `ClientGlobalContext.js.aspx` and `GetGlobalContext()`.
 - **In a script** nothing checks where it loads: confirm each page that loads it is on a form.

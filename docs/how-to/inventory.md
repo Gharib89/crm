@@ -1525,10 +1525,11 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
   narrowed extract left out, so check for those before you apply the patch. No page's
   qualified calls are rewritten while the evidence is incomplete, and the entry's reason names what
   is missing. Re-run the extract when the `form`, `ribbon`, `sitemap` or `web_resource` coverage is
-  not `complete` (in a `--solution` extract also a `failed` or `partial` `ribbon_diff`), or when a
-  file of one is missing or changed since extraction. Check by hand a form, ribbon or site map the
-  inventory holds no content for, and a form whose XML does not parse or holds a malformed URL. A
-  web resource with no content does not stop the others.
+  not `complete`, or when a file of one is missing or changed since extraction. A `--solution`
+  extract also needs every named solution's ribbon diff: a managed solution's cannot be read, so
+  extract the whole org instead. Check by hand a form, ribbon or site map the inventory holds no
+  content for, or that holds a malformed URL, and a form whose XML does not parse. A web resource
+  with no content does not stop the others.
 - An unqualified `Xrm.Page.context` call is rewritten only when the page loads
   `ClientGlobalContext.js.aspx`. On Dataverse online 9.2 that script sets `window.Xrm` when the
   host page has one, but Microsoft does not support it: `GetGlobalContext()` is the documented call.

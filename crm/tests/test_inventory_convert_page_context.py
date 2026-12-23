@@ -141,11 +141,14 @@ def _run(
     coverage: tuple[str, str] | None = None,
     scope: inv.Scope | None = None,
     form: str | None = None,
+    app_map: str | None = None,
+    gap: str | None = None,
 ) -> dict:
     """*drop* names a form, a script or the sitemap whose artifact to delete, or to overwrite
     with *text*, after the packages are made. *coverage* is a kind and its status, and a
     ``failed`` one leaves no record of it. *form* adds a form with that XML, or with no stored
-    content when it is empty.
+    content when it is empty; *app_map* does so for a second site map. *gap* describes a
+    ``ribbon_diff`` the extract could not read.
     """
     folder = root / "inv"
     folder.mkdir(parents=True)
@@ -172,11 +175,20 @@ def _run(
         fields = {"entity": "contact", "form_type": 2, "name": "Broken"}
         fields |= {"handlers": [], "libraries": []}
         records.append(_record("form", fields, folder, files=[("form.xml", form)] if form else []))
+    if app_map is not None:
+        files = [("sitemap.xml", app_map)] if app_map else []
+        records.append(_record("sitemap", {"unique_name": "app"}, folder, files=files))
     kind, status = coverage or ("", "")
     if status == "failed":
         records = [r for r in records if r.kind != kind]
     kinds = ("web_resource", "form", "sitemap", "ribbon", "ribbon_diff")
     _write(folder, "crm2011", records, kinds, scope)
+    if gap is not None:
+        path = folder / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        entry = {"kind": "ribbon_diff", "key": None, "description": gap, "reason": "managed"}
+        manifest["gaps"].append(entry)
+        path.write_text(json.dumps(manifest), encoding="utf-8")
     if coverage is not None:
         path = folder / "manifest.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -403,7 +415,8 @@ SOLUTION = inv.Scope("solutions", ("Contoso",))
     [
         (SOLUTION, "failed", False),
         (SOLUTION, "partial", False),
-        (SOLUTION, "unsupported", True),
+        (SOLUTION, "unsupported", False),
+        (SOLUTION, "complete", True),
         (None, "partial", True),
     ],
 )
@@ -415,6 +428,18 @@ def test_a_ribbon_diff_counts_only_where_no_merged_ribbon_holds_it(
     assert (entry["status"] == "patched") is patched
     if not patched:
         assert f"ribbon_diff coverage is {status}" in entry["manual_review"][0]["reason"]
+
+
+def test_a_managed_solution_whose_ribbon_diff_is_a_gap_leaves_the_qualified_calls(tmp_path):
+    gap = "the ribbon diff of managed solution Contoso"
+    ((_, reason),) = _reviews(_run(tmp_path, scope=SOLUTION, gap=gap), "odata")
+    assert f"{gap} was not read" in reason
+
+
+@pytest.mark.parametrize("app_map", ["", '<SiteMap><SubArea Url="http://[x/a.htm" /></SiteMap>'])
+def test_a_site_map_not_read_in_full_leaves_the_qualified_calls(tmp_path, app_map):
+    ((_, reason),) = _reviews(_run(tmp_path, app_map=app_map), "odata")
+    assert "sitemap:app cannot be read in full" in reason
 
 
 @pytest.mark.parametrize("form", ["<form><Url>", "<form><Url>http://[x/a.htm</Url></form>", ""])

@@ -782,18 +782,25 @@ def _unread_openers(inv: Inventory, edges: Iterable[Edge]) -> str:
     """Why *edges* may miss an opener of a page, or "" when every kind that opens one was read.
 
     In a whole-org read the merged ``ribbon`` holds what a ``ribbon_diff`` adds. A read of named
-    solutions leaves the application ribbon out, so there a ``ribbon_diff`` read that faulted
-    counts too; ``unsupported`` is the platform's limit, which no other extract lifts.
+    solutions leaves the application ribbon out, so there every ``ribbon_diff`` counts too, and a
+    managed solution's, which only a gap names, is not read.
     """
-    for kind in ("form", "ribbon", "sitemap", "web_resource"):
+    kinds = ("form", "ribbon", "sitemap", "web_resource")
+    if inv.scope.mode == "solutions":
+        kinds += ("ribbon_diff",)
+        for gap in inv.gaps:
+            if gap.kind == "ribbon_diff":
+                return f"{gap.description or 'a ribbon diff'} was not read: {gap.reason}"
+    for kind in kinds:
         coverage = inv.coverage.get(kind)
         status = coverage.status if coverage is not None else "missing"
         if status != "complete":
             return f"the {kind} coverage is {status}, so another opener may exist"
-    diff = inv.coverage.get("ribbon_diff")
-    if inv.scope.mode == "solutions" and diff and diff.status in ("failed", "partial"):
-        return f"the ribbon_diff coverage is {diff.status}, so another opener may exist"
-    broken = {e.source for e in edges if e.reason == "unreadable" and e.source.startswith("form:")}
+    broken = {
+        e.source
+        for e in edges
+        if e.reason == "unreadable" and not e.source.startswith("web_resource:")
+    }
     broken |= {
         f"{r.kind}:{r.key}"
         for r in inv.records
