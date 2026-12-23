@@ -1640,9 +1640,9 @@ settled: a listed file that is absent or does not parse, a path with an MSBuild 
 build resolves, a wildcard that starts outside `--repo` or meets a symbolic link, an import that
 may add files (the nearest `Directory.Build.props` and `Directory.Build.targets` included), or the assembly named elsewhere in the project (a
 build event that copies it). Any ILMerge use is flagged with the merge step kept, and so is a
-`ProjectReference` whose path holds an MSBuild property or names something that is not a C#
-project under `--repo`, which is not retargeted. A project that is not a class library, is already
-SDK-style, sets `ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not
+`ProjectReference` whose path only a build resolves (an MSBuild property, an item list or a
+wildcard) or that names something that is not a C# project under `--repo`, which is not retargeted.
+A project that is not a class library, is already SDK-style, sets `ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not
 well-formed, or is missing or not UTF-8 under `--repo`, is left untouched, with one whole-file
 entry (no `line`).
 

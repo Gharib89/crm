@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import html
 import json
 import re
 import unicodedata
@@ -42,6 +43,7 @@ from dataclasses import asdict, dataclass, field
 from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
+from urllib.parse import unquote
 from xml.etree.ElementTree import ParseError
 
 from crm.core.code_parse import error_count, parse
@@ -71,7 +73,7 @@ from crm.core.inventory_assess import (
     read_verified,
     ribbon_actions,
 )
-from crm.core.inventory_compiled import namespace_use, repository_files
+from crm.core.inventory_compiled import RepositoryFiles, namespace_use, repository_files
 from crm.core.inventory_csproj import XRM_CLIENT, line_of, plan_csproj
 from crm.core.inventory_form_handlers import (
     HandlerTag,
@@ -1729,7 +1731,8 @@ def _retargets(
     `packages` groups the assemblies that share a library, so a library has one work package; with
     a packages folder made otherwise it can have several, and is then `UNPACKAGED`.
     """
-    references = repository_references(repo)
+    scanned = repository_references(repo)
+    references = {rel: refs for rel, (refs, _) in scanned.items()}
     files = repository_files(repo)
     libraries: dict[str, set[str]] = {}
     planned: list[tuple[str, str, str, list[str]]] = []
@@ -1754,7 +1757,11 @@ def _retargets(
         ]
         for row in rows:
             row.used_by = tuple(sorted(p for p, refs in references.items() if rel in refs))
-        outside = [ref for ref in references.get(rel, ()) if ref not in references]
+        refs, unread = scanned.get(rel, ((), ()))
+        outside = [
+            *((r, "is not a C# project under --repo") for r in refs if r not in references),
+            *((r, "names a path only a build resolves") for r in unread),
+        ]
         _plan_project(rows, out, repo, rel, files, outside)
         entries.extend(rows)
     return entries
@@ -1765,11 +1772,11 @@ def _plan_project(
     out: Path,
     repo: Path,
     rel: str,
-    files: Mapping[str, list[str]],
-    outside: Iterable[str],
+    files: RepositoryFiles,
+    outside: Iterable[tuple[str, str]],
 ) -> None:
     """Fill *entries*, one per work package, from the plan of the project *rel*. *files* is the
-    repository's `repository_files` and *outside* the references that are none of its projects.
+    repository's `repository_files` and *outside* each reference that is not followed, with why.
     """
     try:
         raw = (repo / rel).read_bytes()
@@ -1786,20 +1793,15 @@ def _plan_project(
         else None
     )
     plan = plan_csproj(text, use)
+    decoded = unquote(html.unescape(text))
     review = [ManualReview(rel, r.line, CSPROJ_TRANSFORM, r.reason) for r in plan.review] + [
         ManualReview(
             rel,
-            line_of(text, ref.rsplit("/", 1)[-1]),
+            line_of(decoded, re.split(r"[\\/]", unquote(ref))[-1]),
             CSPROJ_TRANSFORM,
-            f"references the project {ref}, "
-            + (
-                "whose path holds an MSBuild property only a build resolves"
-                if "$(" in ref
-                else "which is not a C# project under --repo"
-            )
-            + ": it is not retargeted",
+            f"references the project {ref}, which {why}: it is not retargeted",
         )
-        for ref in outside
+        for ref, why in outside
     ]
     if plan.patched is None:
         for entry in entries:

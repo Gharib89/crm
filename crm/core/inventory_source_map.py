@@ -70,7 +70,9 @@ _FORM_LIBRARY = re.compile(
 )
 _HTML_REF = re.compile(r"\b(src|href)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _ASSEMBLY_NAME = re.compile(r"<AssemblyName>\s*([^<\s]+)\s*</AssemblyName>", re.IGNORECASE)
-_PROJECT_REF = re.compile(r"<ProjectReference\b[^>]*?\bInclude\s*=\s*([\"'])(.+?)\1", re.IGNORECASE)
+_PROJECT_REF = re.compile(
+    r"<ProjectReference\b[^>]*?\bInclude\s*=\s*([\"'])((?:(?!\1).)*)\1", re.IGNORECASE | re.DOTALL
+)
 _PACKAGE_REF = re.compile(
     r"<PackageReference\b([^>]*?)(?:/>|>(.*?)</PackageReference>)", re.IGNORECASE | re.DOTALL
 )
@@ -433,6 +435,8 @@ class _Project:
     assembly: str
     references: tuple[str, ...]
     packages: tuple[tuple[str, str | None], ...]
+    unread_references: tuple[str, ...] = ()
+    """The references, as written, whose path only a build resolves."""
 
 
 @dataclass(frozen=True)
@@ -494,14 +498,15 @@ def _project(root: Path, rel: str) -> _Project:
         else _project_name(rel)
     )
     folder = posixpath.dirname(rel)
-    references = sorted(
-        {
-            item_path(ref, folder) or ref.strip().replace("\\", "/")
-            for _, include in _PROJECT_REF.findall(blank_comments(text))
-            for ref in html.unescape(include).split(";")
-            if ref.strip()
-        }
-    )
+    references: set[str] = set()
+    unread: set[str] = set()
+    for _, include in _PROJECT_REF.findall(blank_comments(text)):
+        for ref in filter(None, map(str.strip, html.unescape(include).split(";"))):
+            path = item_path(ref, folder)
+            if path is None or re.search(r"[*?]", path):
+                unread.add(ref)
+            else:
+                references.add(path)
     packages: set[tuple[str, str | None]] = set()
     for attrs, body in _PACKAGE_REF.findall(text):
         name = _attr(attrs, "Include")
@@ -522,7 +527,8 @@ def _project(root: Path, rel: str) -> _Project:
     return _Project(
         path=rel,
         assembly=assembly,
-        references=tuple(references),
+        references=tuple(sorted(references)),
+        unread_references=tuple(sorted(unread)),
         packages=tuple(sorted(packages, key=lambda p: (p[0].lower(), p[0], p[1] or ""))),
     )
 
@@ -629,12 +635,14 @@ def _projects(root: Path, paths: Iterable[str]) -> dict[str, _Project]:
     return projects
 
 
-def repository_references(repo: Path) -> dict[str, tuple[str, ...]]:
-    """Each C# project under *repo*, plug-in or not, to the projects it references: an empty tuple
-    for none, and a path that is no key for one that is not a C# project of the checkout. A path
-    an MSBuild property is in stays as written.
+def repository_references(repo: Path) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Each C# project under *repo*, plug-in or not, to the projects it references.
+
+    First the paths, one that is no key here being no C# project of the checkout, then the
+    references as written that only a build resolves: a property, an item list or a wildcard.
     """
-    return {rel: p.references for rel, p in _projects(repo, _walk(repo)).items()}
+    projects = _projects(repo, _walk(repo))
+    return {rel: (p.references, p.unread_references) for rel, p in projects.items()}
 
 
 def _scan(root: Path) -> _Repo:

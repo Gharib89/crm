@@ -7,6 +7,7 @@ its compiled files, and the library projects it references (ADR 0034).
 from __future__ import annotations
 
 import json
+import os
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path
@@ -20,6 +21,7 @@ from crm.tests.test_inventory_convert_csproj import CLIENT_REF, World, _project
 CLIENT = "src/Contoso.Client/Contoso.Client.csproj"
 PLUGINS = "src/Contoso.Plugins/Contoso.Plugins.csproj"
 LIBRARY = "src/Contoso.Shared/Contoso.Shared.csproj"
+USERS = (CLIENT, PLUGINS)
 PLAIN = "using System;\nnamespace Contoso { public class AccountPlugin { } }\n"
 SOURCES: dict[str, str | bytes] = {
     f"src/{name}/{path}": PLAIN
@@ -155,7 +157,7 @@ def test_a_use_in_a_file_the_project_does_not_compile_is_not_a_use(tmp_path: Pat
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        (_client('<Compile Include="Missing.g.cs" />'), "Missing.g.cs does not resolve"),
+        (_client('<Compile Include="Missing.g.cs" />'), "Missing.g.cs cannot be resolved"),
         (_client('<Compile Include="$(Generated)\\A.cs" />'), "$(Generated)\\A.cs"),
         (_client('<Compile Include="@(Made)" />'), "@(Made)"),
         (_client('<Compile Include="..\\..\\..\\Out\\*.cs" />'), "..\\..\\..\\Out\\*.cs"),
@@ -201,6 +203,32 @@ def test_a_wildcard_that_may_cross_a_link_keeps_the_reference(tmp_path: Path) ->
     linked.symlink_to(shared)
     files = {CLIENT: _client('<Compile Include="..\\Linked\\**\\*.cs" />')}
     assert "Linked\\**\\*.cs" in _kept(*_convert(tmp_path, files))
+
+
+def test_a_link_a_wildcard_cannot_reach_does_not_hold_the_reference(tmp_path: Path) -> None:
+    link = tmp_path / "repo" / "src" / "Contoso.Client.docs"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(tmp_path)
+    files = {CLIENT: _client('<Compile Include="*.cs;Properties\\**\\*.cs" />')}
+    _assert_dropped(*_convert(tmp_path, files))
+
+
+def test_a_wildcard_over_a_folder_that_cannot_be_listed_keeps_the_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = os.scandir
+
+    def scandir(path: str) -> object:
+        if str(path).endswith("Contoso.Client/Gen"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return listing(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    files = {
+        CLIENT: _client('<Compile Include="Gen\\*.cs" />'),
+        "src/Contoso.Client/Gen/A.cs": "using Microsoft.Xrm.Client;\n",
+    }
+    assert "Gen\\*.cs" in _kept(*_convert(tmp_path, files))
 
 
 @pytest.mark.parametrize("name", ["Directory.Build.props", "directory.build.targets"])
@@ -279,6 +307,8 @@ def test_a_library_two_plugin_projects_reference_is_planned_once(tmp_path: Path)
         ('"$(MSBuildProjectDirectory)\\..\\L\\L.csproj"', "src/L/L.csproj"),
         ("'..\\L\\L.csproj'", "src/L/L.csproj"),
         ('"..\\L\\L.csproj;..\\Contoso.Client\\Contoso.Client.csproj"', "src/L/L.csproj"),
+        ('"..\\L\\L.csproj;\n  ..\\Contoso.Client\\Contoso.Client.csproj"', "src/L/L.csproj"),
+        ('"" Condition="false" /><ProjectReference Include="..\\L\\L.csproj"', "src/L/L.csproj"),
     ],
 )
 def test_a_library_is_found_however_its_path_is_written(
@@ -290,13 +320,29 @@ def test_a_library_is_found_however_its_path_is_written(
     assert _entry(ledger, PLUGINS)["manual_review"] == []
 
 
-def test_a_reference_with_an_unresolved_property_says_so(tmp_path: Path) -> None:
-    path = "$(SolutionDir)src\\L\\L.csproj"
+@pytest.mark.parametrize(
+    "path", ["$(SolutionDir)src\\L\\L.csproj", "@(Libraries)", "..\\L\\*.csproj"]
+)
+def test_a_reference_only_a_build_resolves_says_so(tmp_path: Path, path: str) -> None:
     text = _uses("Contoso.Plugins", "X").replace("..\\X\\X.csproj", path)
     _, ledger = _convert(tmp_path, {PLUGINS: text, "src/L/L.csproj": _project("L")})
     (review,) = _entry(ledger, PLUGINS)["manual_review"]
-    assert "$(SolutionDir)src/L/L.csproj" in review["reason"]
-    assert "MSBuild property" in review["reason"] and "not a C# project" not in review["reason"]
+    assert path in review["reason"] and "only a build resolves" in review["reason"]
+    assert review["line"] is not None
+
+
+@pytest.mark.parametrize(("include", "shared"), [("..\\L\\L.csproj", 1), ("@(Libraries)", 0)])
+def test_projects_that_share_an_unresolved_reference_share_no_library(
+    tmp_path: Path, include: str, shared: int
+) -> None:
+    """Each project sets its own item list, so the same text can name two libraries."""
+    text = {p: _uses(p.split("/")[1], "L").replace("..\\L\\L.csproj", include) for p in USERS}
+    world, _ = _convert(tmp_path, text)
+    saved = tmp_path / "map.json"
+    args = ["--json", "inventory", "map-source", str(world.inventory), "--repo", str(world.repo)]
+    res = CliRunner().invoke(cli, [*args, "--out", str(saved)])
+    assert res.exit_code == 0, res.output
+    assert len(json.loads(saved.read_text(encoding="utf-8"))["shared_projects"]) == shared
 
 
 def test_a_library_is_followed_through_a_library(tmp_path: Path) -> None:
@@ -326,10 +372,11 @@ def test_a_reference_in_an_xml_comment_is_not_followed(tmp_path: Path) -> None:
     assert [e for e in ledger["entries"] if e["key"] == LIBRARY] == []
 
 
+@pytest.mark.parametrize("written", ["Contoso.Gone", "Contoso%2EGone", "Contoso&#46;Gone"])
 def test_a_referenced_project_outside_the_repository_is_a_manual_review_line(
-    tmp_path: Path,
+    tmp_path: Path, written: str
 ) -> None:
-    _, ledger = _convert(tmp_path, {PLUGINS: _uses("Contoso.Plugins", "Contoso.Gone")})
+    _, ledger = _convert(tmp_path, {PLUGINS: _uses("Contoso.Plugins", written)})
     (review,) = _entry(ledger, PLUGINS)["manual_review"]
     assert "src/Contoso.Gone/Contoso.Gone.csproj" in review["reason"]
     assert review["line"] is not None

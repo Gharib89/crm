@@ -15,6 +15,7 @@ import os
 import posixpath
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from crm.core.inventory_csproj import blank_comments, compile_inputs, item_path
@@ -27,66 +28,89 @@ _TOOLSET = re.compile(
 )
 """Imports MSBuild, Visual Studio or NuGet's restore supply: none compiles repository code."""
 _IMPLIED = ("directory.build.props", "directory.build.targets")
-"""What an SDK-style project imports by itself, the nearest at or above its folder."""
+"""What MSBuild 15 and later imports by itself, the nearest at or above the project's folder. One
+above ``--repo`` is not looked for."""
 _ADDS_FILES = re.compile(r"<(?:\w+:)?(?:Compile|Import)\b", re.IGNORECASE)
 
 
-def repository_files(repo: Path) -> dict[str, list[str]]:
-    """Every file under *repo*: lower-cased path to its spellings, none for a symbolic link.
+@dataclass(frozen=True)
+class RepositoryFiles:
+    """The files of a checkout. *paths* is each lower-cased path to its spellings, and *unread* the
+    lower-cased paths no walk goes into: symbolic links and folders that cannot be listed.
+    """
+
+    paths: Mapping[str, list[str]]
+    unread: tuple[str, ...]
+
+
+def repository_files(repo: Path) -> RepositoryFiles:
+    """Every file under *repo*.
 
     A project can compile a file from any folder, so build output and package folders are here
     too, unlike in the walk that finds the projects.
     """
-    files: dict[str, list[str]] = {}
-    for current, dirs, names in os.walk(repo):
+    paths: dict[str, list[str]] = {}
+    unread: list[str] = []
+
+    def skip(path: str) -> None:
+        unread.append(Path(path).relative_to(repo).as_posix().lower())
+
+    for current, dirs, names in os.walk(repo, onerror=lambda exc: skip(exc.filename)):
         dirs[:] = sorted(d for d in dirs if d != ".git")
-        for name in sorted([*dirs, *names]):
+        for folder in (os.path.join(current, d) for d in dirs):
+            if os.path.islink(folder):
+                skip(folder)
+        for name in sorted(names):
             path = Path(current) / name
-            rel = path.relative_to(repo).as_posix()
             if path.is_symlink():
-                files.setdefault(rel.lower(), [])
-            elif name in names:
-                files.setdefault(rel.lower(), []).append(rel)
-    return files
+                skip(str(path))
+            else:
+                rel = path.relative_to(repo).as_posix()
+                paths.setdefault(rel.lower(), []).append(rel)
+    return RepositoryFiles(paths, tuple(unread))
 
 
-def _resolve(spec: str, folder: str, files: Mapping[str, list[str]]) -> list[str] | None:
+def _wildcard(path: str) -> re.Pattern[str]:
+    return re.compile(
+        glob.translate(path.replace("[", "[[]"), recursive=True, include_hidden=True, seps="/")
+    )
+
+
+def _reaches(path: str, unread: str) -> bool:
+    """Whether the wildcard *path* can match *unread* or something below it."""
+    above = path.split("/")[: unread.count("/") + 1]
+    if "**" in above:
+        above = above[: above.index("**") + 1]
+    return _wildcard("/".join(above)).match(unread) is not None
+
+
+def _resolve(spec: str, folder: str, files: RepositoryFiles) -> list[str] | None:
     """The repository files an MSBuild path names from *folder*; None when that is not known.
 
-    A wildcard is not known when it starts outside the repository or a link lies on its way.
+    A wildcard is not known when it starts outside the repository or reaches what no walk reads.
     """
     path = item_path(spec, folder)
-    if path is None:
+    if path is None or path.lower() in files.unread:
         return None
     path = path.lower()
     if not re.search(r"[*?]", path):
-        return files.get(path) or None
-    start = posixpath.dirname(re.split(r"[*?]", path)[0] + "x")
-    if re.match(r"\.\./|/|[a-z]:", path) or any(
-        not spelled and (_under(link, start) or _under(start, link))
-        for link, spelled in files.items()
-    ):
+        return files.paths.get(path)
+    if re.match(r"\.\./|/|[a-z]:", path) or any(_reaches(path, u) for u in files.unread):
         return None
-    pattern = re.compile(
-        glob.translate(path.replace("[", "[[]"), recursive=True, include_hidden=True, seps="/")
-    )
-    return [p for lower, spelled in files.items() if pattern.match(lower) for p in spelled]
+    pattern = _wildcard(path)
+    return [p for lower, spelled in files.paths.items() if pattern.match(lower) for p in spelled]
 
 
-def _under(path: str, folder: str) -> bool:
-    return not folder or f"{path}/".startswith(f"{folder}/")
-
-
-def _implied(folder: str, files: Mapping[str, list[str]]) -> Iterable[str]:
+def _implied(folder: str, files: RepositoryFiles) -> Iterable[str]:
     """The path of each `_IMPLIED` file a project in *folder* gets."""
     above = [folder.lower()]
     while above[-1]:
         above.append(posixpath.dirname(above[-1]))
     for name in _IMPLIED:
-        paths = (posixpath.join(at, name) for at in above)
-        nearest = next((p for p in paths if p in files), None)
-        if nearest is not None:
-            yield files[nearest][0] if files[nearest] else nearest
+        for path in (posixpath.join(at, name) for at in above):
+            if path in files.paths or path in files.unread:
+                yield next(iter(files.paths.get(path, ())), path)
+                break
 
 
 def _text(path: Path) -> str | None:
@@ -106,7 +130,7 @@ def _text(path: Path) -> str | None:
 
 
 def namespace_use(
-    repo: Path, files: Mapping[str, list[str]], project: str, text: str, namespace: str
+    repo: Path, files: RepositoryFiles, project: str, text: str, namespace: str
 ) -> str | None:
     """Why the project at *project* (its *text* given) may need *namespace*, or None when no file
     it compiles names it. *files* is `repository_files` of *repo*.
@@ -117,7 +141,7 @@ def namespace_use(
     for spec in items:
         paths = _resolve(spec, folder, files)
         if paths is None:
-            unsettled.append(f"the compiled item {spec} does not resolve to files under --repo")
+            unsettled.append(f"the compiled item {spec} cannot be resolved under --repo")
             continue
         for path in paths:
             source = _text(repo / path)
@@ -127,7 +151,7 @@ def namespace_use(
             if named is None:
                 unsettled.append(f"the compiled file {path} cannot be read as C#")
     imported = [(s, _resolve(s, folder, files)) for s in imports if not _TOOLSET.match(s)]
-    imported += [(path, [path]) for path in _implied(folder, files)]
+    imported += [(path, files.paths.get(path.lower())) for path in _implied(folder, files)]
     for spec, paths in imported:
         texts = [_text(repo / path) for path in paths or ()]
         if not texts or any(t is None or _ADDS_FILES.search(blank_comments(t)) for t in texts):
