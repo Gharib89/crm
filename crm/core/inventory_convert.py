@@ -1793,7 +1793,9 @@ def _plan_project(
         else None
     )
     plan = plan_csproj(text, use)
-    decoded = unquote(html.unescape(text))
+    decoded = "\n".join(
+        " ".join(unquote(html.unescape(line)).splitlines()) for line in text.splitlines()
+    )
     review = [ManualReview(rel, r.line, CSPROJ_TRANSFORM, r.reason) for r in plan.review] + [
         ManualReview(
             rel,

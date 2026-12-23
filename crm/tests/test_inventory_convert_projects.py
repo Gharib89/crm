@@ -376,7 +376,10 @@ def test_a_reference_in_an_xml_comment_is_not_followed(tmp_path: Path) -> None:
 def test_a_referenced_project_outside_the_repository_is_a_manual_review_line(
     tmp_path: Path, written: str
 ) -> None:
-    _, ledger = _convert(tmp_path, {PLUGINS: _uses("Contoso.Plugins", written)})
+    event = "<PropertyGroup><PreBuildEvent>a%0D%0Ab&#10;c</PreBuildEvent></PropertyGroup>"
+    text = _uses("Contoso.Plugins", written).replace("<ItemGroup>", f"{event}<ItemGroup>", 1)
+    _, ledger = _convert(tmp_path, {PLUGINS: text})
     (review,) = _entry(ledger, PLUGINS)["manual_review"]
     assert "src/Contoso.Gone/Contoso.Gone.csproj" in review["reason"]
-    assert review["line"] is not None
+    lines = text.splitlines()
+    assert "<ProjectReference" in lines[review["line"] - 1]
