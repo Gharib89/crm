@@ -9,6 +9,39 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.131.2 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Convert warns once when the target inventory cannot support the OData v2 rewrite
+  ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+- **inventory**: List the tables of calls that build their URL in a variable, and sharpen the target
+  inventory docs ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+- **inventory**: Read only the chains an OData v2 URL flows into, and a long one without recursion
+  ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+### Documentation
+
+- **inventory**: Say how to extract a conversion target and read its warnings
+  ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+### Testing
+
+- **inventory**: Cover a long string chain that holds the OData v2 URL
+  ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+- **inventory**: Shorten the long-chain URL case
+  ([#1457](https://github.com/Gharib89/crm/pull/1457),
+  [`02618a2`](https://github.com/Gharib89/crm/commit/02618a2ef85522d916a5ca941f68a2583ed6c927))
+
+
 ## v1.131.1 (2026-12-23)
 
 ### Bug Fixes
