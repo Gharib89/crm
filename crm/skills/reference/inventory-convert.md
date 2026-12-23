@@ -149,7 +149,8 @@ check that it still builds against the library's new framework.
   reflection), and that `net462` is the supported floor while Microsoft advises 4.8.
 - `patched` entries with `manual-review` lines: a `Microsoft.Xrm.Client` reference in use, or
   whose use could not be ruled out (the reason names the file or the cause), an ILMerge
-  step, or a reference to a project outside `--repo`. Each stays as written.
+  step, or a reference to a project outside `--repo` or behind an MSBuild property. Each
+  stays as written.
 - A whole-file `manual-review` entry with no patch: the project is not a class library,
   is already SDK-style, or is unreadable.
 - The build stays outside convert. A Linux host with the .NET SDK is enough (a pilot

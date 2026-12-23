@@ -1,4 +1,4 @@
-"""Find where C# source creates or accesses a listed type (ADR 0034).
+"""Find where C# source uses a listed type, and whether it names a namespace (ADR 0034).
 
 `type_uses` is pure: source bytes in, the (line, column) of each use of a listed type out. A
 **use** is an object creation or a member access whose type resolves, through the file's own
@@ -7,6 +7,9 @@ full type name. A ``using`` alone, a comment and a string literal are not uses, 
 same simple name declared in the same file (a type, a variable, a parameter, a field or a
 property in scope) wins over an import. Only the syntax tree is read, so
 nothing is compiled and no type is looked up in another file.
+
+`names_namespace` asks the opposite question, whether a file can do without a namespace, so it
+counts any mention in code, a ``using`` alone included.
 
 Preprocessor conditions are not evaluated: code in every branch of an ``#if`` counts. The
 branches are split here and not by the grammar, because tree-sitter-c-sharp 0.25 leaves
@@ -114,6 +117,7 @@ _DIRECTIVE_OR_TEXT = re.compile(
 _PATTERN_PARTS = frozenset(
     ("argument_list", "argument", "tuple_expression", "identifier", "discard", "comment")
 )
+_NAMESPACES = frozenset(("namespace_declaration", "file_scoped_namespace_declaration"))
 _CONDITIONALS = frozenset(("preproc_if", "preproc_elif", "preproc_else"))
 _ERROR_ONLY = re.compile(rb"\s*#[^\S\r\n]*error\b[^\r\n]*\s*")
 
@@ -435,6 +439,24 @@ def _position(source: bytes, node: Node) -> tuple[int, int]:
     return node.start_point.row + 1, len(source[line_start:start].decode("utf-8")) + 1
 
 
+def _trees(source: bytes) -> list[Node] | None:
+    """The tree of each variant of *source*, or None when one has syntax errors."""
+    variants = _variants(source)
+    if variants is None:
+        return None
+    roots = [parse("c_sharp", variant) for variant in variants]
+    return None if any(error_count(root) for root in roots) else roots
+
+
+def _is_unread(node: Node) -> bool:
+    """Whether *node* is a syntax error `error_count` does not see.
+
+    An empty identifier is one: 0.25 reads ``*(Foo<T>*)(d)`` as a product with a name missing. So
+    is a conditional still in a tree: `_variants` missed it, and 0.25 parses only its first branch.
+    """
+    return node.type in _CONDITIONALS or (node.type == "identifier" and not node.text)
+
+
 def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[int, int]]] | None:
     """Each listed full type name *source* uses, with the 1-based (line, column) of every use.
 
@@ -445,16 +467,10 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
     System.IO.File``). A target-typed ``new(...)`` takes its type from the declaration it
     initializes. A name inside ``nameof(...)`` is not a use: ``nameof(File.Delete)`` never runs
     File. Returns None when the file, or any one branch of its conditionals, has syntax errors,
-    since a tree recovered from them proves nothing. An empty identifier is one: 0.25 reads
-    ``*(Foo<T>*)(d)`` as a product with a name missing, and `error_count` does not see it.
-    So is a conditional still in a tree: `_variants` missed it, and 0.25 parses only its first
-    branch.
+    since a tree recovered from them proves nothing.
     """
-    variants = _variants(source)
-    if variants is None:
-        return None
-    roots = [parse("c_sharp", variant) for variant in variants]
-    if any(error_count(root) for root in roots):
+    roots = _trees(source)
+    if roots is None:
         return None
     imports = _Imports(roots, listed)
     static_types = [s for s in imports.static if s in listed]
@@ -472,7 +488,7 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
     stack = roots[::-1]
     while stack:
         node = stack.pop()
-        if node.type in _CONDITIONALS or (node.type == "identifier" and not node.text):
+        if _is_unread(node):
             return None
         function = node.child_by_field_name("function")
         if (
@@ -523,69 +539,87 @@ def names_namespace(source: bytes, namespace: str) -> bool | None:
     """Whether the C# *source* (valid UTF-8) names *namespace* or one below it in code.
 
     A comment or a string literal does not count. A name is read as written, or completed by a
-    namespace the file is inside or by an alias of a parent namespace; what it could be instead (a
-    member of the same name) is not asked, so this can over-report and never under-reports
-    a name the file spells. Every branch of an ``#if`` counts. None when the file has syntax
-    errors.
+    namespace the file is inside or by an alias, itself read by the last name of its target. What
+    the name could be instead (a member or a namespace that ends alike) is not asked, so this can
+    over-report. It misses a name the file does not spell: one with a ``\\u`` escape, or one
+    completed by a ``global using`` alias of another file. Every branch of an ``#if`` counts.
+    None when the file has syntax errors.
     """
-    target = namespace.split(".")
+    target = tuple(namespace.split("."))
     if not all(part.encode() in source for part in target[1:]):
         return False
-    variants = _variants(source)
-    if variants is None:
+    roots = _trees(source)
+    if roots is None:
         return None
-    roots = [parse("c_sharp", variant) for variant in variants]
-    if any(error_count(root) for root in roots):
-        return None
-    chains: set[tuple[str, ...]] = set()
-    completed = {tuple(target)}
-    for root in roots:
-        chain: list[str] = []
-        joined = False
-        stack = [root]
-        while stack:
-            node = stack.pop()
-            if node.type in _CONDITIONALS:
-                return None
-            if node.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
-                inside = _enclosing(node)
-                completed |= {
-                    tuple(target[n:]) for n in range(1, len(target)) if inside[:n] == target[:n]
-                }
-            elif node.type == "using_directive":
-                alias = node.child_by_field_name("name")
-                parent = (_dotted(node.named_children[-1]) or "").split(".")
-                if alias is not None and parent == target[: len(parent)]:
-                    completed.add(((alias.text or b"").decode(), *target[len(parent) :]))
-            stack.extend(reversed(node.children))
-            if node.children or node.type == "comment":
-                continue
-            if node.type in (".", "::"):
-                joined = True
-                continue
-            if node.type == "identifier":
-                name = (node.text or b"").decode().removeprefix("@")
-                if not joined:
-                    chains.add(tuple(chain))
-                    chain = []
-                chain.append(name)
-            joined = False
-            if node.type != "identifier":
-                chains.add(tuple(chain))
-                chain = []
-        chains.add(tuple(chain))
+    nodes: list[Node] = []
+    stack = roots[::-1]
+    while stack:
+        node = stack.pop()
+        if _is_unread(node):
+            return None
+        nodes.append(node)
+        stack.extend(reversed(node.children))
+    chains = _chains(nodes)
+    starts = _shortened(nodes, target)
     width = len(target)
     return any(
-        list(chain[i : i + width]) == target for chain in chains for i in range(len(chain))
-    ) or any(chain[: len(rest)] == rest for chain in chains for rest in completed)
+        chain[i : i + width] == target for chain in chains for i in range(len(chain))
+    ) or any(chain[: len(start)] == start for chain in chains for start in starts)
 
 
-def _enclosing(node: Node) -> list[str]:
+def _name(node: Node) -> str:
+    """The name the identifier *node* spells, a verbatim ``@`` left out."""
+    return (node.text or b"").decode().removeprefix("@")
+
+
+def _chains(nodes: Collection[Node]) -> set[tuple[str, ...]]:
+    """Each run of names joined by ``.`` or ``::`` in *nodes*, a tree in source order."""
+    chains: set[tuple[str, ...]] = set()
+    chain: list[str] = []
+    joined = False
+    for node in nodes:
+        if node.children or node.type == "comment":
+            continue
+        if node.type in (".", "::"):
+            joined = True
+            continue
+        if not (joined and node.type == "identifier"):
+            chains.add(tuple(chain))
+            chain = []
+        if node.type == "identifier":
+            chain.append(_name(node))
+        joined = False
+    chains.add(tuple(chain))
+    return chains
+
+
+def _shortened(nodes: Collection[Node], target: tuple[str, ...]) -> set[tuple[str, ...]]:
+    """The shorter names the namespaces and aliases declared in *nodes* let *target* go by."""
+    found: set[tuple[str, ...]] = set()
+    aliases: list[tuple[str, str]] = []
+    for node in nodes:
+        if node.type in _NAMESPACES:
+            inside = _enclosing(node)
+            found |= {target[n:] for n in range(1, len(target)) if inside[:n] == target[:n]}
+        elif node.type == "using_directive" and node.child_by_field_name("name") is not None:
+            names = _identifiers(node)
+            aliases.append((_name(names[0]), _name(names[-1])))
+    covers = {(part, n) for n, part in enumerate(target[:-1], 1)}
+    grown = True
+    while grown:
+        new = {(alias, n) for alias, last in aliases for name, n in covers if name == last}
+        grown = not new <= covers
+        covers |= new
+    names_of_aliases = {alias for alias, _ in aliases}
+    return found | {(name, *target[n:]) for name, n in covers if name in names_of_aliases}
+
+
+def _enclosing(node: Node) -> tuple[str, ...]:
     """The full name of the namespace the declaration *node* opens, in parts."""
     parts: list[str] = []
     at: Node | None = node
     while at is not None:
-        if at.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
-            parts = (_dotted(at.child_by_field_name("name")) or "").split(".") + parts
+        if at.type in _NAMESPACES:
+            parts = [_name(n) for n in _identifiers(at.child_by_field_name("name"))] + parts
         at = at.parent
-    return parts
+    return tuple(parts)

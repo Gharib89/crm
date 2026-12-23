@@ -10,6 +10,7 @@ builds, runs or writes anything in the repository, and touches no org.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -29,7 +30,7 @@ from crm.core.inventory import (
     read_inventory,
     text_form,
 )
-from crm.core.inventory_csproj import blank_comments
+from crm.core.inventory_csproj import blank_comments, item_path
 from crm.core.inventory_extract import WEB_RESOURCE_EXT
 
 SCHEMA_VERSION = 1
@@ -69,7 +70,7 @@ _FORM_LIBRARY = re.compile(
 )
 _HTML_REF = re.compile(r"\b(src|href)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _ASSEMBLY_NAME = re.compile(r"<AssemblyName>\s*([^<\s]+)\s*</AssemblyName>", re.IGNORECASE)
-_PROJECT_REF = re.compile(r"<ProjectReference\b[^>]*?\bInclude\s*=\s*\"([^\"]+)\"", re.IGNORECASE)
+_PROJECT_REF = re.compile(r"<ProjectReference\b[^>]*?\bInclude\s*=\s*([\"'])(.+?)\1", re.IGNORECASE)
 _PACKAGE_REF = re.compile(
     r"<PackageReference\b([^>]*?)(?:/>|>(.*?)</PackageReference>)", re.IGNORECASE | re.DOTALL
 )
@@ -495,8 +496,10 @@ def _project(root: Path, rel: str) -> _Project:
     folder = posixpath.dirname(rel)
     references = sorted(
         {
-            posixpath.normpath(posixpath.join(folder, ref.replace("\\", "/")))
-            for ref in _PROJECT_REF.findall(blank_comments(text))
+            item_path(ref, folder) or ref.strip().replace("\\", "/")
+            for _, include in _PROJECT_REF.findall(blank_comments(text))
+            for ref in html.unescape(include).split(";")
+            if ref.strip()
         }
     )
     packages: set[tuple[str, str | None]] = set()
@@ -628,7 +631,8 @@ def _projects(root: Path, paths: Iterable[str]) -> dict[str, _Project]:
 
 def repository_references(repo: Path) -> dict[str, tuple[str, ...]]:
     """Each C# project under *repo*, plug-in or not, to the projects it references: an empty tuple
-    for none, and a path that is no key for one that is not a C# project of the checkout.
+    for none, and a path that is no key for one that is not a C# project of the checkout. A path
+    an MSBuild property is in stays as written.
     """
     return {rel: p.references for rel, p in _projects(repo, _walk(repo)).items()}
 

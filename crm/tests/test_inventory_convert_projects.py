@@ -88,6 +88,7 @@ def test_an_unused_xrm_client_reference_is_removed_and_the_ledger_says_why(tmp_p
         '/* Microsoft.Xrm.Client.X */ class A { string s = "Microsoft.Xrm.Client.Y"; }\n',
         "using Microsoft.Xrm.Sdk.Client;\nclass A { OrganizationServiceContext c; }\n",
         "using Entity = Microsoft.Xrm.Sdk.Entity;\nclass A { object Client; }\n",
+        "using X = Microsoft.Xrm;\nclass A { X.Sdk.Entity e; object Client; }\n",
         "using Microsoft.Xrm.ClientExtras;\nclass A { }\n",
     ],
 )
@@ -104,6 +105,12 @@ def test_text_that_does_not_name_the_namespace_is_not_a_use(tmp_path: Path, sour
         "class A { object c = new Microsoft . Xrm\n . /* x */ Client.CrmConnection(); }\n",
         "using X = Microsoft.Xrm;\nclass A { X.Client.CrmConnection c; }\n",
         "using M = Microsoft;\nclass A { M.Xrm.Client.CrmConnection c; }\n",
+        "using X = Microsoft.Xrm /* c */;\nclass A { X.Client.CrmConnection c; }\n",
+        "using @X = Microsoft.Xrm;\nclass A { X.Client.CrmConnection c; }\n",
+        "using A = Microsoft;\nnamespace N { using B = A.Xrm; class C { B.Client.D c; } }\n",
+        "using A = Microsoft.Xrm;\nnamespace N { using B = A; class C { B.Client.D c; } }\n",
+        "namespace Microsoft.Contoso { using B = Xrm; class C { B.Client.D c; } }\n",
+        "namespace @Microsoft.Contoso { class C { Xrm.Client.CrmConnection c; } }\n",
         "namespace Microsoft.Xrm.Contoso { class A { Client.CrmConnection c; } }\n",
         "namespace Microsoft { namespace Contoso { class A { Xrm.Client.CrmConnection c; } } }\n",
         "#if DEBUG\nclass A { }\n#else\nusing Microsoft.Xrm.Client;\n#endif\n",
@@ -148,9 +155,12 @@ def test_a_use_in_a_file_the_project_does_not_compile_is_not_a_use(tmp_path: Pat
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        (_client('<Compile Include="Missing.g.cs" />'), "Missing.g.cs is not under --repo"),
+        (_client('<Compile Include="Missing.g.cs" />'), "Missing.g.cs does not resolve"),
         (_client('<Compile Include="$(Generated)\\A.cs" />'), "$(Generated)\\A.cs"),
         (_client('<Compile Include="@(Made)" />'), "@(Made)"),
+        (_client('<Compile Include="..\\..\\..\\Out\\*.cs" />'), "..\\..\\..\\Out\\*.cs"),
+        (_client('<Compile Include="C:\\gen\\*.cs" />'), "C:\\gen\\*.cs"),
+        (_client('<Compile Include="\\gen\\*.cs" />'), "\\gen\\*.cs"),
         (
             _client().replace(END, '\n<Import Project="..\\Shared.projitems" />' + END),
             "..\\Shared.projitems",
@@ -168,7 +178,11 @@ def test_a_use_in_a_file_the_project_does_not_compile_is_not_a_use(tmp_path: Pat
             "elsewhere in the project",
         ),
     ],
-    ids=["missing", "property", "item-list", "shared-items", "unknown-import", "build-event"],
+    ids=[
+        *("missing", "property", "item-list", "outside-wildcard", "drive-wildcard"),
+        "rooted-wildcard",
+        *("shared-items", "unknown-import", "build-event"),
+    ],
 )
 def test_a_project_whose_compiled_files_cannot_be_settled_keeps_the_reference(
     tmp_path: Path, text: str, want: str
@@ -176,6 +190,26 @@ def test_a_project_whose_compiled_files_cannot_be_settled_keeps_the_reference(
     items = '<Project><ItemGroup><Compile Include="a.cs" /></ItemGroup></Project>'
     reason = _kept(*_convert(tmp_path, {CLIENT: text, "src/Shared.projitems": items}))
     assert want in reason
+
+
+def test_a_wildcard_that_may_cross_a_link_keeps_the_reference(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "A.cs").write_text("using Microsoft.Xrm.Client;\n", encoding="utf-8")
+    linked = tmp_path / "repo" / "src" / "Linked"
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(shared)
+    files = {CLIENT: _client('<Compile Include="..\\Linked\\**\\*.cs" />')}
+    assert "Linked\\**\\*.cs" in _kept(*_convert(tmp_path, files))
+
+
+@pytest.mark.parametrize("name", ["Directory.Build.props", "directory.build.targets"])
+def test_a_build_file_msbuild_imports_by_itself_is_read(tmp_path: Path, name: str) -> None:
+    adds = '<Project><ItemGroup><Compile Include="a.cs" /></ItemGroup></Project>'
+    reason = _kept(*_convert(tmp_path / "adds", {f"src/{name}": adds}))
+    assert f"src/{name} may add" in reason
+    nearest = {f"src/{name}": "<Project />", name: adds}
+    _assert_dropped(*_convert(tmp_path / "nearest", nearest))
 
 
 def test_a_compiled_file_with_syntax_errors_keeps_the_reference(tmp_path: Path) -> None:
@@ -235,6 +269,34 @@ def test_a_library_two_plugin_projects_reference_is_planned_once(tmp_path: Path)
     )
     rows = json.loads(res.output)["data"]["rows"]
     assert {(r["path"], r["status"]) for r in rows} >= {(LIBRARY, "not_applied")}
+
+
+@pytest.mark.parametrize(
+    ("include", "library"),
+    [
+        ('"..\\My%20Lib\\L.csproj"', "src/My Lib/L.csproj"),
+        ('"..\\R&amp;D\\L.csproj"', "src/R&D/L.csproj"),
+        ('"$(MSBuildProjectDirectory)\\..\\L\\L.csproj"', "src/L/L.csproj"),
+        ("'..\\L\\L.csproj'", "src/L/L.csproj"),
+        ('"..\\L\\L.csproj;..\\Contoso.Client\\Contoso.Client.csproj"', "src/L/L.csproj"),
+    ],
+)
+def test_a_library_is_found_however_its_path_is_written(
+    tmp_path: Path, include: str, library: str
+) -> None:
+    text = _uses("Contoso.Plugins", "X").replace('"..\\X\\X.csproj"', include)
+    _, ledger = _convert(tmp_path, {PLUGINS: text, library: _project("L")})
+    assert _entry(ledger, library)["used_by"] == [PLUGINS]
+    assert _entry(ledger, PLUGINS)["manual_review"] == []
+
+
+def test_a_reference_with_an_unresolved_property_says_so(tmp_path: Path) -> None:
+    path = "$(SolutionDir)src\\L\\L.csproj"
+    text = _uses("Contoso.Plugins", "X").replace("..\\X\\X.csproj", path)
+    _, ledger = _convert(tmp_path, {PLUGINS: text, "src/L/L.csproj": _project("L")})
+    (review,) = _entry(ledger, PLUGINS)["manual_review"]
+    assert "$(SolutionDir)src/L/L.csproj" in review["reason"]
+    assert "MSBuild property" in review["reason"] and "not a C# project" not in review["reason"]
 
 
 def test_a_library_is_followed_through_a_library(tmp_path: Path) -> None:

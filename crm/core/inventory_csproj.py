@@ -15,9 +15,11 @@ The build itself stays outside convert's gate.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
+from urllib.parse import unquote
 from xml.etree.ElementTree import Element, ParseError, indent, tostring
 
 from crm.utils.safe_xml import fromstring
@@ -54,6 +56,9 @@ _SDK_IMPORT = re.compile(r"Microsoft\.(Common\.props|CSharp\.targets)", re.IGNOR
 _VERSION = re.compile(r"v(\d+(?:\.\d+)*)", re.IGNORECASE)
 _REFERENCE = re.compile(
     r"<(?:\w+:)?Reference\b[^>]*?\bInclude\s*=\s*([\"'])\s*([^,\"']*)", re.IGNORECASE
+)
+_PROJECT_FOLDER = re.compile(
+    r"\$\((?:MSBuildProjectDirectory|MSBuildThisFileDirectory|ProjectDir)\)[\\/]*", re.IGNORECASE
 )
 
 
@@ -217,6 +222,17 @@ def detect_csproj(text: str) -> Detection:
     names = tuple(_include(ref) for _, ref in _references(root, SDK_ASSEMBLIES))
     below = _below_floor(declared)
     return Detection(None, declared, below, names, _sites(text, below))
+
+
+def item_path(spec: str, folder: str) -> str | None:
+    """The path an MSBuild item *spec* names from the project folder *folder*, both relative to the
+    repository: a leading ``../`` leaves it. None when a property or an item list is in the way.
+    """
+    spec = unquote(_PROJECT_FOLDER.sub("", spec.strip())).replace("\\", "/")
+    if re.search(r"[$@%]\(", spec):
+        return None
+    rooted = re.match(r"/|[A-Za-z]:", spec)
+    return posixpath.normpath(spec if rooted else f"{folder or '.'}/{spec}")
 
 
 def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:

@@ -1755,18 +1755,19 @@ def _retargets(
         for row in rows:
             row.used_by = tuple(sorted(p for p, refs in references.items() if rel in refs))
         outside = [ref for ref in references.get(rel, ()) if ref not in references]
-        entries.extend(_project_entries(rows, out, repo, rel, files, outside))
+        _plan_project(rows, out, repo, rel, files, outside)
+        entries.extend(rows)
     return entries
 
 
-def _project_entries(
+def _plan_project(
     entries: list[Entry],
     out: Path,
     repo: Path,
     rel: str,
     files: Mapping[str, list[str]],
     outside: Iterable[str],
-) -> list[Entry]:
+) -> None:
     """Fill *entries*, one per work package, from the plan of the project *rel*. *files* is the
     repository's `repository_files` and *outside* the references that are none of its projects.
     """
@@ -1778,7 +1779,7 @@ def _project_entries(
         reason = f"project unreadable: {getattr(exc, 'strerror', None) or exc}"
         for entry in entries:
             entry.manual_review = [ManualReview(rel, None, CSPROJ_TRANSFORM, reason)]
-        return entries
+        return
     use = (
         namespace_use(repo, files, rel, text, XRM_CLIENT)
         if XRM_CLIENT.lower() in text.lower()
@@ -1790,15 +1791,20 @@ def _project_entries(
             rel,
             line_of(text, ref.rsplit("/", 1)[-1]),
             CSPROJ_TRANSFORM,
-            f"references the project {ref}, which is not a C# project under --repo: it is not"
-            " retargeted",
+            f"references the project {ref}, "
+            + (
+                "whose path holds an MSBuild property only a build resolves"
+                if "$(" in ref
+                else "which is not a C# project under --repo"
+            )
+            + ": it is not retargeted",
         )
         for ref in outside
     ]
     if plan.patched is None:
         for entry in entries:
             entry.manual_review = list(review)
-        return entries
+        return
     patched = plan.patched.encode("utf-8")
     for entry in entries:
         entry.manual_review = list(review)
@@ -1807,7 +1813,6 @@ def _project_entries(
         entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(patched)
         entry.repo_path = rel
         entry.files = _write_project(out, entry.package, rel, source, patched, text_form(raw))
-    return entries
 
 
 def _write_project(
