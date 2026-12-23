@@ -22,7 +22,7 @@ from crm.core.inventory import (
     _SHA256,  # pyright: ignore[reportPrivateUsage]
     InventoryError,
 )
-from crm.core.inventory_packages import read_packages
+from crm.core.inventory_packages import PackagesOutput, read_packages
 
 SCHEMA_VERSION = 1
 """The format version of the results file and of the report."""
@@ -193,16 +193,26 @@ def parse_results(data: object) -> Results:
     return Results(sha, tuple(_result(v, f"results[{i}]") for i, v in enumerate(items)))
 
 
-def read_results(path: Path) -> Results:
-    """Read and check a verification results file.
+def read_results(path: Path, packages: PackagesOutput) -> tuple[dict[str, Any], Results]:
+    """Read and check a results file recorded against *packages*, as decoded and as parsed.
 
     Malformed UTF-8 or JSON (a ValueError) is an InventoryError, like an unreadable file.
+
+    Raises:
+        InventoryError: the file is unreadable or malformed, or was recorded against another
+            packages output.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise InventoryError(f"cannot read {path}: {exc}") from exc
-    return parse_results(data)
+    results = parse_results(data)
+    if results.packages_sha256 != packages.sha256:
+        raise InventoryError(
+            "the results file was recorded against another packages output"
+            " (its packages_sha256 differs); record the results against this one"
+        )
+    return data, results
 
 
 @dataclass(frozen=True)
@@ -377,12 +387,7 @@ def verify(packages_dir: Path, results_file: Path, out: Path | None = None) -> V
             against another packages output, or *out* would overwrite an input.
     """
     packages = read_packages(packages_dir)
-    recorded = read_results(results_file)
-    if recorded.packages_sha256 != packages.sha256:
-        raise InventoryError(
-            "the results file was recorded against another packages output"
-            " (its packages_sha256 differs); record the results against this one"
-        )
+    _, recorded = read_results(results_file, packages)
     if out is not None:
         base = results_file.parent
         inputs = [results_file, *packages_dir.iterdir()]

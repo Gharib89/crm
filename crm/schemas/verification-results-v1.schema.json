@@ -57,6 +57,10 @@
         "negative_control": {
           "description": "True when the result records a deliberately introduced regression, so its expected outcome is fail.",
           "type": "boolean"
+        },
+        "touched_by_patch": {
+          "description": "Whether a patch of the `crm inventory convert` output given to `crm inventory results init` changes what this requirement checks; absent when none was given. A hint for what to test first: `crm inventory verify` ignores it.",
+          "type": "boolean"
         }
       }
     }

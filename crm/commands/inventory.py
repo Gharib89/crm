@@ -32,9 +32,10 @@ from crm.core.inventory_packages import (
     write_packages,
 )
 from crm.core.inventory_readiness import readiness
+from crm.core.inventory_results import init_results, record_result
 from crm.core.inventory_source_map import STATUSES, dump_source_map, map_source, read_source_map
 from crm.core.inventory_usage_filter import SORTS, filter_findings
-from crm.core.inventory_verify import dump_report, verify
+from crm.core.inventory_verify import OUTCOMES, dump_report, verify
 from crm.core.usage import JOB_TIME_CAP
 from crm.core.webapi_inventory import WebApiSource
 from crm.utils.d365_backend import PLATFORM_CRM2011
@@ -615,6 +616,167 @@ def inventory_verify_cmd(
         meta["out"] = str(out_file)
     headers = ["package", "verdict", "passed"]
     ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta)
+
+
+@inventory_group.group("results")
+def inventory_results_group():
+    """Start a verification results file and record outcomes in it."""
+
+
+@inventory_results_group.command("init")
+@click.argument("packages", type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--out",
+    "out_file",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The results file to start; refused when it exists.",
+)
+@click.option(
+    "--convert",
+    "convert_out",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The folder `crm inventory convert --out` wrote for the same inventory: marks each"
+    " requirement as touched or untouched by a patch.",
+)
+@pass_ctx
+def inventory_results_init_cmd(
+    ctx: CLIContext, packages: Path, out_file: Path, convert_out: Path | None
+):
+    """Start the verification results file of PACKAGES, every requirement not tested: offline.
+
+    Reads the folder `crm inventory packages --out` wrote and writes --out, one row per
+    verification requirement, for `crm inventory results record` to fill and `crm inventory
+    verify` to judge. With --convert each row gets `touched_by_patch`: true when a patched
+    component is the requirement's member or one it depends on in the packages' graph (for an
+    effective ribbon also its entity's or the application's ribbon diff), else false. It says
+    what to test first and is no result: an untouched requirement is still not tested, and
+    `verify` ignores the mark. An --out that exists or is inside PACKAGES or the convert folder,
+    an unreadable input or a convert output of another inventory exits 1. Returns the
+    packages_sha256, the package and requirement counts and, with --convert, the touched and
+    untouched counts.
+    """
+    try:
+        data = {"out": str(out_file), **init_results(packages, out_file, convert_out)}
+    except (InventoryError, OSError) as exc:
+        ctx.emit(False, error=str(exc))
+        return
+    if ctx.json_mode:
+        ctx.emit(True, data=data)
+        return
+    ctx.emit(True, meta={k: str(v) for k, v in data.items() if v is not None})
+
+
+@inventory_results_group.command("record")
+@click.argument("packages", type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--results",
+    "results_file",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The verification results file to record in, started by `crm inventory results init`.",
+)
+@click.option("--requirement", required=True, help="The verification requirement id (req-...).")
+@click.option("--outcome", required=True, type=click.Choice(OUTCOMES), help="What the check gave.")
+@click.option(
+    "--evidence",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="An artifact the check produced, copied beside the results file; repeatable. A pass"
+    " needs one.",
+)
+@click.option("--expected", help="The assertion the check expected.")
+@click.option("--actual", help="What the check observed.")
+@click.option(
+    "--error", "errors", multiple=True, help="An error message or trace reference; repeatable."
+)
+@click.option(
+    "--deployed",
+    multiple=True,
+    nargs=2,
+    metavar="COMPONENT SHA256",
+    help="A deployed artifact the check ran against: its component id and content hash;"
+    " repeatable.",
+)
+@click.option(
+    "--environment",
+    nargs=2,
+    metavar="PROFILE ORG",
+    help="Where the check ran: the crm profile name and the org.",
+)
+@click.option(
+    "--open-decision",
+    "open_decisions",
+    multiple=True,
+    help="A manual decision still open; repeatable.",
+)
+@click.option(
+    "--negative-control",
+    is_flag=True,
+    help="Record a deliberate regression, whose check must fail, beside the requirement's check.",
+)
+@pass_ctx
+def inventory_results_record_cmd(
+    ctx: CLIContext,
+    packages: Path,
+    results_file: Path,
+    requirement: str,
+    outcome: str,
+    evidence: tuple[Path, ...],
+    expected: str | None,
+    actual: str | None,
+    errors: tuple[str, ...],
+    deployed: tuple[tuple[str, str], ...],
+    environment: tuple[str, str] | None,
+    open_decisions: tuple[str, ...],
+    negative_control: bool,
+):
+    """Record one requirement's outcome and evidence in a results file of PACKAGES: offline.
+
+    Runs no check and judges nothing: `crm inventory verify` does. Each --evidence file is
+    copied into `evidence/` beside the results file, its name led by the start of its SHA-256 so
+    no copy replaces a different one, and the row stores its path and hash. The new row replaces
+    every earlier row of the requirement, and `replaced` lists their outcomes (the not_tested row
+    `init` wrote included); their evidence files stay on disk. With --negative-control it replaces
+    only the requirement's earlier controls, and without it only its checks. A pass with no
+    evidence, a requirement id PACKAGES lacks, or a results file that is malformed or recorded
+    against another packages output exits 1 and changes nothing. Returns the row, with the
+    requirement's kind and member.
+    """
+    details = {
+        "expected": expected,
+        "actual": actual,
+        "errors": list(errors),
+        "deployed": [{"component": c, "sha256": sha} for c, sha in deployed],
+        "environment": dict(zip(("profile", "org"), environment, strict=True))
+        if environment
+        else None,
+        "open_decisions": list(open_decisions),
+    }
+    try:
+        data = record_result(
+            packages,
+            results_file,
+            requirement,
+            outcome,
+            evidence,
+            {k: v for k, v in details.items() if v not in (None, [])},
+            negative_control=negative_control,
+        )
+    except (InventoryError, OSError) as exc:
+        ctx.emit(False, error=str(exc))
+        return
+    if ctx.json_mode:
+        ctx.emit(True, data=data)
+        return
+    meta = {k: data[k] for k in ("package", "requirement", "kind", "member", "outcome")}
+    if negative_control:
+        meta["negative control"] = "yes"
+    if evidence:
+        meta["evidence"] = ", ".join(e["path"] for e in data["evidence"])
+    if data["replaced"]:
+        meta["replaced"] = f"earlier result: {', '.join(data['replaced'])}"
+    ctx.emit(True, meta=meta)
 
 
 @inventory_group.command("convert")
