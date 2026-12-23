@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from crm.core.code_parse import parse
+from crm.core.code_text import SCRIPT
 from crm.core.inventory import (
     MANIFEST_NAME,
     InventoryError,
     normalize_text,
     read_inventory,
     require_new_folder,
+    require_outside,
 )
 from crm.core.inventory_applied import ledger_file, read_ledger
 from crm.core.inventory_behavior_harness import HARNESS
@@ -50,8 +52,7 @@ NOTE = (
     "equal proves no change in behaviour for the inputs that were tried, not that a conversion"
     " is complete: a leftover Xrm.Page site reads equal. `crm inventory assess` finds those."
 )
-_SCRIPT = 3
-"""The ``web_resource_type`` of a script."""
+_SIDES = ("original", "edited")
 _V2 = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
 
 
@@ -63,6 +64,15 @@ class Pair:
     original: bytes
     edited: bytes
     not_covered: str | None = None
+
+
+def _effect_text(effect: object) -> str:
+    """One side of a first difference on one line: a recorded effect, a word, or nothing."""
+    if isinstance(effect, dict):
+        found = cast(dict[str, Any], effect)
+        args = json.dumps(found["args"], ensure_ascii=False)
+        return f"{found['kind']} {found['what']} {args}"
+    return str(effect) if effect is not None else "no further effect"
 
 
 @dataclass(frozen=True)
@@ -91,6 +101,32 @@ class BehaviorReport:
         if self.counts["equal"] + self.counts["different"] == 0:
             return "no function had an effect to compare: this run proves nothing"
         return None
+
+    def table(self) -> tuple[list[list[str]], dict[str, str]]:
+        """Return one terminal row per function, and each first difference by its function."""
+        rows: list[list[str]] = []
+        differences: dict[str, str] = {}
+        for script in self.scripts:
+            name = cast(str, script["name"])
+            if sum(s["name"] == name for s in self.scripts) > 1:
+                name += f" ({script['edited_sha256'][:8]})"
+            shares = cast(dict[str, float | None], script["share_run"] or {})
+            share = shares.get("original")
+            ran = "" if share is None else f"{share:.0%}"
+            if not script["functions"]:
+                rows.append([script["status"], name, "", ran, script.get("reason") or ""])
+            for f in script["functions"]:
+                notes = [f.get("reason") or f.get("stopped") or ""]
+                if diff := f.get("first_difference"):
+                    sides = (f"{side}: {_effect_text(diff[side])}" for side in _SIDES)
+                    differences[f"{name} {f['name']}"] = "; ".join(sides)
+                    notes = ["see the first difference below"]
+                if stubbed := f.get("stubbed"):
+                    notes.append("stubbed: " + ", ".join(stubbed))
+                rows.append([f["state"], name, f["name"], ran, "; ".join(filter(None, notes))])
+            for added in script["only_in_edited"]:
+                rows.append(["only_in_edited", name, added, ran, "nothing to compare it with"])
+        return rows, differences
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -178,7 +214,7 @@ def read_convert_pairs(inventory: Path, convert_out: Path) -> list[Pair]:
         ):
             if _hex(text) != entry.get(name):
                 raise InventoryError(f"{path} does not match the {name} the ledger records")
-        page = record.fields.get("web_resource_type") != _SCRIPT
+        page = record.fields.get("web_resource_type") != SCRIPT
         why = "an HTML page, not a script" if page else _odata_edit(original, edited)
         name = str(record.fields.get("name") or record.key)
         pairs.setdefault((record.key, _hex(edited)), Pair(name, original, edited, why))
@@ -254,10 +290,8 @@ def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) 
         InventoryError: *out* is not empty or is inside a source, there is no pair, or the
             harness failed.
     """
-    target = out.resolve()
-    for source in (s.resolve() for s in sources):
-        if target == source or source in target.parents:
-            raise InventoryError(f"--out {out} is inside {source}; name a folder outside it")
+    for source in sources:
+        require_outside(out, source)
     require_new_folder(out)
     if not pairs:
         raise InventoryError("the convert output patches no web resource: nothing to compare")

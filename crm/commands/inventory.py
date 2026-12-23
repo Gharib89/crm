@@ -3,7 +3,6 @@
 # pyright: basic
 from __future__ import annotations
 
-import json
 import sys
 import time
 from collections.abc import Callable
@@ -1086,11 +1085,13 @@ def inventory_compare_behavior_cmd(
     is loaded with a recording stand-in for `Xrm`, the form, `XMLHttpRequest` and the page;
     no org is touched. Every function reachable from the page's global scope is called with
     the same inputs in both versions, and its field writes, saves, dialogs, requests, other
-    recorded calls and return value are compared in order. A function reads `equal` (at least
-    one recorded effect, all the same), `different` (with its first differing effect) or
-    `not_exercised` (no effect, with the reason). `equal` proves no change in behaviour for
-    the inputs that were tried, not that a conversion is complete: a leftover `Xrm.Page` site
-    reads `equal`. A script with an OData edit is `not_covered` yet.
+    recorded calls, changes to the script's globals and return value are compared in order. A
+    function reads `equal` (at least one recorded effect, all the same), `different` (with its
+    first differing effect) or `not_exercised` (no effect, with the reason); `stopped` says
+    where a call threw or did not end, since nothing after that point was compared. `equal`
+    proves no change in behaviour for the inputs that were tried, not that a conversion is
+    complete: a leftover `Xrm.Page` site reads `equal`. A script with an OData edit is
+    `not_covered` yet.
 
     --out gets `harness.js`, `cases.json`, the scripts, `behavior.json` and one evidence file
     per script, returned as `evidence` (path relative to --out, and sha256) in the form a
@@ -1122,19 +1123,7 @@ def inventory_compare_behavior_cmd(
             error=None if report.ok else "a function reads different",
         )
         return
-    rows, differences = [], {}
-    for script in report.scripts:
-        share = (script["share_run"] or {}).get("original")
-        ran = "" if share is None else f"{share:.0%}"
-        if not script["functions"]:
-            rows.append([script["status"], script["name"], "", ran, script.get("reason", "")])
-        for f in script["functions"]:
-            detail = f.get("reason") or f.get("stopped") or ""
-            if diff := f.get("first_difference"):
-                sides = (f"{side}: {_effect_text(diff[side])}" for side in ("original", "edited"))
-                detail = "see the first difference below"
-                differences[f"{script['name']} {f['name']}"] = "; ".join(sides)
-            rows.append([f["state"], script["name"], f["name"], ran, detail])
+    rows, differences = report.table()
     meta = {
         **differences,
         "counts": ", ".join(f"{state} {n}" for state, n in report.counts.items()),
@@ -1146,11 +1135,3 @@ def inventory_compare_behavior_cmd(
     ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta)
     if not report.ok:
         raise click.exceptions.Exit(FAILURE_EXIT_CODE)
-
-
-def _effect_text(effect: object) -> str:
-    """One side of a first difference on one line: a recorded effect, a word, or nothing."""
-    if isinstance(effect, dict):
-        args = json.dumps(effect["args"], ensure_ascii=False)
-        return f"{effect['kind']} {effect['what']} {args}"
-    return str(effect) if effect is not None else "no further effect"

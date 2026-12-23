@@ -188,6 +188,130 @@ def test_the_rewrites_convert_makes_read_equal(tmp_path, original, edited):
     assert _functions(res)["f"]["state"] == "equal"
 
 
+def _f(body: str) -> str:
+    return "function f() { " + body + " }"
+
+
+FETCH = 'Xrm.WebApi.retrieveRecord("account", "1").then(function (r) { alert(1); });'
+VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (_f('window.returnValue = "ok"; close();'), _f('window.returnValue = "no"; close();')),
+        ("var S = {}; " + _f("S.on = 1; alert(1);"), "var S = {}; " + _f("S.on = 2; alert(1);")),
+        ("var S = {}; " + _f("S.on = 1; alert(1);"), "var S = {}; " + _f("alert(1);")),
+        (
+            _f('for (var i = 0; i < 1000; i++) alert(i); alert("a");'),
+            _f('for (var i = 0; i < 1000; i++) alert(i); alert("b");'),
+        ),
+        (
+            _f(
+                VALUE + "if (v.trim) alert(1); else if (v.length === 1) while (1) {} else alert(2);"
+            ),
+            _f(
+                VALUE + "if (v.trim) alert(1); else if (v.length === 1) while (1) {} else alert(3);"
+            ),
+        ),
+        ("function T() {} T.prototype.go = function () { alert(1); };",) * 2,
+        ("class T { go() { alert(1); } }",) * 2,
+        ("class T { static go() { alert(1); } }",) * 2,
+        ("var A = { B: { C: { D: { E: { go: function () { alert(1); } } } } } };",) * 2,
+        ("function close() { alert(1); }",) * 2,
+        ("function f(a, b) { alert(a); }", "function f(b, a) { alert(a); }"),
+        (_f(VALUE + "alert(0);"), _f(VALUE + "alert(0); if (v === 5) Xrm.Page.data.save();")),
+        (_f("return new Set([1]);"),) * 2,
+        (_f('Common.go(Xrm.Page.getControl("1").getGrid());'),) * 2,
+        (_f("Common.go(Xrm.Page.data.entity.attributes);"), _f("Common.go(Xrm.Page.ui.controls);")),
+        (_f('location.search = "?1";'),) * 2,
+        (_f('alert(+document.getElementById("1").value);'),) * 2,
+        (
+            _f('var r = new XMLHttpRequest(); r.open("GET", "/a"); r.timeout = 1; r.send();'),
+            _f('var r = new XMLHttpRequest(); r.open("GET", "/a"); r.timeout = 2; r.send();'),
+        ),
+        (
+            "function a() {} function b() {} "
+            + _f('Xrm.Page.getAttribute("x").removeOnChange(a);'),
+            "function a() {} function b() {} "
+            + _f('Xrm.Page.getAttribute("x").removeOnChange(b);'),
+        ),
+        (_f(FETCH), _f(FETCH.replace("alert(1);", "alert(1); gone.x();"))),
+        (_f(FETCH), _f(FETCH.replace("alert(1)", "alert(2)"))),
+    ],
+    ids=[
+        *("dialog-result", "state", "state-dropped", "past-the-cap", "after-a-hang"),
+        *("prototype", "class", "static", "deep-namespace", "window-name", "swapped-parameters"),
+        *("literal-of-the-edit", "set", "grid", "collections", "location", "element-number"),
+        *("request-settings", "removed-handler", "callback-throws", "no-rejection-handler"),
+    ],
+)
+def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
+    edited = edited if edited != original else original.replace("1", "2")
+    res = _run(tmp_path, original, edited)
+    assert res.exit_code == 1, res.output
+    assert "different" in {f["state"] for f in _functions(res).values()}
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (_f(FETCH), _f(FETCH)),
+        (_f("return { a: 1, b: 2 };"), _f("return { b: 2, a: 1 };")),
+        (
+            "function f(a) { alert(a); }",
+            "function f(executionContext, b) { alert(b); }",
+        ),
+        (
+            "function f(econtext, a) { alert(a); }",
+            "function f(executionContext, b, formContext) { alert(b); }",
+        ),
+        (
+            _f("Xrm.Page.ui.close();"),
+            "var formContext; function f(executionContext) {"
+            " formContext = executionContext.getFormContext(); formContext.ui.close(); }",
+        ),
+    ],
+    ids=["no-rejection-handler", "key-order", "renamed", "renamed-context", "kept-context"],
+)
+def test_an_edit_that_changes_no_effect_reads_equal(tmp_path, original, edited):
+    res = _run(tmp_path, original, edited)
+    assert res.exit_code == 0, res.output
+    assert _functions(res)["f"]["state"] == "equal"
+
+
+@needs_node
+def test_a_timer_left_from_loading_is_not_an_effect_of_a_function(tmp_path):
+    source = "function poll() { alert(1); setTimeout(poll, 9); } poll(); function f() {}"
+    found = _functions(_run(tmp_path, source, source))
+    assert found["f"]["state"] == "not_exercised"
+    assert "delayed calls" in found["poll"]["stopped"]
+
+
+@needs_node
+def test_a_result_that_holds_only_functions_proves_nothing(tmp_path):
+    source = _f("return { go: function () { alert(1); } };")
+    assert _functions(_run(tmp_path, source, source))["f"]["state"] == "not_exercised"
+
+
+@needs_node
+def test_an_equal_function_that_stopped_in_some_input_sets_says_so(tmp_path):
+    source = _f('alert(1); Xrm.Page.getAttribute("a").getValue();')
+    row = _functions(_run(tmp_path, source, source))["f"]
+    assert row["state"] == "equal" and "TypeError" in row["stopped"]
+    assert "1 of 8 input sets" in row["stopped"]
+
+
+@needs_node
+def test_the_table_names_what_was_not_compared(tmp_path):
+    source = _f("Common.log(1);")
+    res = _run(tmp_path, source, source + " function added() {}", json_mode=False)
+    text = " ".join(res.output.split())
+    assert "added" in text and "only_in_edited" in text and "stubbed: Common" in text
+
+
 @needs_node
 def test_a_leftover_xrm_page_site_reads_equal_and_the_output_says_what_that_proves(tmp_path):
     res = _run(tmp_path, ORIGINAL, ORIGINAL)

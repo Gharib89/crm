@@ -432,6 +432,17 @@ class Inventory:
         return {k: tuple(v) for k, v in groups.items() if len(v) > 1}
 
 
+def require_outside(out: Path, source: Path) -> None:
+    """Refuse an output folder that is an input folder or sits in one.
+
+    Raises:
+        InventoryError: *out* is *source* or is inside it.
+    """
+    target, root = out.resolve(), source.resolve()
+    if target == root or root in target.parents:
+        raise InventoryError(f"--out {out} is inside {source}; name a folder outside it")
+
+
 def require_new_folder(out: Path) -> None:
     """Refuse an output folder that already holds something.
 

@@ -69,8 +69,9 @@ Read each package's `verification` entries from `crm inventory packages`
 | `process_trigger` | integration test: fire the trigger, assert the process outcome |
 
 A `compare-behavior` run (`reference/remediation.md`) is supporting evidence for a
-`form_script` or `ribbon_command` requirement: cite its evidence file beside the browser
-test's. Alone it never makes a `pass`, because its stand-in is not the target.
+`form_script` or `ribbon_command` requirement when the functions it names read `equal`:
+cite the script's evidence file beside the browser test's. Alone it never makes a `pass`,
+because its stand-in is not the target.
 
 Add a **permission test** (run as a user holding only the intended role) where
 the behavior depends on security roles, and a **business scenario** for each

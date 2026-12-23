@@ -69,8 +69,7 @@ convert page (`inventory-convert.md`) owns which calls it rewrites and how
   then build.
 - **Each `manual-review` entry is a task**, the `unreachable` and `boundary`
   helpers of `call_graph` included: none is dropped, and none is patched by
-  guessing. Compare each script you finish by hand with its original
-  (`compare-behavior --original --edited`).
+  guessing.
 - **Each package under `adapters`** needs the adapter uploaded and published
   before its patched scripts run.
 - A component with no ledger entry still needs its remediation task.
@@ -81,16 +80,18 @@ ledger entry has a task.
 
 ## The loop after convert
 
-Convert, `compare-behavior` and `check-applied` never write to the repository or an org: the steps
-that do are yours, each behind its gate. Do them in order and stop at the first
-gate that fails.
+Convert, `compare-behavior` and `check-applied` never write to the repository or
+an org: the steps that do are yours, each behind its gate. Do them in order and
+stop at the first gate that fails.
 
 1. Review each diff. Gate: you read it.
 2. `crm inventory compare-behavior` on the convert output, once the user agrees to run
-   the scripts' code on this machine. Gate: no function reads `different`, or the
-   difference is explained and accepted by the user. A `not_exercised` function, a
-   `not_covered` script and a run without Node.js prove nothing: note them for the tests
-   in step 6 and go on.
+   the scripts' code on this machine. Gate: each `different` function is explained and
+   the user accepts it. A `not_exercised` function and a `not_covered` or `not_run`
+   script prove nothing: note them for the tests in step 6 and go on. Do the same when
+   the user declines. Skip the step when convert patched no web resource (the command
+   exits 1 and says so). A script you finish by hand gets the same comparison and gate
+   against its original, before step 5.
 3. `git apply --check`, then `git apply`, in the repository. Gate: the check
    passes; a failed check means re-run `map-source` and convert again, or edit by hand.
 4. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with

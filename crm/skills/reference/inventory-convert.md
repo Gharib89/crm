@@ -1,8 +1,8 @@
 # Migration inventory: convert code, check it applied, compare its behaviour
 
-These verbs need no profile and never write to the repository or an org. Assess, whose findings convert reads, is in `reference/inventory-assess.md`;
-the `crm-migration` skill, when installed, says how a migration plan works the
-ledger.
+These verbs need no profile and never write to the repository or an org. Assess, whose
+findings convert reads, is in `reference/inventory-assess.md`; the `crm-migration` skill,
+when installed, says how a migration plan works the ledger.
 
 ## Converting code a rule can rewrite (`crm inventory convert`)
 
@@ -125,24 +125,25 @@ held a patch (a warning on stderr names the reason counts).
 
 ## Comparing behaviour before and after an edit (`crm inventory compare-behavior`)
 
-A side-by-side run calls each function of the original and the edited script with the same
-inputs against a recording stand-in, and compares the effects. Run it on a convert output
-before applying the patches, and on each script finished by hand (`--original`, `--edited`).
+Run it on a convert output before applying the patches, and on each script finished by hand.
+**It runs the scripts' code with the user's rights:** get the user's agreement first.
 
-**It runs the scripts' code on this machine with no security boundary.** Run it only on
-code the user trusts; ask when the scripts came from outside their organization.
+Exit 0 can mean nothing was compared. Read each script's `status` first, since `counts` leaves
+out a script that was not compared, then each function's `state`:
 
-- `different`: read `first_difference` and explain it before the edit goes further. Exit 1.
-- `equal`: no change in behaviour for the inputs tried. It does not say the conversion is
-  complete, since a leftover `Xrm.Page` site reads `equal` (`assess` finds those), nor that
-  the script works on a form.
-- `not_exercised`: nothing was compared. Report it as unproven, with its `reason`.
-- A script with `status` `not_covered` (an OData edit, an HTML page) or `not_run` has no
-  function states: it needs another test.
+- `status` `not_covered` (an OData edit, an HTML page): it needs another test.
+- `status` `not_run`: `reason` says why. When `ran` is `false`, copy the `--out` folder to a
+  machine with Node.js 18 or later and run `node harness.js` in it, then read `behavior.json`
+  there. An older Node.js on this machine fails the command (exit 1) instead.
+- `different`: explain its `first_difference` before the edit goes further.
+- `equal`: holds for the inputs tried, so read `share_run` for how much of the script they
+  reached, and `stopped` for the input sets where the call threw or hung before its end. It
+  does not show that the script works on a form; `assess` finds the legacy calls
+  still in it.
+- `not_exercised`: report it as unproven, with its `reason`.
+- An added context parameter gets the context wherever it stands: check the form or ribbon
+  registration passes it.
+- `only_in_edited` names functions that had no original to compare with.
 
-Exit 0 can mean nothing was compared: read `ran` and `counts`. `ran` is `false` when Node.js
-(18 or later) is missing. Then `--out` holds a folder that runs anywhere: on a machine with
-Node, `node harness.js` in it writes `behavior.json` and `evidence/`.
-
-Each script's `evidence` is a path relative to `--out` with its SHA-256. To cite it in a
-verification result, copy the file into the results file's folder and give its path from there.
+To cite a script's `evidence` in a verification result, copy the file into the results file's
+folder and give its path from there.
