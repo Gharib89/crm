@@ -22,7 +22,8 @@ _INERT = frozenset(
 _TAG = r"(?:=\s*\"[^\"]*(?:\"|\Z)|=\s*'[^']*(?:'|\Z)|[^>])*+(?:>|\Z)"
 _HTML = re.compile(
     r"<!--(?:-?>|[\s\S]*?(?:--!?>|\Z))|<(?:style|title)\s*+/>"
-    rf"|<(?P<text>script|style|title|textarea)(?=[\s/>])(?P<attrs>{_TAG})"
+    r"|<(?P<text>script|style|title|textarea|xmp|iframe|noscript|noembed|noframes)(?=[\s/>])"
+    rf"(?P<attrs>{_TAG})"
     r"(?P<body>[\s\S]*?)(?:(?P<close></(?P=text)(?=[\s/>])[^>]*>)|\Z)"
     rf"|<[a-z](?P<tag>{_TAG})",
     re.IGNORECASE,

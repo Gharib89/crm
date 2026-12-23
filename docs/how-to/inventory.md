@@ -1055,7 +1055,9 @@ event handler attributes and the `javascript:` addresses. When every match is ou
 a script does not parse, the finding is `unknown` (`a script does not parse, so a match may be live
 code: <path>`), and so is a file with no match that holds NUL characters, as a UTF-16 file does
 (`the text holds NUL characters, so it may not be UTF-8: <path>`). A name written
-as a string index (`window['XSLTProcessor']`) is a string, so it is missed; a feature test
+as a string index (`window['XSLTProcessor']`) is a string, so it is missed, as is one
+with a letter written as an HTML entity. A script in a `<template>` is a hit, since it runs once a
+script inserts it. A feature test
 (`typeof XSLTProcessor`) is a hit, so read the line before you act on it.
 In an XML file only an instruction before the root element counts, with a `type` that browsers
 applied as XSL (`text/xsl`, `text/xml`, `application/xml`, or the XHTML, RSS and Atom types) and
