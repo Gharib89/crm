@@ -9,6 +9,39 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.129.8 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Count a static member read through ?. and document #if handling
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Never read an unsplit conditional as clean
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Read a nested positional pattern as a pattern
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Read a positional pattern inside a tuple as a pattern
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Read the arguments of a method named var
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Read tree-sitter-c-sharp 0.25's C# syntax and allow 0.25
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+- **inventory**: Read tree-sitter-c-sharp 0.25's C# syntax, #else branches included, and allow 0.25
+  ([#1428](https://github.com/Gharib89/crm/pull/1428),
+  [`de514ed`](https://github.com/Gharib89/crm/commit/de514ed0b335346f9cbee0c45bfc25f579973926))
+
+
 ## v1.129.7 (2026-12-23)
 
 ### Bug Fixes
