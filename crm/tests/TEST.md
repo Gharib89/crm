@@ -149,7 +149,7 @@ One-time maintainer setup (each time a trial is stood up):
    real-time workflow can't be flipped to background, so recreate it if wrong. Unblocks
    `workflow run` dispatch.
 5. **Host guard.** Set `D365_E2E_ALLOW_HOST=<trial host>` for the local run (the trial's
-   `*.dynamics.com` host changes per provisioning; kept in local memory, not committed).
+   `*.dynamics.com` host changes per provisioning; read it from the saved profile's URL, never commit it).
 
 **Run forms:**
 - Full sweep:   `pytest -m e2e`

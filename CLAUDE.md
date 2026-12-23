@@ -21,13 +21,13 @@ Coding standards: `docs/contributing/coding-standards.md` is canonical — every
 
 ## Branch & worktree discipline
 
-The main checkout (`~/wip/projects/crm`) is shared by concurrent agent sessions: do not develop in it directly. Any feature or bug fix happens in a git worktree on a fresh branch (under Claude Code the `destructive_op_gate.py` hook also blocks a non-docs commit on `main` here):
+The main checkout (`~/wip/projects/crm`) is shared by concurrent agent sessions: do not develop in it directly. Every change, docs included, happens in a git worktree on a fresh branch (the `destructive_op_gate.py` hook also blocks any commit on `main` here):
 
 1. `git worktree add ../crm.worktrees/<slug> -b <type>/<topic> main` (a sibling of the checkout; attended `/ship-run` puts its own under `.claude/worktrees/` and a T3 thread under `~/.t3/worktrees/crm/`, so `git worktree list` is the way to find one).
 2. All work, commits, and the PR happen from that branch.
 3. Remove the worktree after merge.
 
-A worktree's own `.venv` is optional: the strict pyright hook, `scripts/check.sh` and `scripts/local-gate.sh` each use it when present, else the main checkout's; for an ad-hoc run use `PYTHONPATH=$WT <main-venv>/bin/python -m pytest` (the main venv's editable install points at the main checkout otherwise). In the shared checkout itself: read-only work and docs-only changes, which reach `main` through a PR like any other (a direct push to `main` is refused by the ruleset; use a throwaway worktree if the dir is on someone else's branch). Before any git mutation anywhere: `git branch --show-current && git status -sb` first, and stage with explicit paths, not `git add -A`, `--all` or `.` (the same hook blocks them).
+A worktree's own `.venv` is optional: the strict pyright hook, `scripts/check.sh` and `scripts/local-gate.sh` each use it when present, else the main checkout's; for an ad-hoc run use `PYTHONPATH=$WT <main-venv>/bin/python -m pytest` (the main venv's editable install points at the main checkout otherwise). In the shared checkout itself: read-only work only. A docs change takes a worktree too and reaches `main` through a PR (the ruleset refuses a direct push). Before any git mutation anywhere: `git branch --show-current && git status -sb` first, and stage with explicit paths, not `git add -A`, `--all` or `.` (the same hook blocks them).
 
 ## Commands
 

@@ -66,7 +66,7 @@ rules from CLAUDE.md → "Keep docs in sync with code" → the SKILL ↔ CLI bul
    `crm <group> <verb>` mention and verify it exists (phantoms). Check every
    reference file is reachable from SKILL.md's router table and every
    D365-touching group has a router row.
-2. **Reference audits** (sonnet, split the 22 files across two agents) — per
+2. **Reference audits** (sonnet, split `crm/skills/reference/*.md` across two agents) — per
    file: restatements vs `--help`, duplication across files, stale claims
    (reproduce against `commands.txt` / `--help` / source before flagging),
    no-ops, sprawl, repo-path leaks (links to sibling `reference/*.md` and
@@ -79,8 +79,8 @@ rules from CLAUDE.md → "Keep docs in sync with code" → the SKILL ↔ CLI bul
    Automate-instead-of-classic-workflows, Power Fx) is *correctly absent*, not a
    gap.
 
-**Done when:** all agents have reported and every one of the 39-ish command
-groups appears in exactly one coverage bucket.
+**Done when:** all agents have reported and every command group in
+`commands.txt` appears in exactly one coverage bucket.
 
 ## 3. Verify before editing
 
@@ -91,9 +91,8 @@ Findings are claims, not facts. Before an edit lands:
 - An **impossibility claim** (in the skill or in a finding) gets special
   suspicion in both directions: check whether the *platform* allows what the
   *CLI* doesn't expose (and vice versa) before calling either side wrong.
-- Cross-check the local quirks memory (`project-d365-api-quirks` in this
-  project's memory dir, when present) — live-confirmed gotchas missing from the
-  skill are the highest-value gaps.
+- Cross-check `docs/contributing/d365-web-api-quirks.md` — live-confirmed
+  gotchas missing from the skill are the highest-value gaps.
 
 **Done when:** every finding is marked apply / decline-with-evidence.
 
