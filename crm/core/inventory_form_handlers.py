@@ -17,6 +17,7 @@ from crm.core.inventory_transforms import Edit, Plan, Unproven
 from crm.utils.safe_xml import fromstring
 
 _TAG = re.compile(rb"<Handler\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>")
+_HIDDEN = re.compile(rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>", re.DOTALL)
 _ATTR = re.compile(rb"([\w:.-]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
 
 
@@ -32,8 +33,17 @@ class HandlerTag:
     line: int
     flag: tuple[int, int] | None
     """Where ``passExecutionContext``'s value (quotes excluded) sits, else None."""
+    internal: bool
+    """The platform's own registration (``InternalHandlers``): read, never edited."""
     insert: int
     """Where an added attribute goes: before the tag's closing ``>`` or ``/>``."""
+
+
+def _attributes(tag: re.Match[bytes]) -> dict[str, str]:
+    return {
+        a.group(1).decode(): unescape(a.group(2)[1:-1].decode("utf-8", "replace"))
+        for a in _ATTR.finditer(tag.group(0))
+    }
 
 
 def _true(value: str | None) -> bool:
@@ -41,30 +51,57 @@ def _true(value: str | None) -> bool:
 
 
 def form_handler_tags(text: bytes) -> list[HandlerTag] | None:
-    """The handlers of a FormXml in document order, or None when they cannot be mapped to the text.
+    """The handlers `map_form_handlers` maps, or None when it refuses the text."""
+    mapped = map_form_handlers(text)
+    return None if isinstance(mapped, str) else mapped
 
-    The text and a real XML parse must agree on how many handlers there are, so a tag in a
-    comment or an unreadable file is refused rather than guessed at.
+
+def map_form_handlers(text: bytes) -> list[HandlerTag] | str:
+    """The handlers of a FormXml in document order, or what keeps them from being mapped.
+
+    The text and a real XML parse must agree on how many handlers there are, and each must sit
+    in an event's ``Handlers`` or ``InternalHandlers``, so a tag in a comment, a handler
+    elsewhere or an unreadable file is refused rather than guessed at.
     """
     try:
         parsed = fromstring(text.decode("utf-8"))
-    except (ParseError, ValueError):
-        return None
+    except (ParseError, ValueError) as exc:
+        return f"the XML does not parse: {exc}"
     tags = list(_TAG.finditer(text))
-    if len(tags) != len(parsed.findall(".//event/Handlers/Handler")) or len(tags) != len(
-        parsed.findall(".//Handler")
-    ):
-        return None
-    out: list[HandlerTag] = []
+
+    def at(m: re.Match[bytes]) -> str:
+        function = _attributes(m).get("functionName", "")
+        return f"the <Handler> of {function!r} at line {text.count(b'\n', 0, m.start()) + 1}"
+
+    hidden = [m.span() for m in _HIDDEN.finditer(text)]
     for m in tags:
-        attrs: dict[str, str] = {}
+        if any(start < m.start() < end for start, end in hidden):
+            return f"{at(m)} is in a comment or a CDATA section"
+    parents = {child: up for up in parsed.iter() for child in up}
+    found = list(parsed.iter("Handler"))
+    if len(tags) != len(found):
+        return f"the text shows {len(tags)} <Handler> tags and the XML holds {len(found)}"
+    internal: list[bool] = []
+    for m, element in zip(tags, found, strict=True):
+        block = parents.get(element)
+        event = parents.get(block) if block is not None else None
+        if (
+            block is None
+            or event is None
+            or event.tag != "event"
+            or block.tag not in ("Handlers", "InternalHandlers")
+        ):
+            where = "/".join(f"<{e.tag}>" for e in (event, block) if e is not None)
+            return f"{at(m)} sits in {where}, not in the handler blocks of an <event>"
+        internal.append(block.tag == "InternalHandlers")
+    out: list[HandlerTag] = []
+    for m, platform in zip(tags, internal, strict=True):
+        attrs = _attributes(m)
         flag = None
         for a in _ATTR.finditer(m.group(0)):
-            name = a.group(1).decode()
-            attrs[name] = unescape(a.group(2)[1:-1].decode("utf-8"))
-            if name == "passExecutionContext":
+            if a.group(1) == b"passExecutionContext":
                 if b"\n" in a.group(2) or b"\r" in a.group(2):
-                    return None
+                    return f"passExecutionContext of {at(m)} spans lines"
                 flag = (m.start() + a.start(2) + 1, m.start() + a.end(2) - 1)
         end = m.end() - (2 if m.group(0).endswith(b"/>") else 1)
         while text[end - 1 : end] in (b" ", b"\t", b"\r", b"\n"):
@@ -78,6 +115,7 @@ def form_handler_tags(text: bytes) -> list[HandlerTag] | None:
                 attrs.get("parameters", ""),
                 text.count(b"\n", 0, m.start()) + 1,
                 flag,
+                platform,
                 end,
             )
         )
@@ -92,10 +130,7 @@ def form_handler_names(text: bytes) -> list[tuple[str, str]]:
     """
     out: list[tuple[str, str]] = []
     for m in _TAG.finditer(text):
-        attrs = {
-            a.group(1).decode(): unescape(a.group(2)[1:-1].decode("utf-8", "replace"))
-            for a in _ATTR.finditer(m.group(0))
-        }
+        attrs = _attributes(m)
         out.append((attrs.get("libraryName", "").lower(), attrs.get("functionName", "")))
     return out
 
@@ -108,13 +143,14 @@ def plan_form_handlers(
     """Set the flag on each enabled handler of a ``(lowercase library, function)`` in *rewritten*.
 
     A handler in *reasons* is one the library's rewrite did not cover, so it stays and
-    becomes an unproven site. Any other handler is not this transform's concern.
+    becomes an unproven site. The platform's own handlers and any other handler are not this
+    transform's concern.
     """
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     for t in tags:
         key = (t.library.lower(), t.function)
-        if not t.enabled or t.passes:
+        if not t.enabled or t.passes or t.internal:
             continue
         if key in rewritten:
             if t.flag is not None:

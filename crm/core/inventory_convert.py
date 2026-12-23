@@ -64,6 +64,7 @@ from crm.core.inventory_form_handlers import (
     HandlerTag,
     form_handler_names,
     form_handler_tags,
+    map_form_handlers,
     plan_form_handlers,
 )
 from crm.core.inventory_form_libraries import (
@@ -508,9 +509,9 @@ def _read_forms(
                 form.named += form_handler_names(normalize_text(raw))
             else:
                 form.source = normalize_text(raw)
-                tags = form_handler_tags(form.source)
-                if tags is None:
-                    form.problem = "the form's handlers cannot be mapped to its text"
+                tags = map_form_handlers(form.source)
+                if isinstance(tags, str):
+                    form.problem = f"the form's handlers cannot be mapped to its text: {tags}"
                     form.named += form_handler_names(form.source)
                 else:
                     form.tags = tags
@@ -715,9 +716,9 @@ def _eligible(
 
     A function is rewritten only when every enabled registration of it, on any form of the
     inventory, is one this run patches in exactly the work packages that ship the library, and
-    none already passes the context: a function whose registrations are not all set together
-    would be called with the wrong arguments. Returns the functions per library group (mapped to
-    whether any registration has ``parameters``) and a reason per
+    none already passes the context or is the platform's own: a function whose registrations are
+    not all set together would be called with the wrong arguments. Returns the functions per
+    library group (mapped to whether any registration has ``parameters``) and a reason per
     ``(lowercase library, function)`` left out.
     """
     regs: dict[tuple[str, str], list[tuple[_Form, HandlerTag]]] = {}
@@ -738,6 +739,8 @@ def _eligible(
         mine = packages(group[0], group[1])
         if key in commands:
             reasons[key] = f"{key[1]} is also called by a ribbon command"
+        elif any(t.internal for _, t in found):
+            reasons[key] = f"{key[1]} is also registered in a form's InternalHandlers"
         elif any(t.passes for _, t in found):
             reasons[key] = f"{key[1]} is already registered with passExecutionContext on a form"
         elif any(not f.target for f, _ in found):
