@@ -71,6 +71,14 @@
       "detected": false,
       "edits": 0,
       "unproven": 0
+    },
+    "parent-qualified": {
+      "variant": "qualified-window-xrm",
+      "source": "var c = window.parent.Xrm.Page.context.getUserName();",
+      "detected": true,
+      "edits": 1,
+      "unproven": 0,
+      "rewritten": "var c = window.parent.Xrm.Utility.getGlobalContext().userSettings.userName;"
     }
   }
 }

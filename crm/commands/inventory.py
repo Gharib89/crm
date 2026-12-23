@@ -859,9 +859,13 @@ def inventory_convert_cmd(
     Reads the inventory folder, the --findings file and the --packages folder, and
     touches no org and writes no repository. A component whose finding names a registered
     transform (today `Xrm.Page.context.<method>()` to
-    `Xrm.Utility.getGlobalContext().<method>()` in a JavaScript web resource) is
-    parsed with tree-sitter; only a real call is rewritten, never text in a string
-    or comment. Per work package, --out gets a unified diff against the extracted
+    `Xrm.Utility.getGlobalContext().<method>()` in a JavaScript web resource or an
+    HTML page's inline script) is parsed with tree-sitter; only a real call is rewritten,
+    never text in a string or comment. A context call through `parent.Xrm` keeps its
+    qualifier; in a page it is rewritten only when the dependency graph shows the page
+    on a form and nothing else opens it. An entry's `notes` say when the calls rely on
+    an API Microsoft lists as deprecated or does not support.
+    Per work package, --out gets a unified diff against the extracted
     text, the full patched file, and, with --source-map, a repo-path diff for a web
     resource the map links to a file by hash. With --repo (the checkout the map was made
     from) each plug-in assembly the map matches to one project also gets that project
@@ -885,8 +889,9 @@ def inventory_convert_cmd(
     such library, on the same line, and the ledger's `adapters` entry records that name: upload
     the adapter under it and publish. An HTML web resource (also read by the OData v2
     transform, in its inline scripts) gets a `<script src>` for the adapter immediately ahead
-    of its first rewritten script, on the same line; its inline rewrite stays only when that
-    registration is proven. Without the flag each such form or page is a manual-review entry,
+    of its first script with a rewritten OData call, on the same line; its inline OData
+    rewrite stays only when that registration is proven.
+    Without the flag each such form or page is a manual-review entry,
     and several work packages with adapters need `{package}` in the name (exit 1 otherwise,
     before anything is written). A component with no
     transformable finding gets no patch and no entry. The ledger's `residual_sites` gives, per

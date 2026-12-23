@@ -38,6 +38,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from xml.etree.ElementTree import ParseError
@@ -84,7 +85,10 @@ from crm.core.inventory_form_libraries import (
 )
 from crm.core.inventory_html import (
     HTML_PAGE,
+    account_page,
     inline_errors,
+    loads_client_context,
+    page_names,
     plan_inline,
     plan_page_adapter,
     resolve_src,
@@ -98,7 +102,7 @@ from crm.core.inventory_odata import (
     read_target,
     render_adapter,
 )
-from crm.core.inventory_packages import PACKAGE_ID
+from crm.core.inventory_packages import PACKAGE_ID, Edge, reference_edges
 from crm.core.inventory_packages import SCHEMA_VERSION as PACKAGES_VERSION
 from crm.core.inventory_ribbon import (
     PARAMETER,
@@ -121,6 +125,7 @@ from crm.core.inventory_transforms import (
     RIBBON_ADAPTER_TRANSFORM,
     TRANSFORMS,
     Edit,
+    Page,
     Plan,
     Transform,
     Used,
@@ -143,6 +148,8 @@ is what both detect on.
 """
 _CALLER_KINDS = frozenset(("web_resource", "ribbon", "ribbon_diff", "sitemap"))
 """The kinds whose artifacts may call a script's functions by name."""
+_DASHBOARDS = frozenset((0, 10))
+"""The ``form_type`` values of a dashboard and an interactive experience dashboard."""
 GRAPH_COUNTS = ("threaded", "unreachable", "boundary")
 """The per-package call-graph counts of the ledger's ``call_graph``.
 
@@ -252,6 +259,10 @@ class Entry:
     """The call-graph counts of a handler transform's JS entry, aggregated per package in the
     ledger, not written on the entry itself.
     """
+    notes: tuple[str, ...] = ()
+    """What to know of the calls read, such as a replacement that is itself deprecated; written
+    only when there is one.
+    """
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -268,6 +279,7 @@ class Entry:
             "files": self.files,
             "manual_review": [m.to_dict() for m in self.manual_review],
             **(self.web_resource or {}),
+            **({"notes": list(self.notes)} if self.notes else {}),
         }
 
 
@@ -762,6 +774,32 @@ def _other_scripts(
     return others
 
 
+def _not_on_a_form(
+    key: str, edges: Iterable[Edge], records: Mapping[tuple[str, str], Record]
+) -> str:
+    """Why ``parent.Xrm`` is not proven in the page *key*, or "" when only forms open it.
+
+    A form's library or handler edge does not place the page. A dashboard is stored as a form
+    but is no form container.
+    """
+    on_form, others = False, set[str]()
+    for e in edges:
+        if e.target != f"web_resource:{key}" or e.type in ("form_library", "event_handler"):
+            continue
+        kind, _, source = e.source.partition(":")
+        record = records.get((kind, source))
+        if kind != "form":
+            others.add(f"{kind} {source}".strip())
+        elif record is not None and record.fields.get("form_type") in _DASHBOARDS:
+            others.add(f"dashboard {source}")
+        else:
+            on_form = True
+    if on_form and not others:
+        return ""
+    where = f"it is opened from {', '.join(sorted(others))}" if others else "no form holds it"
+    return f"parent.Xrm works only in a page on a form, and in the dependency graph {where}"
+
+
 def _eligible(
     forms: list[_Form],
     libraries: dict[str, tuple[str, str, str]],
@@ -912,8 +950,10 @@ def convert(
     registration the page's rewritten calls would have no adapter, so the page stays as it
     was and says why on each entry. When a rule matched but the transform can place no site
     in the code (a match in a comment, say), the whole file goes to manual review: a finding
-    is never silent. The adapter's web resource name per work package is settled before any
-    file is written, so a name that cannot serve every package refuses the run.
+    is never silent. A page's OData v2 rule runs last, so an adapter that cannot be registered
+    takes back only that rule's edits. The adapter's web resource name per work package is
+    settled before any file is written, so a name that cannot serve every package refuses the
+    run.
 
     Raises:
         InventoryError: an input cannot be read or belongs to another inventory, *out* is inside
@@ -1124,6 +1164,7 @@ def convert(
                     )
                     for u, snip in zip(plan.unproven, snips, strict=True)
                 ]
+                entry.notes = plan.notes
                 if rule.transform == HANDLER_TRANSFORM and kind == "web_resource":
                     entry.graph = Counter(
                         threaded=plan.threaded if applied else 0,
@@ -1199,6 +1240,27 @@ def convert(
             return plan, f"emit gate rejected the rewrite: {reason}", False, current
         return plan, "", True, patched
 
+    graph: list[Edge] = []
+    graph_problem: str | None = None
+
+    def page_facts(key: str, text: bytes) -> Page:
+        """What the page *key* tells the context transforms. The dependency graph is read once,
+        and only when a page mentions the parent frame.
+        """
+        nonlocal graph_problem
+        no_xrm, no_parent = "", ""
+        if not loads_client_context(text):
+            no_xrm = "the page does not load ClientGlobalContext.js.aspx, so nothing proves its Xrm"
+        if b"parent" in text:
+            if graph_problem is None:
+                try:
+                    graph.extend(reference_edges(inv, inventory_dir))
+                    graph_problem = ""
+                except InventoryError as exc:
+                    graph_problem = f"the dependency graph cannot be read: {exc}"
+            no_parent = graph_problem or _not_on_a_form(key, graph, records)
+        return Page(page_names(text, "javascript"), no_xrm, no_parent)
+
     for (kind, key, path), group in sorted(
         groups.items(), key=lambda g: is_page(records.get((g[0][0], g[0][1])))
     ):
@@ -1215,8 +1277,10 @@ def convert(
         except OSError as exc:
             problem = f"artifact unreadable: {exc.strerror or exc}"
         current: bytes = source
+        before_odata: bytes | None = None
+        facts: Page | None = None
         steps: list[tuple[Rule, Plan, str, bool]] = []
-        for rule in group.values():
+        for rule in sorted(group.values(), key=lambda r: page and r.transform == "odata-v2"):
             transform = TRANSFORMS[cast(str, rule.transform)]
             plan, reason = Plan((), ()), problem
             if (
@@ -1225,13 +1289,16 @@ def convert(
                 and record.fields.get("web_resource_type") in transform.web_resource_types
             ):
                 if page:
-                    got = plan_inline(
-                        current,
-                        transform.language,
-                        (lambda root, t=transform: t.plan(root, target))
-                        if transform.needs_target
-                        else transform.plan,
-                    )
+                    call = transform.plan
+                    if transform.needs_target:
+                        call = partial(transform.plan, target=target)
+                    elif transform.needs_page:
+                        facts = facts or page_facts(key, source)
+                        call = partial(transform.plan, page=facts)
+                    got = plan_inline(current, transform.language, call)
+                    own = _pattern(rule, rules) if transform.needs_page else None
+                    if own is not None and not isinstance(got, str):
+                        got = account_page(current, got, own)
                     plan, reason = (Plan((), ()), got) if isinstance(got, str) else (got, "")
                 else:
                     tree = parse(transform.language, current)
@@ -1264,10 +1331,11 @@ def convert(
                 if reason:
                     reason = f"emit gate rejected the rewrite: {reason}"
                 elif patched is not None:
-                    current, applied = patched, True
-                    if page:
+                    if page and rule.transform == "odata-v2":
                         staged.append(plan)
-                    else:
+                        before_odata = current
+                    current, applied = patched, True
+                    if not page:
                         for pkg in held.get(f"{kind}:{key}", [UNPACKAGED]):
                             adapter_uses.setdefault(pkg, set()).update(plan.adapter)
                         rewritten.update((lib_of.get((kind, key, path), ""), f) for f in plan.done)
@@ -1278,11 +1346,12 @@ def convert(
             if plan.edits or plan.unproven or reason:
                 steps.append((rule, plan, reason, applied))
         if page and page_rule is not None and ((kind, key, path) in page_targets or staged):
+            base = current if before_odata is None else before_odata
             step = (
                 (Plan((), ()), problem, False, source)
                 if problem
                 else page_step(
-                    key, str(record.fields.get("name", "")) if record else "", source, current
+                    key, str(record.fields.get("name", "")) if record else "", base, current
                 )
             )
             if step is not None:
@@ -1296,11 +1365,11 @@ def convert(
                             f"the adapter cannot be registered on this page: {step_reason}",
                             False,
                         )
-                        if ap
+                        if ap and r.transform == "odata-v2"
                         else (r, p, rs, ap)
                         for r, p, rs, ap in steps
                     ]
-                    staged, current = [], source
+                    staged, current = [], base
         for plan in staged:
             for pkg in held.get(f"{kind}:{key}", [UNPACKAGED]):
                 adapter_uses.setdefault(pkg, set()).update(plan.adapter)

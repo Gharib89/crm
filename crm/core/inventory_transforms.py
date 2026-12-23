@@ -15,8 +15,8 @@ earlier one rewrote, and each owns the sites its rule describes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 if TYPE_CHECKING:
@@ -81,6 +81,7 @@ class Plan:
     ``formContext``, the functions no handler reaches and the helpers a caller outside the
     file keeps from being rewritten. *adapter* lists what the rewritten OData calls select.
     *tables* holds the logical name of every table the file's OData v2 URLs name, rewritten or not.
+    *notes* says what a reader of the ledger must know of the calls the plan read.
     """
 
     edits: tuple[Edit, ...]
@@ -92,6 +93,21 @@ class Plan:
     boundary: int = 0
     adapter: tuple[Used, ...] = ()
     tables: frozenset[str] = frozenset()
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Page:
+    """What an HTML page tells a context transform about each of its inline scripts.
+
+    *bound* holds the `SCOPE_NAMES` any inline script of the page binds, since they share one
+    global scope. *no_xrm* and *no_parent* say why an unqualified ``Xrm`` or a ``parent.Xrm``
+    is not provable in this page; empty when it is.
+    """
+
+    bound: frozenset[bytes] = frozenset()
+    no_xrm: str = ""
+    no_parent: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,9 +118,10 @@ class Transform:
     each registered function name, mapped to whether any registration passes it positional
     ``parameters``. It is also given the ribbon command functions (``commands``) that the
     ribbon diffs call. A transform with *needs_target* is given the target inventory's names
-    (None when the run has none). A transform with *accounts_all* never lets a finding pass
-    silently: where the rule matches but no site is code it can place (a comment), the engine
-    records the whole file for review.
+    (None when the run has none). A transform with *needs_page* is given the `Page` when it reads
+    an HTML page's inline script, and nothing more for a script. A transform with *accounts_all*
+    never lets a finding pass silently: where the rule matches but no site is code it can place
+    (a comment), the engine records the whole file for review.
     """
 
     language: str
@@ -113,6 +130,7 @@ class Transform:
     needs_handlers: bool = False
     needs_target: bool = False
     accounts_all: bool = False
+    needs_page: bool = False
 
 
 TRANSFORMS: dict[str, Transform] = {}
@@ -140,7 +158,20 @@ SAME_METHOD = frozenset(
 A method that moved to a settings property (`getUserName` to `userSettings.userName`) is not
 here: the `context-settings` transform owns it, see `CONTEXT_SETTINGS`. `getServerUrl` is not
 here either: the `server-url` transform renames it."""
-_GLOBAL_CONTEXT = b"Xrm.Utility.getGlobalContext()"
+_GET_GLOBAL_CONTEXT = b".Utility.getGlobalContext()"
+"""What replaces ``.Page.context`` after the ``Xrm`` of the call, its qualifier kept."""
+SCOPE_NAMES = (b"Xrm", b"parent", b"window", b"GetGlobalContext")
+"""The globals a context call is proven from: a file that binds one may mean something else."""
+PARENT_XRM_NOTE = (
+    "Microsoft lists parent.Xrm as deprecated: it works only in an HTML web resource on a form,"
+    " so plan its replacement (getContentWindow on the form, or a PCF control)"
+)
+"""The ledger note of a file with a ``parent.Xrm`` context call or, in a page, form access."""
+PAGE_XRM_NOTE = (
+    "Microsoft does not support an unqualified Xrm in an HTML web resource, although"
+    " ClientGlobalContext.js.aspx sets one: GetGlobalContext() is the documented call"
+)
+"""The ledger note of a page with a rewritten unqualified ``Xrm`` call."""
 
 
 def _is_xrm_page_context(node: Node) -> bool:
@@ -217,12 +248,75 @@ def _binds_name(node: Node, name: bytes) -> bool:
     return parent.type in _PATTERNS
 
 
+def bound_names(nodes: Iterable[Node]) -> frozenset[bytes]:
+    """The `SCOPE_NAMES` that *nodes* declare or assign, in any scope."""
+    return frozenset(name for n in nodes for name in SCOPE_NAMES if _binds_name(n, name))
+
+
+def assigns_xrm(node: Node) -> bool:
+    """True for ``<owner>.Xrm = ...``, which sets the ``Xrm`` a page's scripts read."""
+    left = node.child_by_field_name("left") if node.type == "assignment_expression" else None
+    return left is not None and _prop(left) == b"Xrm"
+
+
+def _is_parent_xrm(xrm: Node) -> bool:
+    """True for ``parent.Xrm`` or ``window.parent.Xrm``."""
+    owner = xrm.child_by_field_name("object") if xrm.type == "member_expression" else None
+    if owner is None:
+        return False
+    if owner.type == "identifier":
+        return owner.text == b"parent"
+    root = owner.child_by_field_name("object") if _prop(owner) == b"parent" else None
+    return root is not None and root.type == "identifier" and root.text == b"window"
+
+
+def _context_problem(xrm: Node, bound: frozenset[bytes], page: Page | None) -> str | None:
+    """Why the global context read off *xrm* is not proven, else None. *bound* is the file's own
+    `bound_names`; a page adds those of its other scripts.
+    """
+    if page is not None:
+        bound |= page.bound
+    if _is_parent_xrm(xrm):
+        owner = xrm.child_by_field_name("object")
+        if b"parent" in bound:
+            return "parent is bound in this file, so it may not be the parent frame"
+        if owner is not None and owner.type == "member_expression" and b"window" in bound:
+            return "window is bound in this file, so window.parent may not be the parent frame"
+        if _in_optional_chain(xrm, owner):
+            return "an optional chain: the rewrite would drop its short-circuit"
+        return page.no_parent or None if page is not None else None
+    if xrm.type == "member_expression":
+        return "a qualified Xrm other than parent.Xrm may be another frame"
+    if b"Xrm" in bound:
+        return "Xrm is bound in this file, so it may not be the global"
+    return page.no_xrm or None if page is not None else None
+
+
+def _context_notes(plan: Plan, seen: list[Node], page: Page | None) -> Plan:
+    """*plan* with the ledger notes the ``Xrm`` nodes *seen* call for."""
+    notes: list[str] = []
+    if any(_is_parent_xrm(x) for x in seen):
+        notes.append(PARENT_XRM_NOTE)
+    if page is not None and plan.edits and any(x.type == "identifier" for x in seen):
+        notes.append(PAGE_XRM_NOTE)
+    return replace(plan, notes=tuple(notes))
+
+
 def _in_optional_chain(*nodes: Node | None) -> bool:
     return any(n is not None and any(c.type == "optional_chain" for c in n.children) for n in nodes)
 
 
-def _plan_global_context(root: Node) -> Plan:
+_PAGE_FORM_ACCESS = (
+    "form access from a page has no mechanical rewrite: pass the page the formContext from the"
+    " form, through getContentWindow on its web resource control"
+)
+
+
+def _plan_global_context(root: Node, page: Page | None = None) -> Plan:
     """Rewrite ``Xrm.Page.context.<m>(...)`` to ``Xrm.Utility.getGlobalContext().<m>(...)``.
+
+    A ``parent.Xrm`` or ``window.parent.Xrm`` keeps its qualifier. In a *page* no other
+    transform reads ``Xrm.Page``, so its form access is listed here, site by site.
 
     Only a direct call of a `SAME_METHOD` is rewritten. Any other use of the context
     (an alias, an argument, a moved method) is unproven. Strings and comments are
@@ -230,16 +324,17 @@ def _plan_global_context(root: Node) -> Plan:
     """
     edits: list[Edit] = []
     unproven: list[Unproven] = []
-    shadowed = False
-    sites: list[Node] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        stack.extend(node.children)
-        shadowed = shadowed or _binds_xrm(node)
-        if _is_xrm_page_context(node):
-            sites.append(node)
-    for node in sites:
+    nodes = walk(root)
+    bound = bound_names(nodes)
+    seen: list[Node] = []
+    for node in nodes if page is not None else ():
+        xrm = node.child_by_field_name("object") if _prop(node) == b"Page" else None
+        if xrm is None or not _is_xrm(xrm):
+            continue
+        if node.parent is None or not _is_xrm_page_context(node.parent):
+            seen += [xrm] if _is_parent_xrm(xrm) else []
+            unproven.append(Unproven.at(node, _PAGE_FORM_ACCESS))
+    for node in filter(_is_xrm_page_context, nodes):
         parent = node.parent
         method = (
             parent.child_by_field_name("property")
@@ -254,16 +349,13 @@ def _plan_global_context(root: Node) -> Plan:
             and call.type == "call_expression"
             and call.child_by_field_name("function") == parent
         )
-        page = node.child_by_field_name("object")
-        xrm = page.child_by_field_name("object") if page is not None else None
-        if xrm is not None and xrm.type == "member_expression":
-            unproven.append(
-                Unproven.at(node, "a qualified Xrm (window.Xrm, parent.Xrm) may be another frame")
-            )
-        elif shadowed:
-            unproven.append(
-                Unproven.at(node, "Xrm is bound in this file, so it may not be the global")
-            )
+        found = _context_receiver(node)
+        if found is None:
+            continue
+        xrm, _ = found
+        seen.append(xrm)
+        if (problem := _context_problem(xrm, bound, page)) is not None:
+            unproven.append(Unproven.at(node, problem))
         elif _in_optional_chain(node, node.child_by_field_name("object"), parent, call):
             unproven.append(
                 Unproven.at(node, "an optional chain: the rewrite would drop its short-circuit")
@@ -282,16 +374,16 @@ def _plan_global_context(root: Node) -> Plan:
                 Unproven.at(node, f"{name} has no same-name method on getGlobalContext()")
             )
         else:
-            edits.append(Edit(node.start_byte, node.end_byte, _GLOBAL_CONTEXT))
-    edits.sort(key=lambda e: e.start)
-    unproven.sort(key=lambda u: u.line)
-    return Plan(tuple(edits), tuple(unproven))
+            text = (xrm.text or b"") + _GET_GLOBAL_CONTEXT
+            edits.append(Edit(node.start_byte, node.end_byte, text))
+    return _context_notes(_finish(edits, unproven), seen, page)
 
 
-register("global-context", Transform("javascript", (3,), _plan_global_context))
+register("global-context", Transform("javascript", (1, 3), _plan_global_context, needs_page=True))
 
 
-def _walk(root: Node) -> list[Node]:
+def walk(root: Node) -> list[Node]:
+    """Every node of the tree under *root*, itself included."""
     out: list[Node] = []
     stack = [root]
     while stack:
@@ -395,16 +487,18 @@ def _return_use(call: Node | None) -> ReturnUse:
     return "discarded" if parent.type == "expression_statement" else "other"
 
 
-def _plan_context_settings(root: Node) -> Plan:
+def _plan_context_settings(root: Node, page: Page | None = None) -> Plan:
     """Rewrite ``<context>.getUserName()`` and the other moved methods to the property.
 
-    The context is ``Xrm.Page.context`` or ``Xrm.Utility.getGlobalContext()``. Only a
+    The context is ``Xrm.Page.context`` or ``Xrm.Utility.getGlobalContext()``, on ``Xrm`` or on
+    ``parent.Xrm`` and ``window.parent.Xrm``, whose qualifier stays. Only a
     direct no-argument call is rewritten. ``getUserRoles()`` holds GUID strings and
     ``userSettings.roles`` holds lookup objects, which a callee can read as strings
     whatever the call site shows, so it is always unproven.
     """
-    nodes = _walk(root)
-    shadowed = any(_binds_xrm(n) for n in nodes)
+    nodes = walk(root)
+    bound = bound_names(nodes)
+    seen: list[Node] = []
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     for m in nodes:
@@ -414,9 +508,10 @@ def _plan_context_settings(root: Node) -> Plan:
         if name is None or recv is None or found is None or name.decode() not in CONTEXT_SETTINGS:
             continue
         xrm, direct = found
+        seen.append(xrm)
         call = _called(m)
         fn_node = recv.child_by_field_name("function") if not direct else None
-        reason: str | None = _xrm_problem(xrm, shadowed)
+        reason: str | None = _context_problem(xrm, bound, page)
         if reason is None and _in_optional_chain(
             recv, m, call, fn_node, recv.child_by_field_name("object")
         ):
@@ -440,14 +535,16 @@ def _plan_context_settings(root: Node) -> Plan:
             unproven.append(Unproven.at(m, reason or "not a direct call", use))
             continue
         gap = m.text[len(recv.text) : len(m.text) - len(name)]
-        head = _GLOBAL_CONTEXT if direct else recv.text
+        head = (xrm.text or b"") + _GET_GLOBAL_CONTEXT if direct else recv.text
         edits.append(
             Edit(recv.start_byte, call.end_byte, head + gap + CONTEXT_SETTINGS[name.decode()])
         )
-    return _finish(edits, unproven)
+    return _context_notes(_finish(edits, unproven), seen, page)
 
 
-register("context-settings", Transform("javascript", (3,), _plan_context_settings))
+register(
+    "context-settings", Transform("javascript", (1, 3), _plan_context_settings, needs_page=True)
+)
 
 
 def _is_get_global_context(node: Node) -> bool:
@@ -459,17 +556,19 @@ def _is_get_global_context(node: Node) -> bool:
     return is_name and _no_args(node)
 
 
-def _plan_server_url(root: Node) -> Plan:
+def _plan_server_url(root: Node, page: Page | None = None) -> Plan:
     """Rename ``<context>.getServerUrl()`` to ``getClientUrl()``.
 
     The context is ``Xrm.Page.context``, ``Xrm.Utility.getGlobalContext()`` or
-    ``GetGlobalContext()``. Only the method name is edited, so the text around it is
-    untouched. Equivalence of the two methods is the rule's judgment, not documented by
-    Microsoft: ``inventory verify`` is the proof. Any other receiver is unproven.
+    ``GetGlobalContext()``, the first two also on ``parent.Xrm``. Only the method name is
+    edited, so the text around it is untouched. Equivalence of the two methods is the rule's
+    judgment, not documented by Microsoft: ``inventory verify`` is the proof. Any other receiver
+    is unproven.
     """
-    nodes = _walk(root)
-    xrm_shadowed = any(_binds_xrm(n) for n in nodes)
-    gc_bound = any(_binds_name(n, b"GetGlobalContext") for n in nodes)
+    nodes = walk(root)
+    bound = bound_names(nodes)
+    gc_bound = b"GetGlobalContext" in (bound | page.bound if page is not None else bound)
+    seen: list[Node] = []
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     for m in nodes:
@@ -481,13 +580,14 @@ def _plan_server_url(root: Node) -> Plan:
         reason: str | None = None
         found = _context_receiver(recv)
         if found is not None:
-            reason = _xrm_problem(found[0], xrm_shadowed)
+            seen.append(found[0])
+            reason = _context_problem(found[0], bound, page)
         elif _is_get_global_context(recv):
             if gc_bound:
                 reason = "GetGlobalContext is bound in this file, so it may not be the global"
         else:
             reason = "the file does not prove the receiver is the global context"
-        chain = (*_walk(recv), *m.children, *(call.children if call else ()))
+        chain = (*walk(recv), *m.children, *(call.children if call else ()))
         if reason is None and any(n.type == "optional_chain" for n in chain):
             reason = "an optional chain: the rewrite would drop its short-circuit"
         elif reason is None and (call is None or not _no_args(call)):
@@ -498,10 +598,10 @@ def _plan_server_url(root: Node) -> Plan:
             unproven.append(Unproven.at(m, reason))
             continue
         edits.append(Edit(name.start_byte, name.end_byte, b"getClientUrl"))
-    return _finish(edits, unproven)
+    return _context_notes(_finish(edits, unproven), seen, page)
 
 
-register("server-url", Transform("javascript", (3,), _plan_server_url))
+register("server-url", Transform("javascript", (1, 3), _plan_server_url, needs_page=True))
 
 
 def _plan_grid_row(root: Node) -> Plan:
@@ -511,7 +611,7 @@ def _plan_grid_row(root: Node) -> Plan:
     ``getData()`` is the grid chain whatever the receiver. A ``getData()`` or
     ``getEntity()`` alone has a receiver the file does not prove, so it is unproven.
     """
-    nodes = _walk(root)
+    nodes = walk(root)
     edits: list[Edit] = []
     unproven: list[Unproven] = []
     in_chain: set[int] = set()
@@ -591,7 +691,7 @@ def _plan_mobile_offline(root: Node) -> Plan:
     namesake (``isAvailableOffline`` asks whether the table is in the user's offline
     profile), and any other use of the namespace is unproven.
     """
-    nodes = _walk(root)
+    nodes = walk(root)
     shadowed = any(_binds_xrm(n) for n in nodes)
     edits: list[Edit] = []
     unproven: list[Unproven] = []
@@ -642,7 +742,7 @@ def _plan_entity_save(root: Node) -> Plan:
     """
     edits: list[Edit] = []
     unproven: list[Unproven] = []
-    nodes = _walk(root)
+    nodes = walk(root)
     shadowed = any(_binds_xrm(n) for n in nodes)
     for call in nodes:
         if call.type == "member_expression":
@@ -711,7 +811,7 @@ _UTILITY_REVIEW = {
 
 def _plan_xrm_utility_review(root: Node) -> Plan:
     """List each ``Xrm.Utility.<method>`` use of the methods that moved to Xrm.Navigation."""
-    nodes = _walk(root)
+    nodes = walk(root)
     shadowed = any(_binds_xrm(n) for n in nodes)
     unproven: list[Unproven] = []
     for n in nodes:
@@ -740,7 +840,7 @@ def _plan_keypress_review(root: Node) -> Plan:
             call,
             f"{(_prop(fn) or b'').decode()} has no API replacement: use a custom control (PCF)",
         )
-        for call in _walk(root)
+        for call in walk(root)
         if call.type == "call_expression"
         and (fn := call.child_by_field_name("function")) is not None
         and (_prop(fn) or b"").decode() in _KEYPRESS
@@ -765,10 +865,10 @@ def _plan_soap_2011_review(root: Node) -> Plan:
     """
     named = {
         n.id: m
-        for n in _walk(root)
+        for n in walk(root)
         if n.type in ("string", "template_string") and (m := _SOAP_2011.search(n.text or b""))
     }
-    sites = [n for n in _walk(root) if n.id in named]
+    sites = [n for n in walk(root) if n.id in named]
     unproven: list[Unproven] = []
     for n in sites:
         parent, nested = n.parent, False
@@ -1201,14 +1301,14 @@ def _thread_helpers(
         if name in handlers or _owner(fn, defined)[0] is not None:
             continue
         params, body = fn.child_by_field_name("parameters"), fn.child_by_field_name("body")
-        inside = _walk(fn)
+        inside = walk(fn)
         sites, problems = _context_sites(fn, body or fn, inside, shadowed)
         reason: str | None = None
         text = name.decode()
         if len(defs) > 1:
             reason = f"{text} is defined more than once in this file"
             for extra, _ in defs[1:]:
-                more, left = _context_sites(extra, extra, _walk(extra), shadowed)
+                more, left = _context_sites(extra, extra, walk(extra), shadowed)
                 if more or left:
                     problems.append(Unproven.at(extra, reason))
         elif params is None or body is None or body.type != "statement_block":
@@ -1372,7 +1472,7 @@ def _plan_handler_context(
     A helper the handlers and commands reach is threaded too, see `_thread_helpers`; *outside*
     holds the names the rest of the inventory mentions, None where a script could not be read.
     """
-    nodes = _walk(root)
+    nodes = walk(root)
     table = _definitions(nodes)
     unsafe = _literal_problems(nodes)
     shadowed = any(_binds_xrm(n) for n in nodes)
@@ -1390,7 +1490,7 @@ def _plan_handler_context(
         fn = defs[0][0]
         params, body = fn.child_by_field_name("parameters"), fn.child_by_field_name("body")
         last = name.rsplit(".", 1)[-1].encode()
-        inside = _walk(fn)
+        inside = walk(fn)
         taken = {n.start_byte for _, n in defs}
         other = [
             n for n in nodes if n.type in _NAMES and n.text == last and n.start_byte not in taken

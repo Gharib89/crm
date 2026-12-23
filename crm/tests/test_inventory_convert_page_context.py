@@ -1,0 +1,249 @@
+"""`crm inventory convert`: context calls in HTML pages and through ``parent.Xrm`` (#1443).
+
+One inventory holds a page per case, with a form, a dashboard and a sitemap that open them. It
+runs through `assess`, `packages` and the `convert` CLI, then each test asserts the ledger and
+the files under `--out`.
+"""
+
+# pyright: basic
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from crm.cli import cli
+from crm.core import inventory_assess as assess
+from crm.core.inventory_packages import build_packages, write_packages
+from crm.core.inventory_source_map import map_source
+from crm.tests.test_inventory_convert import _record as _web
+from crm.tests.test_inventory_convert_odata import SVC, _entity, _write
+from crm.tests.test_inventory_packages import _record
+
+GC = "Xrm.Utility.getGlobalContext()"
+CTX = "Xrm.Page.context"
+PAGE_RULE, URL_RULE = "web-resource-xrm-page", "web-resource-get-server-url"
+SETTINGS_RULE = "web-resource-context-settings"
+CLIENT_CONTEXT = '<script src="../ClientGlobalContext.js.aspx"></script>'
+READ = (
+    "var req = new XMLHttpRequest();\n"
+    f'req.open("GET", "{SVC}/AccountSet?$select=Name", false);\nreq.send();\n'
+)
+
+
+def _html(*scripts: str, head: str = "", body: str = "<body></body>") -> str:
+    code = "\n".join(f"<script>\n{s}</script>" for s in scripts)
+    return f"<html>\n<head>\n{head}\n{code}\n</head>\n{body}\n</html>\n"
+
+
+CALLS = (
+    f"var u = parent.{CTX}.getServerUrl();\n"
+    f"var n = window.parent.{CTX}.getUserName();\n"
+    f"var v = parent.{CTX}.getVersion();\n"
+)
+FORM_PAGES = {
+    "calls": _html(CALLS),
+    "mixed": _html(
+        "var a = 1;\n",
+        f"var v = parent.{CTX}.getVersion();\nvar x = parent.Xrm.Page.getAttribute('name');\n"
+        "var p = parent.Xrm.Page;\n",
+    ),
+    "both": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "shadow": _html("var parent = {};\n", f"var v = parent.{CTX}.getVersion();\n"),
+    "others": _html(
+        f"var a = top.{CTX}.getVersion();\nvar b = window.{CTX}.getVersion();\n"
+        f"var c = parent.parent.{CTX}.getVersion();\nvar d = opener.{CTX}.getVersion();\n"
+        f"var e = parent?.{CTX}.getVersion();\n"
+    ),
+    "handler": _html(
+        f"var v = parent.{CTX}.getVersion();\n",
+        body=f'<body>\n<!-- {CTX} -->\n<a onclick="go(parent.{CTX}.getVersion())">x</a></body>',
+    ),
+    "comment": _html(f"// parent.{CTX}.getVersion()\n"),
+    "odata": _html(f"var v = parent.{CTX}.getVersion();\n{READ}"),
+}
+OTHER_PAGES = {
+    "map": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "alone": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "board": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "global": _html(
+        f"var v = {CTX}.getVersion();\nvar u = GetGlobalContext().getServerUrl();\n",
+        head=CLIENT_CONTEXT,
+    ),
+    "bare": _html(f"var v = {CTX}.getVersion();\nvar u = GetGlobalContext().getServerUrl();\n"),
+    "alias": _html(
+        "window.Xrm = window.parent.Xrm;\n", f"var v = {CTX}.getVersion();\n", head=CLIENT_CONTEXT
+    ),
+}
+SCRIPT = f"function f() {{\n  return parent.{CTX}.getServerUrl();\n}}\n"
+
+
+def _url(page: str) -> str:
+    return f"<control><parameters><Url>new_/html/{page}.htm</Url></parameters></control>"
+
+
+def _run(root: Path, *flags: str, drop: str | None = None) -> dict:
+    """*drop* names a form artifact to delete after the packages are made."""
+    folder = root / "inv"
+    folder.mkdir(parents=True)
+    records = [
+        _web(f"new_/html/{n}.htm", text, folder, code=1, ext="htm")
+        for n, text in {**FORM_PAGES, **OTHER_PAGES}.items()
+    ]
+    records.append(_web("new_/scripts/lib.js", SCRIPT, folder))
+    for name, code, pages in (("Main", 2, FORM_PAGES), ("Board", 0, ("board",))):
+        fields = {"entity": "account", "form_type": code, "name": name}
+        fields |= {"handlers": [], "libraries": []}
+        xml = f"<form>{''.join(map(_url, pages))}</form>"
+        records.append(_record("form", fields, folder, files=[("form.xml", xml)]))
+    areas = "".join(f'<SubArea Url="$webresource:new_/html/{p}.htm" />' for p in ("map", "both"))
+    sitemap = f"<SiteMap>{areas}</SiteMap>"
+    records.append(
+        _record("sitemap", {"unique_name": None}, folder, files=[("sitemap.xml", sitemap)])
+    )
+    _write(folder, "crm2011", records, ("web_resource", "form", "sitemap"))
+    target = _entity("account", "accounts", {"name": "String", "accountid": "Uniqueidentifier"})
+    _write(root / "target", "onprem", target, ("entity", "attribute"))
+    findings = root / "findings.json"
+    findings.write_text(assess.dump_findings(assess.assess(folder, "online")), encoding="utf-8")
+    (root / "repo").mkdir()
+    source = map_source(folder, root / "repo")
+    built = build_packages(folder, source, None, assess.read_findings(findings))
+    write_packages(built, root / "packages")
+    if drop is not None:
+        form = next(r for r in records if r.kind == "form" and r.fields["name"] == drop)
+        (folder / form.artifacts[0].path).unlink()
+    args = ["--json", "inventory", "convert", str(folder), "--findings", str(findings)]
+    args += ["--packages", str(root / "packages"), "--target-inventory", str(root / "target")]
+    res = CliRunner().invoke(cli, [*args, "--out", str(root / "out"), *flags])
+    assert res.exit_code == 0, res.output
+    ledger = json.loads((root / "out" / "ledger.json").read_text(encoding="utf-8"))
+    return {"out": root / "out", "entries": ledger["entries"]}
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    return _run(tmp_path_factory.mktemp("page-context"))
+
+
+def _entries(run: dict, page: str) -> dict[str, dict]:
+    name = page if "/" in page else f"new_/html/{page}.htm"
+    return {e["rule"]: e for e in run["entries"] if e["name"] == name}
+
+
+def _patched(run: dict, entry: dict) -> str:
+    assert entry["status"] == "patched"
+    return (run["out"] / entry["files"]["patched"]).read_text(encoding="utf-8")
+
+
+def _reviews(run: dict, page: str, rule: str = PAGE_RULE) -> list[tuple[int | None, str]]:
+    return [(m["line"], m["reason"]) for m in _entries(run, page)[rule]["manual_review"]]
+
+
+def test_a_page_on_a_form_gets_its_qualified_context_calls_rewritten(run):
+    entries = _entries(run, "calls")
+    assert set(entries) == {PAGE_RULE, URL_RULE, SETTINGS_RULE}
+    assert all(e["status"] == "patched" and not e["manual_review"] for e in entries.values())
+    assert _patched(run, entries[PAGE_RULE]) == _html(
+        f"var u = parent.{GC}.getClientUrl();\n"
+        f"var n = window.parent.{GC}.userSettings.userName;\n"
+        f"var v = parent.{GC}.getVersion();\n"
+    )
+
+
+def test_a_script_keeps_the_qualifier_too(run):
+    entry = _entries(run, "new_/scripts/lib.js")[PAGE_RULE]
+    assert _patched(run, entry) == f"function f() {{\n  return parent.{GC}.getClientUrl();\n}}\n"
+
+
+@pytest.mark.parametrize("page", ["calls", "mixed", "map", "new_/scripts/lib.js"])
+def test_the_ledger_says_parent_xrm_is_deprecated(run, page):
+    (note,) = _entries(run, page)[PAGE_RULE]["notes"]
+    assert "parent.Xrm" in note and "deprecated" in note
+
+
+def test_an_entry_without_a_note_has_no_notes_field(run):
+    assert "notes" not in _entries(run, "bare")[PAGE_RULE]
+
+
+def test_form_access_stays_manual_review_at_its_own_line(run):
+    entry = _entries(run, "mixed")[PAGE_RULE]
+    text = _patched(run, entry)
+    assert f"parent.{GC}.getVersion()" in text and "parent.Xrm.Page.getAttribute" in text
+    lines = text.split("\n")
+    assert [lines[m["line"] - 1] for m in entry["manual_review"]] == [
+        "var x = parent.Xrm.Page.getAttribute('name');",
+        "var p = parent.Xrm.Page;",
+    ]
+    assert all("form access" in m["reason"] for m in entry["manual_review"])
+
+
+@pytest.mark.parametrize(
+    ("page", "said"),
+    [
+        ("map", "sitemap"),
+        ("both", "sitemap"),
+        ("alone", "no form"),
+        ("board", "dashboard"),
+    ],
+)
+def test_a_page_opened_another_way_keeps_an_entry_that_says_so(run, page, said):
+    assert _entries(run, page)[PAGE_RULE]["status"] == "manual-review"
+    ((line, reason),) = _reviews(run, page)
+    assert line == 5 and "parent.Xrm" in reason and said in reason
+
+
+def test_any_other_qualifier_stays_manual_review(run):
+    assert _entries(run, "others")[PAGE_RULE]["status"] == "manual-review"
+    assert [line for line, _ in _reviews(run, "others")] == [5, 6, 7, 8, 9]
+
+
+def test_a_name_another_script_of_the_page_binds_is_not_the_frame(run):
+    ((_, reason),) = _reviews(run, "shadow")
+    assert "parent is bound" in reason
+    ((_, reason),) = _reviews(run, "alias")
+    assert "Xrm is bound" in reason
+
+
+def test_an_unqualified_xrm_needs_the_client_context_script(run):
+    entries = _entries(run, "global")
+    text = _patched(run, entries[PAGE_RULE])
+    assert f"var v = {GC}.getVersion();\nvar u = GetGlobalContext().getClientUrl();" in text
+    assert "ClientGlobalContext.js.aspx" in entries[PAGE_RULE]["notes"][0]
+    ((line, reason),) = _reviews(run, "bare")
+    assert line == 5 and "ClientGlobalContext.js.aspx" in reason
+    assert _entries(run, "bare")[URL_RULE]["status"] == "patched"
+
+
+def test_a_call_outside_the_inline_scripts_is_listed_at_its_line(run):
+    entry = _entries(run, "handler")[PAGE_RULE]
+    assert _patched(run, entry).count(GC) == 1
+    ((line, reason),) = _reviews(run, "handler")
+    assert line is not None
+    assert FORM_PAGES["handler"].split("\n")[line - 1].startswith("<a onclick=")
+    assert "outside" in reason
+
+
+def test_a_match_that_is_only_a_comment_is_not_silent(run):
+    ((line, _),) = _reviews(run, "comment")
+    assert line is None
+
+
+def test_a_page_whose_adapter_cannot_register_keeps_its_context_edits(run, tmp_path):
+    entries = _entries(run, "odata")
+    assert f"parent.{GC}.getVersion()" in _patched(run, entries[PAGE_RULE])
+    assert "OrganizationData.svc/AccountSet" in _patched(run, entries[PAGE_RULE])
+    assert entries["web-resource-odata-v2"]["status"] == "manual-review"
+    named = _run(tmp_path, "--adapter-resource", "new_/adapter.js")
+    text = _patched(named, _entries(named, "odata")["web-resource-odata-v2"])
+    assert f"parent.{GC}.getVersion()" in text and '<script src="../adapter.js">' in text
+    assert "<script src=" not in _patched(named, _entries(named, "calls")[PAGE_RULE])
+
+
+def test_an_unreadable_graph_leaves_the_qualified_calls(tmp_path):
+    run = _run(tmp_path, drop="Main")
+    ((_, reason),) = _reviews(run, "both")
+    assert "cannot be read" in reason

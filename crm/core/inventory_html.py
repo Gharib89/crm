@@ -1,4 +1,4 @@
-"""HTML page half of the OData v2 transforms of `crm inventory convert` (ADR 0034, #1182).
+"""HTML page half of `crm inventory convert`: OData v2 and context calls (ADR 0034).
 
 A web resource page (type 1) loads libraries with ``<script src>`` and may carry inline scripts.
 This module locates each script tag in the page text with the standard library's `html.parser`,
@@ -12,13 +12,14 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from crm.core.code_parse import error_count, parse
-from crm.core.inventory_transforms import Edit, Plan, Unproven
+from crm.core.code_text import live_code
+from crm.core.inventory_transforms import Edit, Plan, Unproven, assigns_xrm, bound_names, walk
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -167,6 +168,7 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
     cleared = 0
     adapter = ()
     tables: frozenset[str] = frozenset()
+    notes: dict[str, None] = {}
     for tag in tags:
         if tag.src is not None or not tag.javascript:
             continue
@@ -174,11 +176,65 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
         sub = plan(parse(language, text[low:high]))
         shift = text.count(b"\n", 0, low)
         edits += [Edit(e.start + low, e.end + low, e.text) for e in sub.edits]
-        unproven += [Unproven(u.line + shift, u.reason) for u in sub.unproven]
+        unproven += [replace(u, line=u.line + shift, column=None) for u in sub.unproven]
         cleared += len(sub.edits) if sub.cleared is None else sub.cleared
         adapter += sub.adapter
         tables |= sub.tables
-    return Plan(tuple(edits), tuple(unproven), cleared=cleared, adapter=adapter, tables=tables)
+        notes.update(dict.fromkeys(sub.notes))
+    return Plan(
+        tuple(edits),
+        tuple(unproven),
+        cleared=cleared,
+        adapter=adapter,
+        tables=tables,
+        notes=tuple(notes),
+    )
+
+
+def page_names(text: bytes, language: str) -> frozenset[bytes]:
+    """The `SCOPE_NAMES` a page's inline classic scripts bind, ``window.Xrm = ...`` included."""
+    names: frozenset[bytes] = frozenset()
+    for tag in script_tags(text) or ():
+        if tag.src is None and tag.javascript:
+            nodes = walk(parse(language, text[tag.body[0] : tag.body[1]]))
+            names |= bound_names(nodes)
+            names |= {b"Xrm"} if any(assigns_xrm(n) for n in nodes) else frozenset()
+    return names
+
+
+def loads_client_context(text: bytes) -> bool:
+    """True when a script tag of the page loads ``ClientGlobalContext.js.aspx``."""
+    return any(
+        re.split(r"[?#]", t.src)[0].rpartition("/")[2].lower() == "clientglobalcontext.js.aspx"
+        for t in script_tags(text) or ()
+        if t.src is not None
+    )
+
+
+def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | str:
+    """*plan* with a site for each live match of *pattern* outside the page's inline classic
+    scripts (an event attribute, a ``javascript:`` address, a script of another type).
+
+    Returns the reason instead when *pattern* matches only text no browser runs, so a finding on
+    the page is never silent.
+    """
+    page = text.decode("utf-8")
+    code, _ = live_code(HTML_PAGE, page)
+    bodies = [t.body for t in script_tags(text) or () if t.src is None and t.javascript]
+    live = [len(page[: m.start()].encode("utf-8")) for m in pattern.finditer(code)]
+    if not (live or plan.edits or plan.unproven) and pattern.search(page):
+        return "the rule matches only a comment, a string or the markup, not code the page runs"
+    outside = [
+        Unproven(
+            text.count(b"\n", 0, at) + 1,
+            "the call is outside the page's inline scripts (an attribute or a script of another"
+            " type), which convert does not rewrite",
+        )
+        for at in live
+        if not any(low <= at < high for low, high in bodies)
+    ]
+    sites = sorted((*plan.unproven, *outside), key=lambda u: u.line)
+    return replace(plan, unproven=tuple(sites))
 
 
 def inline_errors(text: bytes, language: str) -> int | None:
