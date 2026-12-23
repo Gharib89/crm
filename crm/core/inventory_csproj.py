@@ -125,6 +125,11 @@ def _read(text: str) -> Element | str:
     return root
 
 
+def _is_sdk_style(root: Element) -> bool:
+    """Whether the project names its SDK, as an attribute or as an element."""
+    return root.get("Sdk") is not None or root.find("Sdk") is not None
+
+
 def _declared_version(root: Element) -> tuple[str | None, str | None]:
     """The one unconditional ``TargetFrameworkVersion`` text (None: absent), or None and why not."""
     declared = [
@@ -214,7 +219,7 @@ def detect_csproj(text: str) -> Detection:
     root = _read(text)
     if isinstance(root, str):
         return Detection(reason=root)
-    if root.get("Sdk") is not None:
+    if _is_sdk_style(root):
         return Detection()
     declared, problem = _declared_version(root)
     if problem is not None:
@@ -235,8 +240,9 @@ def item_path(spec: str, folder: str) -> str | None:
     return posixpath.normpath(spec if rooted else f"{folder or '.'}/{spec}")
 
 
-def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The paths a project's ``Compile`` items include and those it imports, as written.
+def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | str:
+    """The paths a project's ``Compile`` items include and those it imports, as written, or why the
+    project cannot be read.
 
     Items under every condition count, and an ``Exclude`` is not applied. A task that outputs into
     ``Compile`` adds the item list ``@(Compile)``, whose files only a build knows. An SDK-style
@@ -244,7 +250,7 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """
     root = _read(text)
     if isinstance(root, str):
-        return (), ()
+        return root
     items = tuple(
         path.strip()
         for el in root.iter()
@@ -254,7 +260,7 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     )
     if any(el.get("ItemName", "").strip().lower() == "compile" for el in root.iter("Output")):
         items += ("@(Compile)",)
-    if root.get("Sdk") is not None:
+    if _is_sdk_style(root):
         items += ("**/*.cs",)
     return items, tuple(el.get("Project", "") for el in root.iter("Import"))
 
@@ -283,7 +289,7 @@ def plan_csproj(
     root = _read(text)
     if isinstance(root, str):
         return _whole(root)
-    if root.get("Sdk") is not None:
+    if _is_sdk_style(root):
         return _whole("already SDK-style: the retarget reads old-style projects only")
     props = {p.tag.lower(): p for g in root.iter("PropertyGroup") for p in g}
     if "projecttypeguids" in props:

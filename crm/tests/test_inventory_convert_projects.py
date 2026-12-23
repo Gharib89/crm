@@ -259,14 +259,17 @@ CONTEXT = (
 )
 
 
-@pytest.mark.parametrize("library", ["old-style", "sdk-style"])
+@pytest.mark.parametrize("library", ["old-style", "sdk-style", "sdk-element"])
 def test_a_library_that_uses_the_namespace_keeps_the_reference_of_its_users(
     tmp_path: Path, library: str
 ) -> None:
     """The compiler asks for the assembly of a base type wherever an inherited member is used."""
     shared = _project("Contoso.Shared", extra_reference=CLIENT_REF)
+    items = f"<ItemGroup>{CLIENT_REF}</ItemGroup></Project>"
     if library == "sdk-style":
-        shared = f'<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{CLIENT_REF}</ItemGroup></Project>'
+        shared = f'<Project Sdk="Microsoft.NET.Sdk">{items}'
+    elif library == "sdk-element":
+        shared = f'<Project><Sdk Name="Microsoft.NET.Sdk" />{items}'
     files = {
         CLIENT: _uses("Contoso.Client", "Contoso.Middle").replace(COMPILE, COMPILE + CLIENT_REF),
         "src/Contoso.Middle/Contoso.Middle.csproj": _uses("Contoso.Middle", "Contoso.Shared"),
@@ -281,6 +284,16 @@ def test_a_library_that_does_not_use_the_namespace_holds_no_reference(tmp_path: 
     text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
     shared = _project("Contoso.Shared", extra_reference=CLIENT_REF)
     _assert_dropped(*_convert(tmp_path, {CLIENT: text, LIBRARY: shared}))
+
+
+@pytest.mark.parametrize("broken", ["&", "<Unclosed>"])
+def test_a_library_project_that_does_not_parse_keeps_the_reference(
+    tmp_path: Path, broken: str
+) -> None:
+    text = _uses("Contoso.Client", "Contoso.Shared").replace(COMPILE, COMPILE + CLIENT_REF)
+    shared = _project("Contoso.Shared", extra_reference=CLIENT_REF).replace(END, broken + END)
+    reason = _kept(*_convert(tmp_path, {CLIENT: text, LIBRARY: shared}))
+    assert f"it references {LIBRARY}: the project is not well-formed XML" in reason
 
 
 def test_a_library_that_is_not_read_keeps_the_reference(tmp_path: Path) -> None:

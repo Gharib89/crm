@@ -168,7 +168,10 @@ def namespace_use(
     it compiles names it. *files* is `repository_files` of *repo*.
     """
     folder = posixpath.dirname(project)
-    items, imports = compile_inputs(text)
+    inputs = compile_inputs(text)
+    if isinstance(inputs, str):
+        return inputs
+    items, imports = inputs
     unsettled: list[str] = []
     for spec in items:
         paths = _resolve(spec, folder, files)
