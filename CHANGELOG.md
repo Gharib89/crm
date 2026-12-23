@@ -9,6 +9,43 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.129.10 (2026-12-23)
+
+### Bug Fixes
+
+- **rules**: Assess flags web resources that depend on browser XSLT
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+- **rules**: Keep lines and time bounds on malformed web resource markup
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+- **rules**: Parse an event handler with its entities decoded, then restore its columns
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+- **rules**: Read malformed pages, XML and non-UTF-8 text the way a browser does
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+- **rules**: Read raw-text HTML elements as text in the XSLT rules
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+### Documentation
+
+- **rules**: Say what to do with an unreadable script and where rule sources live
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+### Testing
+
+- **rules**: Make the DOCTYPE timing cases reach the page reader
+  ([#1454](https://github.com/Gharib89/crm/pull/1454),
+  [`8a17740`](https://github.com/Gharib89/crm/commit/8a1774069f64d7953eafd706479f943bd852e6cc))
+
+
 ## v1.129.9 (2026-12-23)
 
 ### Bug Fixes
