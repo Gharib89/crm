@@ -99,9 +99,7 @@ stop at the first gate that fails.
    script prove nothing: note them for the tests in step 6 and go on. Do the same when
    the user declines. Skip the step when convert patched no web resource (the command
    exits 1 and says so). A script you finish by hand gets the same comparison and gate
-   against its original, before step 5, and then `crm inventory check-edit` with the
-   target inventory. Gate: `status` is `pass`, and each `unchecked` name was read by hand
-   or is a recorded unknown. On `not_run`, fix the target inventory as `reasons` says.
+   against its original, before step 5.
 3. `git apply --check`, then `git apply`, in the repository. Gate: the check
    passes; a failed check means re-run `map-source` and convert again, or edit by hand.
 4. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with
@@ -110,7 +108,11 @@ stop at the first gate that fails.
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
    re-run convert from a fresh extract of the deployed code; `not_checkable` rows stay tasks.
-5. Build and check in the repository's own toolchain. Gate: green.
+5. `crm inventory check-edit` with the target inventory, on each script you wrote or
+   finished by hand, also when step 2 was skipped or declined: it runs no code. Then build
+   and check in the repository's own toolchain. Gate: the build is green, no script reads
+   `fail`, and each `unchecked` name, `not_answered` name and `not_run` script is resolved
+   as the `crm` skill's convert page (`inventory-convert.md`) says or is a recorded unknown.
 6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.
 

@@ -150,7 +150,7 @@ _REEXTRACT = (
 )
 _SEE = "; see `target_warnings` in the ledger"
 """Added to a refusal that a `check_target` warning can explain."""
-_OWNERS = ("systemuser", "team")
+OWNERS = ("systemuser", "team")
 """The entities an owner lookup points at, all through its one relationship to ``owner``."""
 
 
@@ -189,7 +189,7 @@ def target_of(inv: Inventory) -> Target:
                 lookup = navs.setdefault(entity, {}).setdefault(
                     str(f.get("referencing_attribute") or ""), {}
                 )
-                for each in _OWNERS if to == "owner" else (to,):
+                for each in OWNERS if to == "owner" else (to,):
                     lookup[each] = str(f["navigation_property"])
     entities: dict[str, TargetEntity] = {}
     stock_left_out = inv.scope.system == "excluded"
@@ -772,6 +772,10 @@ class Scopes:
             return f"`{name}` is never assigned"
         return None
 
+    def held(self) -> dict[int, _Binding]:
+        """The variable each assigned value is held in, by the id of the value's node."""
+        return {v.id: b for b, values in self.values.items() for v in values}
+
     def why_not_at(self, b: _Binding, read: Node) -> str | None:
         """Why the follow cannot take *b* to its value at *read*, or None when it can."""
         why = self.why_not(b)
@@ -1157,7 +1161,7 @@ def url_chains(strings: list[Node], scopes: Scopes, templates: bool = False) -> 
 
     With *templates*, a chain inside a template literal's ``${}`` goes on as that literal.
     """
-    held = {v.id: b for b, values in scopes.values.items() for v in values}
+    held = scopes.held()
     out: dict[int, Node] = {}
     todo = list(strings)
     while todo:

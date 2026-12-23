@@ -204,14 +204,17 @@ To cite a script's `evidence` in a verification result, pass the file to
 ## Checking the names in an edited script (`crm inventory check-edit`)
 
 Run it on each script you wrote or finished by hand, before deploying it. It takes the same
-target inventory as convert. In `checks`, read `status`, then every row of `names` by `state`:
+target inventory as convert (`reference/inventory.md` says how to extract it).
 
-- `unknown`: the target does not have the name at that `line`. Correct it from `reason` or from
-  the target's metadata, never by guessing a spelling, and run the check again.
-- `not_answered`, or `status` `not_run`: the script is not at fault and nothing is proven. Fix the
-  target inventory as `reasons` says.
-- `unchecked`: the name is built at run time, or no inventory records it (an action, a function,
-  FetchXML). Check each one by hand; a pass does not cover it.
+Exit 0 covers `not_run` too. In `checks`, read `status` first: on `not_run`, `reasons` says
+whether to fix the target inventory and run the check again, or that the script spells out no
+name to look up. Then read every row of `names` by `state`:
 
-Exit 0 covers `not_run` too, so read `status` with it. A pass is about names only: it does not
-show that the script works.
+- `unknown`: the name at that `line` is wrong for the target. Correct it from `reason` or from the
+  target's metadata, and run the check again.
+- `not_answered`: the target inventory cannot tell, so the name is unproven. Fix the inventory as
+  `reason` says and run the check again.
+- `unchecked`: the check could not look the name up, and `reason` says why. Check it by hand.
+
+Done when no row reads `unknown` and every `not_answered` and `unchecked` row is resolved or
+reported as unproven. That proves names only: it does not show that the script works.

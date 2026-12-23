@@ -1824,8 +1824,15 @@ It reads the names the script spells out in:
   `updateRecord` and `deleteRecord`: the table, the query options and the keys of the record.
 
 A URL or a record held in a variable is followed when the variable is assigned once in the same
-file. Names are case-sensitive, as they are for the Web API: `$select=Name` is unknown where the
-column is `name`.
+file. Where the script passes one to a call the check does not follow (`.concat`,
+`Object.assign`, a function of your own), that is listed as `unchecked`. Names are case-sensitive, as
+they are for the Web API: `$select=Name` is unknown where the column is `name`. A lookup compared
+with a value needs its query name, so `$filter=primarycontactid eq <id>` is unknown and
+`_primarycontactid_value` is not.
+
+An entity set name with a capital or a publisher prefix that the target lacks can be an action or a
+function, which no inventory records. It reads `unchecked`, unless a record id or a query option
+follows it.
 
 `data.checks` has one entry per check. The one there is today is `web_api_names`:
 
@@ -1840,16 +1847,18 @@ column is `name`.
 |---|---|
 | `unknown` | the target does not have this name; `reason` gives the right spelling where only the case differs |
 | `not_answered` | the target inventory cannot tell: the table is outside its scope, or the extract did not record that kind of name |
-| `unchecked` | the script builds the name at run time, or no inventory records it (a function, an action, a name in FetchXML) |
+| `unchecked` | the check could not look the name up, and `reason` says why: the script builds it at run time, no inventory records it (a function, an action, a name in FetchXML), or the check cannot tell which table it belongs to |
 
 **A pass does not cover the names listed as `unchecked`,** and it does not make a work package
 `complete`: that needs [`crm inventory verify`](#verify-work-packages). The keys of a body sent with
-`fetch` or `XMLHttpRequest` are read only where they end in `@odata.bind`. A few platform columns that an
+`fetch` or `XMLHttpRequest` are read only where they end in `@odata.bind`, and an `@odata.type` value
+is not read. A few platform columns that an
 extract records but the Web API does not serve, such as `annotation.isprivate`, read as found.
 
 The check is `not_run`, with exit 0 and a warning on stderr, when the target inventory records no
 entity set names, when it could not answer for a name and no other name is unknown, or when the
-script spells out no name. Fix the target inventory as `reasons` says and run it again.
+script spells out no name. `reasons` says which. For the first two, fix the target inventory and run
+the check again; in the last case there is nothing to look up.
 
 Exit **0** when no name is unknown; **1** when one is, when the file does not parse as JavaScript
-(`error` names the line), or when an input cannot be read; **2** for a path that does not exist.
+(`error` names the line) or is an HTML page, or when an input cannot be read; **2** for a path that does not exist.

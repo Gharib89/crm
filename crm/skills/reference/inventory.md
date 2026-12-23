@@ -143,9 +143,9 @@ it needs no profile and no network.
   the stock components included (calls name stock tables such as `contact`),
   and re-extract a target whose `attribute` records lack `schema_name`, whose date
   attributes lack `date_behavior` or whose one-to-many relationships lack
-  `navigation_property`. `check-edit` also reads the `referenced_navigation_property`
-  of a one-to-many relationship; without it a collection name it cannot find reads
-  `not_answered`.
+  `navigation_property`. For `check-edit`, re-extract also where they lack
+  `referenced_navigation_property`: without it, a wrong column or navigation name on the
+  referenced table reads `not_answered` instead of `unknown`.
 - **An inactive form in the later stage is a finding, and `diff` misses it against CRM
   2011.** A v9 extract records `active` on each `form` record (from `formactivationstate`);
   a CRM 2011 extract or an older one has none, so `diff` skips it where one side lacks it

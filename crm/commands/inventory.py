@@ -1348,13 +1348,13 @@ def inventory_check_edit_cmd(ctx: CLIContext, script: Path, target_inventory: Pa
     target, in the same case. `names` lists the others with their `line`, `kind`, `looked_up_on`,
     `reason` and `state`: unknown (the target does not have it), not_answered (the target
     inventory cannot tell: a table outside its scope, a kind not completely read) or unchecked
-    (built at run time, or a name no inventory records, such as an action). `checked` counts the
-    names the target gave an answer for.
+    (built at run time, on a table the check cannot tell, or a name no inventory records, such as
+    an action). `checked` counts the names the target gave an answer for.
 
-    Exits 1 when a name is unknown, or when SCRIPT does not parse or an input cannot be read.
-    A check that is not_run says why in `reasons`, warns on stderr and leaves the exit code 0:
-    the target inventory records no entity set names, it could not answer for every name, or the
-    script spells out no name. A pass does not cover the names listed as unchecked.
+    Exits 1 when a name is unknown, when SCRIPT does not parse or is an HTML page, or when an input
+    cannot be read. A check that is not_run says why in `reasons`, warns on stderr and leaves the
+    exit code 0: the target inventory records no entity set names, it could not answer for every
+    name, or the script spells out no name. A pass does not cover the names listed as unchecked.
     """
     try:
         report = check_edit(script, target_inventory)

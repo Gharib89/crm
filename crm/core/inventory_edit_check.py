@@ -7,8 +7,9 @@ script spells out in Web API URLs, in their query options, in ``@odata.bind`` ke
 
 A URL is followed through variables with the follow convert uses (`Scopes`, `expand`). What the
 script does not spell out is a hole in the text: a hole where a value goes is ignored, and one
-where a name goes is listed as ``unchecked``. So is a query option, a bind key or a base address
-the reader cannot tie to a table, so a name is never dropped without a row.
+where a name goes is listed as ``unchecked``. So is a query option, a bind key, a base address or
+a record the reader cannot tie to a table, and a text or record that a call it does not follow can
+change. Not read at all: the plain keys of a body sent without ``Xrm.WebApi``, and ``@odata.type``.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from crm.core.code_parse import error_count, parse
 from crm.core.inventory import InventoryError, normalize_text, read_inventory
-from crm.core.inventory_names import FOUND, NOT_ANSWERED, UNKNOWN, Answer, Names
+from crm.core.inventory_names import FOUND, NOT_ANSWERED, UNKNOWN, Answer, Names, Use
 from crm.core.inventory_odata import Scopes, check_target, expand, target_of, url_chains
 from crm.core.inventory_transforms import walk
 
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 UNCHECKED = "unchecked"
 NAME_STATES = (UNKNOWN, NOT_ANSWERED, UNCHECKED)
 """What a listed name reads; a name the target holds is only counted."""
-STATUSES = ("pass", "fail", "not_run")
 NOTE = (
     "a pass says that the names the script spells out exist in the target inventory. It does not"
     " cover the names listed as unchecked, and it is not `complete`: that needs `crm inventory"
@@ -46,8 +46,13 @@ _RUN_TIME = "built at run time"
 _HOLE = "\x00"
 """Stands in for a piece of text the script builds at run time."""
 
-_API = re.compile(r"/api/data/(?:v[\d.\x00]*|\x00)", re.IGNORECASE)
-_OPTION = re.compile(r"\$(?:select|filter|expand|orderby)=", re.IGNORECASE)
+_API_PATH = "api/data/"
+_API = re.compile(rf"(?<!\w){_API_PATH}(?:v[\d.\x00]*|\x00)", re.IGNORECASE)
+_URL_END = re.compile(r"\s+HTTP/\d|#")
+"""What ends a URL in a longer text: the protocol of a ``$batch`` request line, or a fragment."""
+_NAME = re.compile(r"[A-Za-z_]\w*")
+_OPTION = re.compile(r"\$(?:select|filter|expand|orderby)(?:=|['\"`]$)", re.IGNORECASE)
+"""A query option with its value, or alone as the whole end of a literal."""
 _V2 = re.compile(r"OrganizationData\.svc", re.IGNORECASE)
 _BIND = "@odata.bind"
 _WEBAPI = re.compile(r"(?i)(?:^|\.)webapi(?:\.(?:online|offline))?$")
@@ -59,7 +64,12 @@ _METHODS = {
     "deleteRecord": (None, None),
 }
 """The Xrm.WebApi methods, with the position of their query options and of their record."""
+_KEEPS_RECORD = re.compile(r"^(?:console|JSON)\.|\.(?:createRecord|updateRecord)$")
+"""The calls that take a record and leave its keys alone."""
+_LITERALS = frozenset(("string", "template_string", "number", "true", "false", "null", "undefined"))
 _EXECUTES = frozenset(("execute", "executeMultiple"))
+_MEMBERS = ("member_expression", "subscript_expression")
+_ASSIGNS = ("assignment_expression", "augmented_assignment_expression")
 _METADATA_SETS = frozenset(
     (
         "EntityDefinitions",
@@ -221,6 +231,8 @@ class _Reader:
     )
     used: set[int] = field(default_factory=set[int])
     """The ids of the literals a URL, an option list or a bind key was read from."""
+    records: set[tuple[int, str]] = field(default_factory=set[tuple[int, str]])
+    """The variables whose record is being read, so one that holds itself ends."""
 
     def __post_init__(self) -> None:
         self.nodes = walk(self.root)
@@ -238,7 +250,7 @@ class _Reader:
         self.rows[NameRow(UNCHECKED, line, kind, name, on, reason)] = None
 
     def _record(
-        self, kind: str, text: _Text, on: str, answer: Answer, name: str | None = None
+        self, kind: str, text: _Text, on: str | None, answer: Answer, name: str | None = None
     ) -> str | None:
         """Count or list *text*'s name by its *answer*; returns the table it leads to."""
         name = name or text.name
@@ -278,19 +290,22 @@ class _Reader:
     def _call(self, call: Node) -> None:
         """Read the arguments of an ``Xrm.WebApi`` call."""
         function, given = (call.child_by_field_name(f) for f in ("function", "arguments"))
-        if function is None or given is None or function.type != "member_expression":
+        if function is None or given is None or function.type not in _MEMBERS:
             return
-        receiver, prop = (function.child_by_field_name(f) for f in ("object", "property"))
-        method = _raw(prop) if prop is not None else ""
+        receiver, prop = _member_of(function)
+        method = _raw(prop).strip("'\"") if prop is not None else ""
         if receiver is None or (method not in _METHODS and method not in _EXECUTES):
             return
         if receiver.type == "identifier":
             binding = self.scopes.resolve(receiver)
             if binding is not None and self.scopes.why_not_at(binding, receiver) is None:
                 receiver = self.scopes.values[binding][0]
-        if not _WEBAPI.search(re.sub(r"\s+", "", _raw(receiver))):
-            return
         args = [a for a in given.named_children if a.type != "comment"]
+        if not _WEBAPI.search(re.sub(r"\s+", "", _raw(receiver))):
+            if method in _METHODS and args:
+                why = f"this check cannot tell that `{_short(receiver)}` is Xrm.WebApi"
+                self._unchecked(_line(args[0]), TABLE, _short(args[0]), _TARGET, why)
+            return
         if method in _EXECUTES:
             why = "the target inventory does not record the operation a request object names"
             self._unchecked(_line(call), OPERATION, method, None, why)
@@ -305,22 +320,28 @@ class _Reader:
         if record is not None and len(args) > record:
             self._body(args[record], table)
 
-    def _name(self, kind: str, text: _Text, on: str, look: Callable[[str], Answer]) -> str | None:
+    def _name(
+        self, kind: str, text: _Text, on: str | None, look: Callable[[str], Answer]
+    ) -> str | None:
         """Look one whole *text* up with *look*, or list it when a piece of it is not known."""
         if _HOLE in text.text:
             self._unchecked(text.line, kind, text.shown, on, f"the name is {_RUN_TIME}")
             return None
-        return self._record(kind, text, on, look(text.name)) if text.name else None
+        if not text.name:
+            return None
+        if not _NAME.fullmatch(text.name):
+            self._unchecked(text.line, kind, text.shown, on, "this is not spelled as a name")
+            return None
+        return self._record(kind, text, on, look(text.name))
 
     def _urls(self) -> None:
         """Read each Web API URL, from the literal that holds its ``/api/data/`` address."""
         literals = [
             n
             for n in self.nodes
-            if n.type in ("string", "template_string")
-            and (_API.search(_raw(n)) or "/api/data/" in _raw(n).lower())
+            if n.type in ("string", "template_string") and _API_PATH in _raw(n).lower()
         ]
-        held = {v.id: b for b, values in self.scopes.values.items() for v in values}
+        held = self.scopes.held()
         for chain in url_chains(literals, self.scopes, templates=True):
             text = self._text_of(chain)
             if chain.id in held:
@@ -328,15 +349,23 @@ class _Reader:
                 reads = self.scopes.reads.get(binding, [])
                 if reads and all(self.scopes.why_not_at(binding, r) is None for r in reads):
                     continue
-            m = _API.search(text.text)
-            if m is None:
-                continue
-            rest = text[slice(m.end(), None)]
-            if rest.text.strip("/"):
-                self._url(rest)
-            else:
-                why = "the names added to this address are not in a place this check can follow"
+            if method := _passed_through(chain):
+                why = f"the address goes through `.{method}(...)`, which this check does not follow"
                 self._unchecked(text.line, QUERY, text.shown, None, why)
+            starts = list(_API.finditer(text.text))
+            for i, m in enumerate(starts):
+                last = i + 1 == len(starts)
+                end = _URL_END.search(text.text, m.end())
+                stop = min(
+                    end.start() if end else len(text.text),
+                    len(text.text) if last else starts[i + 1].start(),
+                )
+                rest = text[slice(m.end(), stop)]
+                if rest.text.strip("/"):
+                    self._url(rest)
+                else:
+                    why = "the names added to this address are not in a place this check can follow"
+                    self._unchecked(text.line, QUERY, text.shown, None, why)
 
     def _url(self, rest: _Text) -> None:
         """Read the path and the query options after ``/api/data/v<n>``."""
@@ -357,8 +386,8 @@ class _Reader:
     def _first_segment(self, segment: _Text, options: _Text | None) -> str | None:
         """The table an entity set segment names.
 
-        A name with a capital can be a function or an action, which no inventory records, unless
-        a record key or a system query option follows it.
+        A name with a capital or a publisher prefix can be a function or an action, which no
+        inventory records, unless a record key or a system query option follows it.
         """
         m = _SEGMENT.fullmatch(segment.text)
         name, key = (m.group(1).strip(), m.group(2) or "") if m else (segment.name, "")
@@ -368,16 +397,22 @@ class _Reader:
             return None
         answer = self.target.entity_set(name)
         queried = options is not None and "$" in options.text
+        capital = name != name.lower()
+        record_key = _GUID.fullmatch(key) and not (capital and _HOLE in key)
         operation = key == "()" or (
-            name != name.lower() and not _GUID.fullmatch(key) and not (queried and not key)
+            (capital or "_" in name) and not record_key and not (queried and not key)
         )
         if name in _METADATA_SETS:
             why = "the target inventory does not record the names of the metadata tables"
             self._unchecked(segment.line, ENTITY_SET, name, _TARGET, why)
             return None
-        if answer.state != FOUND and operation and "case-sensitive" not in answer.reason:
+        if answer.state != FOUND and operation and not answer.miscased:
             why = "this can be a function or an action, which the target inventory does not record"
             self._unchecked(segment.line, OPERATION, name, _TARGET, why)
+            return None
+        if not _NAME.fullmatch(name):
+            why = "this is not spelled as a name"
+            self._unchecked(segment.line, ENTITY_SET, segment.shown, _TARGET, why)
             return None
         table = self._record(ENTITY_SET, segment, _TARGET, answer, name)
         if table is not None:
@@ -391,7 +426,7 @@ class _Reader:
             return
         unquoted = re.sub(r"'(?:[^']|'')*'", lambda q: "'" * len(q.group()), segment.text)
         for m in _KEY_NAME.finditer(unquoted, start):
-            self._column(segment[slice(m.start(1), m.end(1))], table, logical=True)
+            self._column(segment[slice(m.start(1), m.end(1))], table, "key")
 
     def _segment(self, segment: _Text, table: str) -> str | None:
         """The table a path segment after the entity set leads to."""
@@ -403,26 +438,35 @@ class _Reader:
             if self.target.table(cast_to).state == FOUND:
                 return cast_to
             why = "the target inventory does not record functions and actions"
-            self._unchecked(segment.line, OPERATION, name, f"table {table}", why)
+            self._unchecked(segment.line, OPERATION, name, _on(table), why)
             return None
         return self._column(segment[slice(0, segment.text.find(name) + len(name))], table)
 
-    def _column(self, text: _Text, table: str, logical: bool = False) -> str | None:
+    def _column(self, text: _Text, table: str, use: Use = "query") -> str | None:
         """Look a column, or the navigation path to one, up on *table*."""
         at: str | None = table
-        for part in text.split("/"):
+        parts = list(text.split("/"))
+        for part in parts:
             if at is None or part.name.startswith("$"):
                 break
-            where = at
-            at = self._name(COLUMN, part, f"table {where}",
-                            partial(self.target.column, where, logical=logical))  # fmt: skip
+            if part.name.startswith(_NAMESPACE):
+                at = self._cast(part)
+                continue
+            how = partial(self.target.column, at, use=use if part is parts[-1] else "query")
+            at = self._name(COLUMN, part, _on(at), how)
         return at
+
+    def _cast(self, part: _Text) -> str | None:
+        """The table a type cast (``Microsoft.Dynamics.CRM.<table>``) names."""
+        name = part[slice(part.text.find(_NAMESPACE) + len(_NAMESPACE), None)]
+        return self._name(TABLE, name, _TARGET, self.target.table)
 
     def _options(self, options: _Text, table: str | None) -> None:
         """Read the query options of a URL, a ``?...`` argument or a nested ``$expand``."""
         options = options[slice(len(options.text) - len(options.text.lstrip("? ")), None)]
         for option in options.split("&"):
-            self._option(option.decoded(), table)
+            spaced = _Text(option.text.replace("+", " "), option.lines)
+            self._option(spaced.decoded(), table)
 
     def _option(self, option: _Text, table: str | None) -> None:
         key, equals, _ = option.text.partition("=")
@@ -444,13 +488,15 @@ class _Reader:
             self._filter(value, table)
         else:
             for item in value.split(","):
+                if item.name == "*":
+                    continue
                 if key == "$expand":
                     self._expand(item, table)
-                elif item.name != "*":
+                else:
                     lead = len(item.text) - len(item.text.lstrip())
                     end = _DIRECTION.search(item.text)
                     column = item[slice(lead, end.start() if end else None)]
-                    self._column(column, table)
+                    self._column(column, table, "value" if key == "$orderby" else "query")
 
     def _expand(self, item: _Text, table: str) -> None:
         """Read one ``$expand`` item: a navigation property, with its nested options."""
@@ -461,11 +507,9 @@ class _Reader:
             if to is None or part.name.startswith("$"):
                 break
             if part.name.startswith(_NAMESPACE):
-                to = part.name.removeprefix(_NAMESPACE)
+                to = self._cast(part)
                 continue
-            where = to
-            to = self._name(NAVIGATION, part, f"table {where}",
-                            partial(self.target.navigation, where))  # fmt: skip
+            to = self._name(NAVIGATION, part, _on(to), partial(self.target.navigation, to))
         if start >= 0:
             for option in item[slice(start + 1, item.text.rfind(")"))].split(";"):
                 self._option(option, to)
@@ -483,7 +527,7 @@ class _Reader:
             if m is None:
                 why = "this check cannot read the filter from here"
                 rest = value[slice(at, None)]
-                self._unchecked(rest.line, QUERY, rest.shown, f"table {table}", why)
+                self._unchecked(rest.line, QUERY, rest.shown, _on(table), why)
                 break
             if m.lastgroup != "ws":
                 tokens.append((str(m.lastgroup), value[slice(at, m.end())]))
@@ -497,9 +541,12 @@ class _Reader:
                 lists += 1
             elif lists and token.text in ("]", ")"):
                 lists -= 1
-            if kind == "str" and before == "=" and i > 1:
-                if tokens[i - 2][1].text == "PropertyName":
-                    self._column(token[slice(1, -1)], table, logical=True)
+            if before == "=" and i > 1 and tokens[i - 2][1].text == "PropertyName":
+                if kind == "str":
+                    self._column(token[slice(1, -1)], table, "key")
+                else:
+                    why = "the query function takes its column from elsewhere"
+                    self._unchecked(token.line, COLUMN, token.shown, _on(table), why)
                 continue
             if kind != "name" or token.text in _WORDS or lists:
                 continue
@@ -516,18 +563,23 @@ class _Reader:
                 elif _HOLE in token.text:
                     self._path(token, table, variables)
                 continue
-            if not token.text.startswith(_NAMESPACE):
-                self._path(token, table, variables)
+            if token.text.startswith(_NAMESPACE) and not path:
+                continue
+            value_of = tokens[i + 2][1].text if i + 2 < len(tokens) else ""
+            compared = after in _COMPARES | {"in"} and value_of != "null"
+            self._path(token, table, variables, "value" if compared else "query")
 
-    def _path(self, path: _Text, table: str, variables: dict[str, str | None]) -> str | None:
+    def _path(
+        self, path: _Text, table: str, variables: dict[str, str | None], use: Use = "query"
+    ) -> str | None:
         """Look a filter's column path up, from the lambda variable it starts with, if any."""
         head, slash, _ = path.text.partition("/")
         if head not in variables:
-            return self._column(path, table)
+            return self._column(path, table, use)
         start = variables[head]
         if not slash or start is None:
             return start
-        return self._column(path[slice(len(head) + 1, None)], start)
+        return self._column(path[slice(len(head) + 1, None)], start, use)
 
     def _body(self, node: Node, table: str | None) -> None:
         """Read the keys of the record a create or an update sends, and those set on it later."""
@@ -540,12 +592,21 @@ class _Reader:
                 self._unchecked(_line(node), COLUMN, _raw(node), _on(table),
                                 f"the record is {_RUN_TIME}: {why}")  # fmt: skip
                 return
+            if binding in self.records:
+                return
+            self.records.add(binding)
             for read in self.scopes.reads.get(binding, []):
                 self._assigned(read, table)
-            node = self.scopes.values[binding][0]
+            self._body(self.scopes.values[binding][0], table)
+            self.records.discard(binding)
+            return
+        if node.type == "array":
+            for item in node.named_children:
+                self._nested(item, table)
+            return
         if node.type != "object":
-            self._unchecked(_line(node), COLUMN, " ".join(_raw(node).split())[:80], _on(table),
-                            f"the record is {_RUN_TIME}")  # fmt: skip
+            why = f"the record is {_RUN_TIME}"
+            self._unchecked(_line(node), COLUMN, _short(node), _on(table), why)
             return
         for entry in node.named_children:
             if entry.type == "pair":
@@ -559,14 +620,31 @@ class _Reader:
                                 f"the record is {_RUN_TIME}")  # fmt: skip
 
     def _assigned(self, read: Node, table: str | None) -> None:
-        """Read the key of ``<record>.<key> = ...`` or ``<record>["<key>"] = ...``."""
+        """Read the key of ``<record>.<key> = ...`` or ``<record>["<key>"] = ...``.
+
+        A read that hands the record on, to a call or to another name, can add keys out of sight.
+        """
         member = read.parent
         home = member.parent if member is not None else None
-        if member is None or home is None or member.child_by_field_name("object") != read:
+        if member is None or home is None:
             return
-        if home.type != "assignment_expression" or home.child_by_field_name("left") != member:
+        if member.type == "arguments":
+            called = home.child_by_field_name("function") or home.child_by_field_name("constructor")
+            to = _short(called) if called is not None else ""
+            if not _KEEPS_RECORD.search(to):
+                why = f"the record is passed to `{to}`, which can add names to it"
+                self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
             return
-        key = member.child_by_field_name("property") or member.child_by_field_name("index")
+        if read in (member.child_by_field_name("value"), member.child_by_field_name("right")):
+            if member.type in ("variable_declarator", "assignment_expression"):
+                why = "the record gets a second name, and names can be added through it"
+                self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
+            return
+        if member.child_by_field_name("object") != read:
+            return
+        if home.type not in _ASSIGNS or home.child_by_field_name("left") != member:
+            return
+        key = _member_of(member)[1]
         if key is not None:
             self._member(self._key_text(key), home.child_by_field_name("right"), table)
 
@@ -588,19 +666,20 @@ class _Reader:
             why = "the table this name belongs to is not known"
             self._unchecked(key.line, COLUMN, key.shown, None, why)
         else:
-            to = self._column(key, table, logical=True)
-            nested = [value] if value is not None and value.type == "object" else []
-            if value is not None and value.type == "array":
-                nested = [v for v in value.named_children if v.type == "object"]
-            for record in nested if to is not None else ():
-                self._body(record, to)
+            to = self._column(key, table, "body")
+            if to is not None and value is not None:
+                self._nested(value, to)
+
+    def _nested(self, value: Node, table: str | None) -> None:
+        """Read a record, or a list of them, that another record holds."""
+        if value.type not in _LITERALS and value.type != "comment":
+            self._body(value, table)
 
     def _bind(self, key: _Text, value: Node | None, table: str | None) -> None:
         """Look up the navigation property of a bind key and the entity set of its value."""
         name = key[slice(0, len(key.text) - len(_BIND))]
         if table is not None:
-            self._name(NAVIGATION, name, f"table {table}",
-                       partial(self.target.navigation, table))  # fmt: skip
+            self._name(NAVIGATION, name, _on(table), partial(self.target.navigation, table))
         elif _HOLE in name.text:
             self._unchecked(key.line, NAVIGATION, key.shown, None, f"the name is {_RUN_TIME}")
         else:
@@ -610,8 +689,14 @@ class _Reader:
                 self._unchecked(key.line, NAVIGATION, name.name, None, why)
             else:
                 self._record(NAVIGATION, name, "any table", answer)
-        if value is None or value.type in ("null", "undefined"):
-            return
+        for item in (
+            value.named_children if value is not None and value.type == "array" else [value]
+        ):
+            if item is not None and item.type not in ("null", "undefined", "comment"):
+                self._bound_to(item)
+
+    def _bound_to(self, value: Node) -> None:
+        """Look up the entity set of the record a bind key points at."""
         text = self._text_of(value)
         if _API.search(text.text):
             return
@@ -660,6 +745,28 @@ class _Reader:
                 self._unchecked(text.line, QUERY, text.shown, None, why)
 
 
+def _member_of(node: Node) -> tuple[Node | None, Node | None]:
+    """The object and the key of ``a.b`` or ``a["b"]``."""
+    key = node.child_by_field_name("property") or node.child_by_field_name("index")
+    return node.child_by_field_name("object"), key
+
+
+def _passed_through(chain: Node) -> str | None:
+    """The method that takes the text *chain* on: ``chain.<method>(...)`` or ``[chain].join``."""
+    over = chain.parent
+    if over is not None and over.type == "array":
+        chain, over = over, over.parent
+    if over is None or over.type != "member_expression" or _member_of(over)[0] != chain:
+        return None
+    key = _member_of(over)[1]
+    method = _raw(key) if key is not None else ""
+    return method if chain.type != "array" or method == "join" else None
+
+
+def _short(node: Node) -> str:
+    return " ".join(_raw(node).split())[:80]
+
+
 def _on(table: str | None) -> str | None:
     return f"table {table}" if table is not None else None
 
@@ -691,6 +798,8 @@ def check_edit(script: Path, target_inventory: Path) -> EditReport:
         InventoryError: the script does not parse, or the target inventory cannot be read.
         OSError: the script cannot be read.
     """
+    if script.suffix.lower() in (".html", ".htm"):
+        raise InventoryError(f"{script} is an HTML page: this check reads a JavaScript file")
     root = parse("javascript", normalize_text(script.read_bytes()))
     if error_count(root):
         line = min(_line(n) for n in walk(root) if n.type == "ERROR" or n.is_missing)

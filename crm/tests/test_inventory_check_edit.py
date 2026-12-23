@@ -74,6 +74,7 @@ TABLES = [
     *_entity("list", "lists", {"listname": "String"}),
     *_entity("systemuser", "systemusers", {"fullname": "String"}),
     *_entity("owner", "owners", {"ownerid": "Uniqueidentifier", "name": "String"}),
+    *_entity("annotation", "annotations", {"documentbody": "Memo"}),
     *_entity("knowledgearticle", "KnowledgeArticles", {"title": "String"}),
 ]  # fmt: skip
 RELATIONS = [
@@ -161,6 +162,29 @@ GOOD = {
     "webapi-deep": 'parent.Xrm.WebApi.createRecord("account", {contact_customer_accounts: '
     '[{fullname: "x"}], primarycontactid: {fullname: "y"}});',
     "webapi-alias": 'var api = Xrm.WebApi;\napi.deleteRecord("account", id);',
+    "webapi-by-index": 'Xrm.WebApi["deleteRecord"]("account", id);',
+    "no-leading-slash": f'fetch(root + "{API[1:]}/accounts?$select=name");',
+    "batch-line": f'send("GET " + u + "{API}/accounts?$select=name HTTP/1.1\\r\\nAccept: x");',
+    "fragment": f'fetch("{API}/accounts?$select=name#top");',
+    "two-addresses": f'fetch("{API}/lists(1)/listaccount_association/$ref?@odata.id=" + u + '
+    f'"{API}/accounts(1)");',
+    "plus-for-space": f'fetch("{API}/accounts?$orderby=name+desc&$select=name,+createdon");',
+    "delimiters-in-a-value": f"fetch(\"{API}/accounts?$filter=name eq 'a/b (c), d' and "
+    'statuscode eq 1");',
+    "expand-all": f'fetch("{API}/accounts?$select=*&$expand=*");',
+    "binary-column": f'fetch("{API}/annotations(1)/documentbody_binary/$value");',
+    "lookup-in-select": f'fetch("{API}/accounts?$select=primarycontactid");',
+    "lookup-against-null": f'fetch("{API}/accounts?$filter=primarycontactid eq null");',
+    "expand-cast": f'fetch("{API}/lists?$expand=listaccount_association/'
+    'Microsoft.Dynamics.CRM.account($select=name)");',
+    "bind-list": 'Xrm.WebApi.createRecord("account", {"contact_customer_accounts@odata.bind": '
+    '["/contacts(1)", `/contacts(${id})`]});',
+    "nested-variable": 'var c = {fullname: "x"};\n'
+    'Xrm.WebApi.createRecord("account", {primarycontactid: c});',
+    "record-that-holds-itself": 'var c = {fullname: "x"};\nc.parentcustomerid_account = '
+    '{primarycontactid: c};\nXrm.WebApi.createRecord("contact", c);',
+    "logged-record": 'var d = {name: "x"};\nconsole.log(JSON.stringify(d));\n'
+    'Xrm.WebApi.createRecord("account", d);',
     "comment": f'// fetch("{API}/nopes")\nXrm.WebApi.deleteRecord("account", id);',
 }  # fmt: skip
 
@@ -239,6 +263,44 @@ BAD = {
     '{"primarycontactid@odata.bind": "/contact(" + id + ")"});',
         [(1, SET, "contact", "the target")],
     ),
+    "lookup-compared": (
+        f'fetch("{API}/accounts?$filter=primarycontactid eq {ID}&$orderby=primarycontactid");',
+        [(1, PROP, "primarycontactid", A)],
+    ),
+    "filter-cast": (
+        f'fetch("{API}/activitypointers?$filter=Microsoft.Dynamics.CRM.task/nope eq 1");',
+        [(1, PROP, "nope", "table task")],
+    ),
+    "expand-cast": (
+        f'fetch("{API}/lists?$expand=listaccount_association/Microsoft.Dynamics.CRM.nope");',
+        [(1, "table", "nope", "the target")],
+    ),
+    "no-leading-slash": (f'fetch("{API[1:]}/nopes(1)");', [(1, SET, "nopes", "the target")]),
+    "batch-line": (
+        f"send(`GET {API}/accounts?$select=nope HTTP/1.1\n\nGET {API}/nopes HTTP/1.1\n`);",
+        [(1, PROP, "nope", A), (3, SET, "nopes", "the target")],
+    ),
+    "webapi-nested-body": (
+        'Xrm.WebApi.createRecord("account", {primarycontactid: {nope: 1}});',
+        [(1, PROP, "nope", C)],
+    ),
+    "webapi-nested-variable": (
+        'var c = {nope: 1};\nXrm.WebApi.createRecord("account", {primarycontactid: c});',
+        [(1, PROP, "nope", C)],
+    ),
+    "webapi-lookup-in-body": (
+        'Xrm.WebApi.createRecord("contact", {parentcustomerid: id});',
+        [(1, PROP, "parentcustomerid", C)],
+    ),
+    "webapi-augmented": (
+        'var d = {name: "x"};\nd.nope += 1;\nXrm.WebApi.createRecord("account", d);',
+        [(2, PROP, "nope", A)],
+    ),
+    "bind-list": (
+        'Xrm.WebApi.createRecord("account", {"contact_customer_accounts@odata.bind": '
+        '["/contacts(1)", "/contactz(1)"]});',
+        [(1, SET, "contactz", "the target")],
+    ),
     "bind-without-a-table": (
         'var body = {};\nbody["nope@odata.bind"] = "/contacts(" + id + ")";\nsend(body);',
         [(2, NAV, "nope", "any table")],
@@ -279,6 +341,24 @@ RUN_TIME = {
     "bind-table-not-known": 'send({"primarycontactid@odata.bind": "/contacts(1)"});',
     "function": f'fetch("{API}/WhoAmI()");',
     "action": f'fetch("{API}/new_Approve", {{method: "POST"}});',
+    "lower-case-action": f'fetch("{API}/new_approve", {{method: "POST"}});',
+    "function-with-arguments": f"fetch(\"{API}/new_getrate(Code='x')\");",
+    "function-with-run-time-arguments": f'fetch("{API}/RetrieveNope(" + args + ")");',
+    "format-placeholders": f'format("{API}/{{0}}({{1}})?$select=name", set, id);',
+    "replaced-placeholder": f'fetch("{API}/accounts?$select=%COLS%".replace("%COLS%", c));',
+    "prose": f'log("see {API}/accounts, then stop");',
+    "concat": f'fetch("{API}/accounts".concat("(", id, ")/nope"));',
+    "join": f'fetch(["{API}/accounts", "nope"].join("/"));',
+    "option-set-apart": 'url.searchParams.set("$select", "nope");',
+    "webapi-in-a-parameter": 'function f(api) { api.deleteRecord("nope", id); }',
+    "webapi-in-a-property": 'this.api.deleteRecord("nope", id);',
+    "webapi-destructured": 'const {WebApi: w} = Xrm;\nw.deleteRecord("nope", id);',
+    "record-filled-by-a-call": "var d = {};\nObject.assign(d, {nope: 1});\n"
+    'Xrm.WebApi.createRecord("account", d);',
+    "record-with-a-second-name": "var d = {};\nvar e = d;\ne.nope = 1;\n"
+    'Xrm.WebApi.createRecord("account", d);',
+    "query-function-parameter": f'fetch("{API}/accounts?$filter=Microsoft.Dynamics.CRM.On('
+    "PropertyName=@p1,PropertyValue=@p2)&@p1='nope'\");",
     "bound-operation": f'fetch("{API}/accounts({ID})/Microsoft.Dynamics.CRM.new_Do");',
     "metadata": f"fetch(\"{API}/EntityDefinitions(LogicalName='account')?$select=LogicalName\");",
     "execute": "Xrm.WebApi.online.execute(request);",
@@ -342,8 +422,27 @@ def test_a_target_from_before_collection_names_were_recorded_does_not_rule_one_o
     script = f'fetch("{API}/accounts?$expand=contact_customer_accounts,nope");'
     code, envelope = check(script, [*TABLES, old])
     assert (code, _status(envelope)) == (0, "not_run")
-    assert _names(envelope, "not_answered") == [(1, NAV, "nope", A)]
+    assert _names(envelope, "not_answered") == [
+        (1, NAV, "contact_customer_accounts", A),
+        (1, NAV, "nope", A),
+    ]
     assert "extract it again" in envelope["data"]["checks"][0]["reasons"][0]
+
+
+def test_a_collection_name_the_server_returned_as_null_is_not_the_schema_name(check):
+    none = _one_to_many("contact_customer_accounts", "account", "contact", "parentcustomerid",
+                        "parentcustomerid_account", None)  # fmt: skip
+    none = replace(none, fields={**none.fields, "referenced_navigation_property": None})
+    script = f'fetch("{API}/accounts?$expand=contact_customer_accounts");'
+    code, envelope = check(script, [*TABLES, none])
+    assert (code, _status(envelope)) == (1, "fail")
+
+
+def test_a_name_in_another_case_on_no_known_table_can_be_one_outside_the_scope(check):
+    script = 'send({"PrimaryContactId@odata.bind": "/contacts(1)"});'
+    code, envelope = check(script, scope=SOLUTION)
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert _names(envelope, "not_answered") == [(1, NAV, "PrimaryContactId", "any table")]
 
 
 def test_the_output_gives_no_score_and_nothing_is_written(check, tmp_path):
@@ -365,6 +464,17 @@ def test_a_script_that_does_not_parse_is_an_error(check, script):
     code, envelope = check(script)
     assert (code, envelope["ok"]) == (1, False)
     assert "does not parse" in envelope["error"]
+
+
+@pytest.mark.parametrize("name", ["page.html", "page.HTM"])
+def test_an_html_page_is_refused(check, tmp_path, name):
+    check("x();")
+    page = tmp_path / name
+    page.write_text(f'<html><script>fetch("{API}/nopes");</script></html>', encoding="utf-8")
+    argv = ["--json", "inventory", "check-edit", str(page), "--target-inventory"]
+    res = CliRunner().invoke(cli, [*argv, str(tmp_path / "target")])
+    assert res.exit_code == 1
+    assert "HTML page" in json.loads(res.stdout)["error"]
 
 
 def test_an_unreadable_target_is_an_error(tmp_path):
