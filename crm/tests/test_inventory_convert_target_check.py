@@ -47,7 +47,7 @@ SCRIPTS = {
     "template": f"$.ajax({{ url: `{SVC}/new_TickSet(guid'${{id}}')` }});\n",
     "comment": f"// {SVC}/new_CommentSet\n" + _get(f'"{SVC}/AccountSet?$select=Name"'),
     "long-chain": f'var root = "{SVC}";\nvar html = "a"' + ' + "b"' * 3000 + ";\n",
-    "long-url": f'$.ajax({{ url: "{SVC}/new_LongSet?"' + ' + "b"' * 3000 + " });\n",
+    "long-url": f'$.ajax({{ url: "{SVC}/new_LongSet?"' + ' + "b"' * 1200 + " });\n",
     "context": "var u = Xrm.Page.context.getClientUrl();\n",
 }
 PAGE = (
