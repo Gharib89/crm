@@ -135,19 +135,16 @@ early `mis-specified` stop, not a phase-3 surprise.
 
 **Judgment** (the classification, the lane keys, spec interpretation,
 external-claim probes, design choices, the brief) stays in the main thread on
-the judgment tier. **Execution** (the failing test, then the green)
-is mechanical-tier work: delegate it to ONE subagent when
-the plan is settled and the edit spans files you have not opened; where you can
-point at the files, execute inline. Keep it inline when the issue is
-exploratory, the spec is still settling, or the change touches schema or
-architecture: a plan-implement loop across a subagent boundary loses too much.
+the judgment tier. **Execution** (the failing test, then the green) stays
+inline when the issue is exploratory, the spec is still settling, or the change
+touches schema or architecture. Otherwise a settled plan whose edit spans files
+you have not opened can go to ONE mechanical-tier subagent.
 
-Hand the subagent the worktree path, the plan, the test command and the
-conventions the edit needs. Require back a diff summary, the tests added or
-updated, and a **structured deviations list**, which lands verbatim in the merge
-summary. Its prompt has it run only targeted test nodes, the phase-5 gate
-staying with the orchestrator: a guard refusal of a write is a wrong path to
-correct, not a form to work around.
+Hand it the worktree path, the plan, the test command and the conventions the
+edit needs. Tell it to run only targeted test nodes, and that a refused write
+means the path is wrong: fix the path, never work around the guard. Require back
+a diff summary, the tests added or updated, and a **structured deviations
+list**, which lands verbatim in the merge summary.
 
 ## Phase 2: adjacent finds
 

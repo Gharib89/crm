@@ -1,6 +1,6 @@
 # Harness
 
-Harness rules for [setup-skills](../SKILL.md), read only where the repo carries a harness profile: step 3 runs [Probe](#probe); step 5's **Cloud bootstrap** item writes [Cloud bootstrap](#cloud-bootstrap).
+Harness rules for [setup-skills](../SKILL.md), read only where the repo carries a harness profile: step 3 runs [Probe](#probe); step 5's **Local gate over the harness** item offers [Checks left to CI](#checks-left-to-ci), and its **Cloud bootstrap** item writes [Cloud bootstrap](#cloud-bootstrap).
 
 ## Probe
 
@@ -9,6 +9,16 @@ The harness profile, `docs/agents/harness.md`, is the one signal: a bare `script
 The entry point conforms when that one run exits 0 to 3 with one JSON line on stdout carrying `rung`, `verdict` and a `checks` object. The exits are 0 pass, 1 a red check, 2 a check whose tool is unavailable and 3 over budget; each is a conforming answer, because the local gate maps every check from `checks` and an unavailable one still names itself there. A setup machine missing one tool therefore conforms: report the unavailable check so the human can install its tool, and go on. An exit above 3, or an exit of 2 with no JSON line (a tooling error), does not conform.
 
 A non-conforming entry point is reported as `harness present, check entry point non-conforming: re-run /setup-harness`, and **Local gate over the harness** stops there: no gate is written or rewritten, since a gate over that entry point would map nothing. An existing gate is still run once in step 5, and the ship profile's `Location:` records it; with none, `Location:` records `scripts/local-gate.sh`, the path a setup-skills re-run writes once `/setup-harness` has fixed the entry point, and step 7 tells the user that no local gate exists until then. Every other item goes on, **Cloud bootstrap** included, which never calls `check.sh`.
+
+## Checks left to CI
+
+A check the PR's CI is certain to run need not run in the local gate too. Offer each check of the probe's `checks` object that meets every condition below, in one table, check beside CI leg, and fill the gate's `DEFERRED` with the ones the owner accepts. List each other check under it with the condition it fails. With none accepted, `DEFERRED` stays empty and the gate runs all of `full`. On a rewrite, a check the old gate already left to CI is offered again under the same conditions. A CI leg that proves no check of `full` takes a `mark` in the Ship-only slot instead. Gates here carry check names rather than leg names, so the self-contained item's one-gate-per-leg rule does not apply; each `mark`, and each leg in `DEFERRED`, names its leg as `## CI` names it.
+
+- **Same check**: the leg runs the check's own command, or `check.sh full`, over the same files. A leg that runs a subset does not count.
+- **Certain to run**: the leg runs on every PR into the default branch, and again on every push to it. On GitHub: its workflow's `pull_request` trigger carries no `paths:`, `paths-ignore:` or `branches:` filter that can leave a PR out and no `types:` list without `synchronize`, neither the job nor the step that runs the check, nor any job it `needs:`, carries an `if:` that can skip it, and `continue-on-error` is absent. On Azure DevOps: a required, automatic build-validation policy with no path filter, and no `condition:` that can skip the stage, job or step. A leg you cannot read in full is not certain.
+- **Not kept local**: `runner`, `secrets`, any `deps` check, and each check named on the harness profile's `Local-only:` line always run here.
+
+`DEFERRED` needs an entry point that takes `full --skip <check>`, which its header names. On an older one, offer nothing and tell the owner that a `/setup-harness` re-run brings it.
 
 ## Cloud bootstrap
 

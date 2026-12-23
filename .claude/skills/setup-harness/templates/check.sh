@@ -4,7 +4,8 @@
 #   scripts/check.sh edit <file>...   lint and format the files, fix mode
 #   scripts/check.sh turn [<file>...] typecheck and affected tests; default
 #                                     file set: every uncommitted change
-#   scripts/check.sh full             the whole repo
+#   scripts/check.sh full             the whole repo; each `--skip <check>`
+#                                     after it leaves that one out, `skipped`
 #   scripts/check.sh deps             only the installs below
 #
 # Each rung here first installs, frozen and one after another, each DEPS_ROWS
@@ -23,7 +24,9 @@
 # at once, a row's own checks one after another, and reports them in the
 # declared order. CHECK_DEADLINE=<epoch s> stops the run at that time: every check
 # running at it is over-budget (none, when no check was running then), every
-# check not yet started skipped, exit 3. Without it, exit 3 never occurs.
+# check not yet started skipped, exit 3. A `turn` still sorting the changed files
+# at it reports `changed-files:<count>` alone, over-budget. Without it, exit 3
+# never occurs.
 #
 # Bash 3.2 and no jq, because hooks run this on every edit on macOS too. Edit
 # the configuration block freely: a setup-harness re-run compares this file by
@@ -76,7 +79,7 @@ DEPS_ROWS=''
 rung=${1:-}
 case $rung in
   edit | turn | full | deps) shift ;;
-  *) printf 'usage: check.sh edit <file>... | turn [<file>...] | full | deps\n' >&2; exit 2 ;;
+  *) printf 'usage: check.sh edit <file>... | turn [<file>...] | full [--skip <check>]... | deps\n' >&2; exit 2 ;;
 esac
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "check.sh: not in a git repo" >&2; exit 2; }
 cd "$root" || exit 2
@@ -91,7 +94,7 @@ deadline=${CHECK_DEADLINE:-}
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 log=$tmp/log
-names='' statuses='' expired=''
+names='' statuses='' expired='' skips=''
 record() { names="$names$1$nl" statuses="$statuses$2$nl"; }
 
 # <name> <dir> <command> [<tries>]: run one check, recording its status; a
@@ -101,6 +104,7 @@ record() { names="$names$1$nl" statuses="$statuses$2$nl"; }
 # with its whole process group, and is over-budget.
 check() {
   local name=$1 dir=$2 cmd=$3 tries=${4:-1} rc pid dog now started=''
+  case "$nl$skips" in *"$nl$name$nl"*) record "$name" skipped; return ;; esac
   if [ -n "$expired" ]; then record "$name" skipped; return; fi
   while :; do
     if [ -n "$deadline" ]; then
@@ -161,7 +165,7 @@ install_hint() {
 
 # The files, shell-quoted and space-joined, for a {files} placeholder; a name
 # starting with `-` gains `./`, so no tool reads it as an option.
-quoted() { local f q=''; for f; do case $f in -*) f=./$f ;; esac; q="$q $(printf '%q' "$f")"; done; printf '%s' "${q# }"; }
+quoted() { local f p q=''; for f; do case $f in -*) f=./$f ;; esac; printf -v p '%q' "$f"; q+=" $p"; done; printf '%s' "${q# }"; }
 
 matches() { # <file> <globs>: 0 when one of the globs matches the file name
   local g
@@ -220,7 +224,7 @@ rung_edit() {
   local f files=''
   for f; do
     f=$(inside "$f") || continue
-    [ -f "$f" ] && matches "$f" "$EDIT_GLOBS" && ! excluded "$f" && files="$files$f$nl"
+    [ -f "$f" ] && matches "$f" "$EDIT_GLOBS" && ! excluded "$f" && files+="$f$nl"
   done
   if [ -z "$files" ] || [ -z "$EDIT_RUN" ]; then record runner skipped; return; fi
   local IFS=$nl
@@ -261,7 +265,7 @@ EOF
   dir=${prefix:-.}
   [ -n "$typecheck" ] && check "typecheck:$member" "$dir" "$typecheck"
   if [ "$#" -gt 0 ] && [ -n "$affected" ]; then
-    for f; do rel="$rel${f#"$prefix"}$nl"; done
+    for f; do rel+="${f#"$prefix"}$nl"; done
     local IFS=$nl
     # shellcheck disable=SC2086 # the list splits on newlines only
     set -- $rel
@@ -279,24 +283,30 @@ add_row() {
 }
 
 rung_turn() {
-  local f o rows='' pairs='' row files pair tab='	' new='' rec changed='' p ws=''
+  local f o rows='' pairs='' row files pair tab='	' new='' rec p ws=''
+  local -a list; list=()
   if [ "$#" -eq 0 ]; then
     # Every uncommitted change, untracked files included. NUL-separated, so
     # no path comes back quoted; a rename's second record is its old path,
     # which counts as deleted, and a copy's is a file that has not changed.
+    # A list grown per file appends in place, here and below: `x="$x$f"` copies
+    # the whole string each time, which took 20 s at 5,000 paths.
     while IFS= read -r -d '' rec; do
       case $rec in
-        R*) IFS= read -r -d '' p; changed="$changed$p$nl" ;;
+        R*) IFS= read -r -d '' p; list+=("$p") ;;
         C*) IFS= read -r -d '' _ ;;
       esac
-      changed="$changed${rec#???}$nl"
+      list+=("${rec#???}")
     done < <(git status --porcelain -z --untracked-files=all)
-    local IFS=$nl
-    # shellcheck disable=SC2086 # the list splits on newlines only
-    set -- $changed
-    unset IFS
+    # Bash 3.2 calls an empty array unbound under `set -u`.
+    set -- ${list[@]+"${list[@]}"}
   fi
   for f; do
+    # Each file costs a few forks, so a large change set (an untracked package
+    # store) can pass the deadline here, before any check starts.
+    if [ -n "$deadline" ] && [ "$(date +%s)" -ge "$deadline" ]; then
+      expired=1; record "changed-files:$#" over-budget; return
+    fi
     # A file deleted with its directory has no real path: bounded by its name,
     # where a `..` is the only way out.
     if p=$(inside "$f"); then f=$p
@@ -321,7 +331,7 @@ EOF
       # {paths}, whose selector maps a path to tests by name.
       *) add_row "$o"
          case ${o#*|*|*|*|*|} in *'{paths}'*) ;; *) [ -e "$f" ] || continue ;; esac
-         pairs="$pairs$o$tab$f$nl" ;;
+         pairs+="$o$tab$f$nl" ;;
     esac
   done
   [ -n "$ws" ] && pairs=''
@@ -334,7 +344,7 @@ EOF
     [ -n "$row" ] || continue
     files=''
     while IFS= read -r pair; do
-      [ "${pair%%"$tab"*}" = "$row" ] && files="$files${pair#*"$tab"}$nl"
+      [ "${pair%%"$tab"*}" = "$row" ] && files+="${pair#*"$tab"}$nl"
     done <<EOF
 $pairs
 EOF
@@ -393,8 +403,14 @@ collect() {
   done
 }
 
+# [--skip <check>]... A name no check carries is refused: a renamed check would
+# otherwise run here while its caller counts it as left to CI.
 rung_full() {
   local row name
+  while [ "$#" -gt 0 ]; do
+    case $1:${2:-} in --skip:?*) ;; *) echo 'check.sh: full takes --skip <check>, once per check' >&2; exit 2 ;; esac
+    skips="$skips$2$nl"; shift 2
+  done
   [ -n "$DEPS_ROWS" ] && { spawn deps install_deps; wait; }
   # The runner first and alone: a hook in fix mode rewrites files the rows read.
   [ -n "$FULL_RUN" ] && { spawn runner check runner . "$FULL_RUN"; wait; }
@@ -416,6 +432,9 @@ EOF
 $FULL_ROWS
 EOF
   collect
+  while IFS= read -r name; do
+    case "$nl$names" in *"$nl$name$nl"*) ;; *) echo "check.sh: --skip $name: full has no such check" >&2; exit 2 ;; esac
+  done < <(printf '%s' "$skips")
   [ -n "$names" ] || record full skipped
 }
 

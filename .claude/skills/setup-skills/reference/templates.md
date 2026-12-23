@@ -1,6 +1,6 @@
 # Template writes
 
-Document and label writes for [setup-skills](../SKILL.md) step 5: the PR template, the coding standards doc, the triage labels on the host and the `## Dimension labels` section. Each item is written after the human confirms the draft.
+Document and label writes for [setup-skills](../SKILL.md) step 5: the PR template, the coding standards doc, the criterion rule, the triage labels on the host and the `## Dimension labels` section. Each item is written after the human confirms the draft.
 
 **PR template.** None: create it from [pull_request_template.md](../pull_request_template.md) at `.github/pull_request_template.md` (GitHub) or `.azuredevops/pull_request_template.md` (ADO). Exists: propose these edits and nothing else.
 
@@ -10,6 +10,8 @@ Document and label writes for [setup-skills](../SKILL.md) step 5: the PR templat
 - A **closing-reference move**, when a closing reference sits below the first `## ` heading: propose moving that line, unchanged, above the first heading. A closing reference is any inflection of `close`, `fix` or `resolve` followed by `#`, case-insensitive, with or without an issue number: `ship_body_closes` needs the number to read a filled-in body as a claim, and a template carries the bare `Closes #` placeholder a run fills in.
 
 **Coding standards.** None found: write `docs/contributing/coding-standards.md` from [coding-standards.md](../coding-standards.md).
+
+**Criterion rule.** `docs/agents/issue-tracker.md` has no paragraph opening "A criterion states an outcome": add the one [issue-tracker-ado.md](../issue-tracker-ado.md) carries, at the end of `## Conventions`, word for word.
 
 **Triage labels on the host** (GitHub only). Any of the five role labels from `triage-labels.md` missing on the repo: create them. Then the fourteen dimension labels of [dimension-labels.md](../dimension-labels.md), each created with that file's own color and description: only the ones step 3 recorded as missing, so a repo already carrying the set sees no label call. A label of **either** set that step 3 recorded in another casing is **renamed** rather than created a second time, which the host refuses anyway: `gh label edit <variant> --name <the spelling its own file gives>`, `triage-labels.md`'s right-hand column for a role label and the template's Label column for a dimension one. A dimension label's rename carries `--color <Color> --description <Description>` as well, the template owning both and casing drift usually bringing the rest with it; a role label's color is the repo's own, so its rename moves the name alone. On Azure DevOps a tag exists once it is used, so nothing is created there and only the section below is written.
 

@@ -32,7 +32,7 @@
       "source": "Gharib89/skills",
       "sourceType": "github",
       "skillPath": "skills/setup-harness/SKILL.md",
-      "computedHash": "5d6aaa6113b31ae5a5f339c5c84b67a592d66932c97c647f333f7314f279fec4"
+      "computedHash": "23b6321953b199a584f3d7df1140cb6f285756b337277061c18864f0865efbfb"
     },
     "setup-matt-pocock-skills": {
       "source": "mattpocock/skills",
@@ -45,13 +45,13 @@
       "source": "Gharib89/skills",
       "sourceType": "github",
       "skillPath": "skills/setup-skills/SKILL.md",
-      "computedHash": "2a4acb35ff83e8365d6cbe80dc3eefc11f8a5a01c568fcde4e02560e640b9a96"
+      "computedHash": "d949b2dd8958db4bbcae4bab433edc47fc84ed55dd057a38a0d2da509268e373"
     },
     "ship-run": {
       "source": "Gharib89/skills",
       "sourceType": "github",
       "skillPath": "skills/ship-run/SKILL.md",
-      "computedHash": "1b291a9ac167a49e1ae34df9964f81cdd9a628a6b37188e10ede263b89d93e9f"
+      "computedHash": "5eb588a62c009c29472ead424c6b1d01da1b84d012b4b33641a5ea65bdbdcfc7"
     },
     "show-me": {
       "source": "humanlayer/skills",

@@ -29,6 +29,12 @@ jobs:
     # the fork instead: unreviewed is the intended outcome, red is not.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    # The pinned action's `opus` is 5.5. These run 5.6 at the same window and
+    # effort: delete both once it installs Claude Code 2.1.354 or later. A repo
+    # with its own job `env:` adds them there.
+    env:
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6[1m]"
+      CLAUDE_CODE_EFFORT_LEVEL: medium
     steps:
       # Not optional: the action runs `git diff ... HEAD` in the workspace
       # before the prompt runs, and fails the whole job with "Not a git
