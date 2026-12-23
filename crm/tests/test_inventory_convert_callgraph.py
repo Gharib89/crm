@@ -288,7 +288,7 @@ def test_an_escaped_or_combining_spelling_in_another_script_holds_the_helper_bac
 def test_a_site_in_an_untracked_function_is_not_called_unreachable(tmp_path):
     js = (
         "function onLoad() {\n  Xrm.Page.ui;\n}\n"
-        "var ns = { run: function () { return Xrm.Page.data; } };\n"
+        "wire({ run: function () { return Xrm.Page.data; } });\n"
         "var go = () => Xrm.Page.ui;\n"
     )
     run, entry, counts = _run(tmp_path, js)
@@ -296,3 +296,43 @@ def test_a_site_in_an_untracked_function_is_not_called_unreachable(tmp_path):
     reasons = _reasons(entry)
     assert not any("no handler reaches" in r for r in reasons)
     assert sum("does not track" in r for r in reasons) == 2
+
+
+def test_an_object_literal_method_no_handler_reaches_is_unreachable(tmp_path):
+    js = (
+        "function onLoad() {\n  Xrm.Page.ui;\n}\n"
+        "var ns = { run: function () { return Xrm.Page.data; } };\n"
+    )
+    run, entry, counts = _run(tmp_path, js)
+    assert counts["unreachable"] == 1
+    assert any("no registered handler reaches ns.run" in r for r in _reasons(entry))
+
+
+def test_an_object_literal_helper_is_threaded_through_its_dotted_name(tmp_path):
+    js = (
+        "var ns = {\n  leaf: function (n) {\n    return Xrm.Page.data;\n  }\n};\n"
+        "function onLoad() {\n  ns.leaf(1);\n}\n"
+    )
+    run, entry, counts = _run(tmp_path, js)
+    text = _text(run, entry)
+    assert "leaf: function (formContext, n) {\n    return formContext.data;" in text
+    assert "ns.leaf(formContext, 1);" in text and counts["threaded"] == 1
+
+
+@pytest.mark.parametrize(
+    ("call", "reason"),
+    [
+        ("this.leaf()", "other than as a direct call"),
+        ("ns['leaf']()", "line 6 names it by a string key"),
+        ("wire(ns)", "ns at line 6 may replace or change its object"),
+    ],
+)
+def test_an_object_literal_helper_reached_another_way_stays_whole(tmp_path, call, reason):
+    js = (
+        "var ns = {\n  leaf: function () {\n    return Xrm.Page.data;\n  },\n"
+        f"  other: function () {{\n    {call};\n  }}\n}};\n"
+        "function onLoad() {\n  Xrm.Page.ui;\n  ns.leaf();\n}\n"
+    )
+    run, entry, counts = _run(tmp_path, js)
+    assert "leaf: function () {" in _text(run, entry) and counts["threaded"] == 0
+    assert any(reason in r for r in _reasons(entry))
