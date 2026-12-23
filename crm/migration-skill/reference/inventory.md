@@ -20,7 +20,7 @@ stage, and record the org's version beside the folder
   an interruption re-run the identical command into the same folder: it resumes
   from the checkpoint.
 - **Extract every stage with the same scope, and write the scope into the stage
-  notes**, because a diff across two scopes compares different things. Two
+  notes**, because a diff across two scopes compares different things. These
   extracts differ: the target inventory for convert (below), which no stage diff
   reads, and a migrated solution imported managed, which you extract with
   `--solution` and diff against the default-scope source (below). The default

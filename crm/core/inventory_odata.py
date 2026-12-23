@@ -451,22 +451,30 @@ def translate(template: str, target: Target, method: str = "GET") -> _Url:
     return _Url(text, entity, used, cuts)
 
 
-def _flatten(node: Node) -> list[Node]:
-    """The operands of a ``+`` chain, left to right; any other node is one operand."""
-    if node.type == "parenthesized_expression" and node.named_child_count == 1:
-        return _flatten(node.named_children[0])
-    op = node.child_by_field_name("operator")
-    left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-    if node.type == "binary_expression" and op is not None and op.text == b"+" and left and right:
-        return _flatten(left) + _flatten(right)
-    return [node]
-
-
 def _is_plus(node: Node | None) -> bool:
     """Whether *node* is one ``<a> + <b>``."""
     if node is None or node.type != "binary_expression":
         return False
     return any(c.type == "+" for c in node.children)
+
+
+def _flatten(node: Node) -> list[Node]:
+    """The operands of a ``+`` chain, left to right; any other node is one operand.
+
+    A loop, not recursion: a script can join more pieces than Python's stack is deep.
+    """
+    out: list[Node] = []
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+        if _is_plus(n) and left is not None and right is not None:
+            stack += [right, left]
+        elif n.type == "parenthesized_expression" and n.named_child_count == 1:
+            stack.append(n.named_children[0])
+        else:
+            out.append(n)
+    return out
 
 
 def _literal(node: Node) -> str | None:
@@ -1123,6 +1131,24 @@ def _shared(
     return next((b for b in via if {r.id for r in scopes.reads.get(b, [])} - reached[b]), None)
 
 
+def _urls(strings: list[Node], scopes: _Scopes) -> list[Node]:
+    """The ``+`` chains the v2 literals *strings* are part of, directly or through a variable."""
+    held = {v.id: b for b, values in scopes.values.items() for v in values}
+    out: dict[int, Node] = {}
+    todo = list(strings)
+    while todo:
+        top = todo.pop()
+        while top.parent is not None and (
+            _is_plus(top.parent) or top.parent.type == "parenthesized_expression"
+        ):
+            top = top.parent
+        if top.id not in out:
+            out[top.id] = top
+            if top.id in held:
+                todo.extend(scopes.reads.get(held[top.id], ()))
+    return list(out.values())
+
+
 def _tables(leaves: list[_Leaf]) -> set[str]:
     """The logical name of each table the v2 URL made of *leaves* names in its literals."""
     text = "".join(
@@ -1179,20 +1205,17 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
     or nothing per variable: a followed variable is rewritten only when every read of it sits
     in a call that converts, and every such call wants the same text from it.
 
-    The plan's tables come from every string and ``+`` chain of the file, so a URL that no
-    ``open`` call takes (``$.ajax``) names its table too.
+    The plan's tables come from every expression an endpoint literal flows into, so a URL that
+    no ``open`` call takes (``$.ajax``) names its table too.
     """
     stack = [root]
     strings: list[Node] = []
-    chains: list[Node] = []
     calls: list[tuple[Node, Node]] = []
     while stack:
         node = stack.pop()
         stack.extend(node.children)
         if node.type in ("string", "template_string") and _V2.search(node.text or b""):
             strings.append(node)
-        if _is_plus(node) and not _is_plus(node.parent):
-            chains.append(node)
         args = node.child_by_field_name("arguments")
         if _opens(node) and args and len(args.named_children) >= 2:
             calls.append((node, args.named_children[1]))
@@ -1245,7 +1268,6 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         unproven.append(Unproven.at(x.call, reason))
     seen = {h.id for x in sites for h in x.hits}
     unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in strings if s.id not in seen)
-    urls = [*strings, *chains] if strings else []
     done = [x for x in sites if x.reason is None]
     edits = sorted(
         {(e.start, e.end, e.text): e for x in done for e in x.edits}.values(), key=lambda e: e.start
@@ -1256,7 +1278,9 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         tuple(unproven),
         cleared=len({h.id for x in done for h in x.hits}),
         adapter=tuple(u for x in done for u in x.selected),
-        tables=frozenset[str]().union(*(_tables(_expand(u, scopes)) for u in urls)),
+        tables=frozenset[str]().union(
+            *(_tables(_expand(u, scopes)) for u in _urls(strings, scopes))
+        ),
     )
 
 
