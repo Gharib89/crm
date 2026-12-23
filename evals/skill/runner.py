@@ -75,8 +75,8 @@ class RunResult:
     capped: bool = False
     """True when the trial hit the turn/wall-clock cap (ADR 0028), a distinct outcome
     forced to ``passed=False`` regardless of any partial org mutation."""
-    cap: str | None = None
-    """Which cap was hit: ``"turns"`` or ``"wall-clock"`` (None when not capped)."""
+    cap: trace.Cap | None = None
+    """Which cap was hit (None when not capped)."""
     model: str = trace.UNKNOWN
     """The model the agent command asked for (often an alias; the transcript has the real one)."""
     effort: str = trace.UNKNOWN
@@ -272,8 +272,9 @@ def run_task(
     (seed, score, clean the org via ``crm``) requires it.
 
     A cap-hit (turns or wall clock) scores as a fail (ADR 0028) whatever partial state the
-    agent left, so neither org state nor the analyzer's verdict can turn it into a pass. No
-    parseable analyzer verdict leaves ``passed`` None (unscored), surfaced by the exit code.
+    agent left, so neither org state (nor a failure to read it) nor the analyzer's verdict
+    changes that. No parseable analyzer verdict leaves ``passed`` None (unscored), surfaced
+    by the exit code.
     """
     spec = parse_task_file(task_file)
     if not dry_run and spec.is_diagnostic and not analyze_pass:
@@ -316,14 +317,17 @@ def run_task(
         cap = "wall-clock" if capped else "turns" if trace.parse_turn_capped(transcript) else None
         work = str(iso.work)
         try:
+            data = None
             if spec.is_feasibility:
                 data = _read_feasibility_answer(iso.work)
-            else:
-                data = (
-                    _crm_json(["--profile", profile, *spec.query], iso.env, resolved_bin, work)
-                    if spec.query
-                    else None
-                )
+            elif spec.query:
+                try:
+                    data = _crm_json(
+                        ["--profile", profile, *spec.query], iso.env, resolved_bin, work
+                    )
+                except RunError:
+                    if cap is None:
+                        raise
             if cap is not None:
                 hit = f"wall-clock {wall_clock_s}s exceeded" if capped else "turn cap reached"
                 passed, reason = False, f"cap-hit: {hit} (scored fail)"

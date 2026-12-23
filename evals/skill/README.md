@@ -74,7 +74,10 @@ collected: run it on demand.
 - `analyze.py` — the optional Claude analysis pass (`build_analysis_prompt` +
   `run_analysis`), a seam unit-testable offline without invoking Claude.
 - `trace.py` — parses a `stream-json` agent trace into the efficiency signal: the ordered
-  `crm` command sequence (`parse_commands`) and the run metrics (`parse_metrics`) (#588).
+  `crm` command sequence (`parse_commands`) and the run metrics (`parse_metrics`) (#588),
+  plus the model that answered (`parse_model`) and a turn-cap hit (`parse_turn_capped`).
+- `llm_cmd.py`: what the agent, judge and reviewer commands share, namely the requested
+  model and effort, the effort default, and the evaluators' subprocess call.
 - `record.py` — the durable per-task run record (`TaskRunRecord`) written under `runs/`,
   plus its read/write helpers and the skill-SHA provenance stamp (#588).
 - `review.py` — the **skill-efficacy review** (`build_review_prompt` / `parse_review` /
@@ -533,7 +536,8 @@ What it adds over the single-condition runner:
       plain text still works, with `actual_model` unknown.
     - `effort` is the requested level, `medium` by default (`--effort` overrides it), because
       the stream reports no effective one. `CLAUDE_CODE_EFFORT_LEVEL` outranks the flag, so it
-      is removed from the environment of all three commands.
+      is removed from the environment of all three commands (agent, judge, reviewer). The
+      `--analyze` command is not covered, since the paired eval never uses it.
     - The series is actual model × effort × target × k. A run whose trials do not all share
       one known model and effort belongs to no series: it is not reportable and never a
       baseline. Runs from before #1425 load as `unknown` and keep their own matrix rows.

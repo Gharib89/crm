@@ -149,6 +149,13 @@ def test_build_record_parses_commands_and_metrics_from_transcript():
     assert rec.counterfactual is False
 
 
+def test_build_record_names_requested_model_actual_model_and_effort():
+    trace = '{"type": "assistant", "message": {"model": "claude-sonnet-5-6", "content": []}}'
+    result = dataclasses.replace(_result(trace), model="sonnet", effort="high")
+    rec = record.build_record(_spec(), result, status="pass", passed=True, reason="", sha="x")
+    assert (rec.model, rec.actual_model, rec.effort) == ("sonnet", "claude-sonnet-5-6", "high")
+
+
 def test_build_record_verdict_is_aggregate_not_last_trial():
     """Under --repeat the captured trace is the last trial but the verdict is the aggregate;
     passed/status/reason are passed in explicitly and must agree (no contradiction).

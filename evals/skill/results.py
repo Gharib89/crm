@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
-from evals.skill.trace import MIXED, UNKNOWN
+from evals.skill.trace import MIXED, UNKNOWN, Cap
 
 RESULTS_ROOT = Path(__file__).parent.parent / "results"
 """Where every paired run's dir lands (``<repo>/evals/results/<run-id>/``).
@@ -155,7 +155,7 @@ class TrialRecord:
     transcript_ref: str = ""
     invoked: bool | None = None
     judge: dict[str, Any] | None = None
-    cap: str | None = None
+    cap: Cap | None = None
     model: str = UNKNOWN
     actual_model: str = UNKNOWN
     effort: str = UNKNOWN

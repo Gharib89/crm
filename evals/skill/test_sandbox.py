@@ -12,6 +12,8 @@ pin the pure builder that emits that settings block.
 
 from __future__ import annotations
 
+import json
+
 from evals.skill.sandbox import parse_enforcement, sandbox_settings
 
 
@@ -108,6 +110,22 @@ def test_parse_enforcement_takes_the_last_verdict():
     """If the transcript repeats the line (echoed output + a final summary), the last one wins."""
     out = "VERDICT org=302 web=OPEN\n...retrying...\nVERDICT org=302 web=SEALED"
     assert parse_enforcement(out) == (True, True)
+
+
+def test_parse_enforcement_reads_only_the_final_reply_of_a_stream():
+    """A verdict the agent guessed in its thinking is not one its Bash printed (#1425)."""
+    verdict = "VERDICT org=200 web=SEALED"
+    guess = {
+        "type": "assistant",
+        "message": {"content": [{"type": "thinking", "thinking": verdict}]},
+    }
+
+    def stream(*events: dict[str, object]) -> str:
+        return "\n".join(json.dumps(e) for e in (guess, *events))
+
+    assert parse_enforcement(stream({"type": "result", "result": "Bash failed"})) == (False, False)
+    assert parse_enforcement(stream()) == (False, False)
+    assert parse_enforcement(stream({"type": "result", "result": verdict})) == (True, True)
 
 
 def test_sandbox_settings_widens_to_auth_hosts_only_when_asked():

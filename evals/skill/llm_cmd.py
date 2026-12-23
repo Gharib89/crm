@@ -1,5 +1,8 @@
 """What the eval's three model commands (agent, judge, reviewer) share: identity and effort.
 
+The runner's optional ``--analyze`` command is not one of them: no paired run uses it, so its
+model and effort are neither pinned nor recorded.
+
 All three are operator-overridable command lines whose requested model and effort are read
 off the argv; the two evaluators also share one stdin-prompt subprocess call.
 
@@ -25,7 +28,7 @@ DEFAULT_EFFORT = "medium"
 """The effort every default command passes, so a changed CLI default cannot move a series."""
 
 EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
-"""Outranks ``--effort``, so it is removed from every command's environment: inherited, it
+"""Outranks ``--effort``, so it is removed from all three commands' environment: inherited, it
 would make the recorded effort a lie."""
 
 EVALUATOR_FLAGS = f"--effort {DEFAULT_EFFORT} --output-format stream-json --verbose"

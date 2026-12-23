@@ -1,8 +1,9 @@
 """Offline tests for baseline lookup + advisory regression detection (#892, ADR 0028).
 
 Regression is advisory: a run's with-skill numbers are compared to the newest reportable
-baseline of the **same series** (model × target × k) and drops are *flagged for a human*,
-never gated. These pin the baseline scan (reportable + series filter, newest wins) and the
+baseline of the **same series** (actual model × effort × target × k) and drops are
+*flagged for a human*, never gated. These pin the baseline scan
+(reportable + series filter, newest wins) and the
 two flags (>5 pp macro drop; k/k→0/k per-task flip) against hand-built run records — no
 live org.
 

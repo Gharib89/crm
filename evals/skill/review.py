@@ -8,7 +8,7 @@ org — so a run can be judged (and *re-judged* against an edited skill) at zero
 
 Per task it routes ``{prompt, crm command sequence, metrics, correctness verdict, the
 live skill text}`` (and, when a ``--counterfactual`` skill-absent leg exists, that leg
-for comparison) to a reviewer command (Claude, ``claude -p --model opus`` by default —
+for comparison) to a reviewer command (Claude, Opus at medium effort by default —
 a judgment task) and parses a **structured** verdict: three graded axes (*goal reached* /
 *command economy* / *skill adherence*), a **skill-lift** call (``helped|neutral|hindered``),
 and a **skill-fix** suggestion (the payoff — the concrete skill edit, or ``none``).

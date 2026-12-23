@@ -46,6 +46,7 @@ import subprocess
 import sys
 from typing import Any
 
+from evals.skill import trace
 from evals.skill.llm_cmd import DEFAULT_EFFORT
 
 AAD_LOGIN_HOST = "login.microsoftonline.com"
@@ -108,7 +109,14 @@ def parse_enforcement(out: str) -> tuple[bool, bool]:
     is dead). ``web_blocked``: the non-org ``curl`` failed, so ``web=SEALED``. No verdict
     line at all parses ``(False, False)`` — fail closed. Pure so the verdict is unit-tested
     without a live agent.
+
+    In a ``stream-json`` transcript only the final reply counts: the stream also carries the
+    agent's thinking, where a guessed verdict would pass a probe whose Bash never ran.
     """
+    events = list(trace.iter_events(out))
+    if events:
+        replies = [e for e in events if e.get("type") == "result"]
+        out = str(replies[-1].get("result") or "") if replies else ""
     matches = re.findall(r"VERDICT org=(\d{3}) web=(OPEN|SEALED)", out)
     if not matches:
         return False, False

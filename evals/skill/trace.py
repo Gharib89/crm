@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Literal
 
 _CRM_RE = re.compile(r"(?:^|[\s;&|()])crm(?=\s|$|[;&|)])")
 """A ``crm`` invocation as a *shell word*: at line start or after a shell separator
@@ -44,6 +44,10 @@ another ``UNKNOWN`` included (see :func:`evals.skill.results.series_key`)."""
 
 MIXED = "mixed"
 """An identity value that changed part way: two models in one trial, or across a run."""
+
+
+Cap = Literal["turns", "wall-clock"]
+"""Which trial cap was hit (ADR 0028)."""
 
 
 def iter_events(raw_trace: str) -> Iterator[dict[str, Any]]:
@@ -130,7 +134,8 @@ def parse_model(raw_trace: str) -> str:
     for event in iter_events(raw_trace):
         if event.get("type") != "assistant" or event.get("parent_tool_use_id"):
             continue
-        model = (event.get("message") or {}).get("model")
+        message = event.get("message")
+        model = message.get("model") if isinstance(message, dict) else None
         if isinstance(model, str) and model and not model.startswith("<"):
             models.add(model)
     if len(models) > 1:

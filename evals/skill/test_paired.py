@@ -203,11 +203,12 @@ def test_agent_argv_pins_allowed_tools_and_turn_cap():
     """Web tools are absent from the allowlist; only these five are permitted. The
     ``stream-json`` trace is what trace.py parses for the command sequence + metrics.
     """
-    argv = agent_argv(model="sonnet", max_turns=50)
+    argv = agent_argv(model="sonnet", effort="high", max_turns=50)
     joined = " ".join(argv)
     assert "--allowedTools Bash,Read,Grep,Glob,Skill" in joined
     assert "--max-turns 50" in joined
     assert "--model sonnet" in joined
+    assert "--effort high" in joined
     assert "stream-json" in joined
 
 

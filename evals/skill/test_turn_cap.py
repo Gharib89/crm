@@ -86,6 +86,33 @@ def test_turn_cap_scores_one_capped_fail_without_retry(replay):
     assert "turn cap" in t.reason
 
 
+def test_turn_cap_stays_a_scored_fail_when_the_org_query_fails(replay, tmp_path):
+    crm = tmp_path / "bin" / "crm"
+    crm.write_text(_STUB_CRM.replace("echo '{\"data\": []}'", "exit 1"), encoding="utf-8")
+    [t] = replay([_assistant(), _TURN_CAP])
+    assert (t.passed, t.cap) == (False, "turns")
+    with pytest.raises(runner.RunError):
+        replay([_assistant(), {"type": "result", "subtype": "success", "is_error": False}])
+
+
+def test_analyzer_pass_does_not_overwrite_a_capped_diagnostic(replay, tmp_path, monkeypatch):
+    replay([_assistant(), _TURN_CAP])
+    task = tmp_path / "diag.md"
+    task.write_text(
+        "---\nid: diag\ndomain: records\ntarget: either\nend_state:\n"
+        "  query: [query, odata, accounts]\ncleanup: []\n---\nDo it.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner.analyze, "run_analysis", lambda prompt, cmd: "VERDICT: PASS")
+    result = runner.run_task(
+        task,
+        agent_cmd=f"sh {shlex.quote(str(tmp_path / 'agent.sh'))}",
+        crm_bin=str(tmp_path / "bin" / "crm"),
+        analyze_pass=True,
+    )
+    assert (result.passed, result.cap, result.analysis) == (False, "turns", "VERDICT: PASS")
+
+
 def test_real_api_error_still_retries_then_aborts(replay):
     with pytest.raises(PairedRunAborted):
         replay(
@@ -128,8 +155,17 @@ def test_two_main_agent_models_are_mixed():
     assert trace.parse_model(_jsonl(_assistant("a-1"), _assistant("b-2"))) == "mixed"
 
 
-def test_no_readable_model_is_unknown():
-    assert trace.parse_model("plain text\n") == "unknown"
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "plain text\n",
+        '{"type": "assistant", "message": "hi"}',
+        '{"type": "assistant", "message": [1]}',
+        '{"type": "assistant", "message": {"model": 7}}',
+    ],
+)
+def test_no_readable_model_is_unknown(raw):
+    assert trace.parse_model(raw) == "unknown"
 
 
 def test_unicode_line_separator_inside_an_event_does_not_split_it():

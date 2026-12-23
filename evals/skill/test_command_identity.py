@@ -288,6 +288,17 @@ def test_resume_never_saves_rows_from_a_model_that_moved_after_the_probe(resume)
     assert unchanged
 
 
+def test_resume_never_saves_rows_whose_model_cannot_be_read(resume):
+    _, error, unchanged, _ = resume(ran={"actual_model": "unknown"})
+    assert "claude-sonnet-5-6" in error and "unknown" in error
+    assert unchanged
+
+
+def test_resume_of_a_run_without_a_recorded_effort_says_to_start_anew(resume):
+    _, error, _, _ = resume(stamp={"effort": "unknown"})
+    assert "start a new run" in error
+
+
 def test_probe_agent_runs_the_requested_model_and_effort_and_streams():
     argv = sandbox.probe_argv("say hi", model="sonnet", effort="high")
     assert argv[argv.index("--model") + 1] == "sonnet"

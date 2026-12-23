@@ -592,9 +592,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
             "tasks",
         ):
             if stamped.get(key) != meta[key]:
+                advice = (
+                    "start a new run instead"
+                    if stamped.get(key) == trace.UNKNOWN
+                    else "rerun with the original flags"
+                )
                 raise RunError(
                     f"--resume {run_id}: {key} mismatch (run was {stamped.get(key)!r}, "
-                    f"flags say {meta[key]!r}) — rerun with the original flags"
+                    f"flags say {meta[key]!r}) — {advice}"
                 )
         prior_trials = load_trials(run_dir)
         done_tasks = complete_task_ids(prior_trials, k=args.k, paired=preset.paired)
@@ -650,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
                     **leg_kwargs,
                 )
                 if prior_trials:
-                    for model in {r.actual_model for r in records} - {trace.UNKNOWN}:
+                    for model in {r.actual_model for r in records}:
                         check_resume_identity(
                             run_id, prior_trials, actual_model=model, effort=args.effort
                         )
