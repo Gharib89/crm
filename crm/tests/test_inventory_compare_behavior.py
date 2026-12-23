@@ -193,6 +193,8 @@ def _f(body: str) -> str:
 
 
 FETCH = 'Xrm.WebApi.retrieveRecord("account", "1").then(function (r) { alert(1); });'
+GONE = 'var c = Xrm.Page.getControl("x"); c.setVisible(false); '
+PREVENT = "e.getEventArgs().preventDefault(); "
 VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
 
 
@@ -255,6 +257,23 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
         ),
         (_f(FETCH), _f(FETCH.replace("alert(1);", "alert(1); gone.x();"))),
         (_f(FETCH), _f(FETCH.replace("alert(1)", "alert(2)"))),
+        (_f('alert("1 is not a function");'),) * 2,
+        ("const { a, b: [c = 0, ...d], ...e } = { a() { alert(1); }, b: [] };",) * 2,
+        ("const { a: { b = function () { alert(1); } } } = { a: {} };",) * 2,
+        (
+            _f(
+                'localStorage.setItem("x", "y"); localStorage.clear();'
+                ' if (localStorage.getItem("x") === null) alert(1);'
+            ),
+        )
+        * 2,
+        (_f(GONE + "if (!c.isVisible()) alert(1);"),) * 2,
+        ("function f(e) { " + PREVENT + "if (e.getEventArgs().isDefaultPrevented()) alert(1); }",)
+        * 2,
+        (
+            "var A = { f: function () { alert(1); } }; var B = A;",
+            "var A = { f: function () { alert(1); } }; var B = { f: function () { alert(2); } };",
+        ),
     ],
     ids=[
         *("dialog-result", "string-prototype", "string-static", "date-prototype", "date-static"),
@@ -270,6 +289,8 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
         *("prototype", "class", "static", "deep-namespace", "window-name", "swapped-parameters"),
         *("literal-of-the-edit", "set", "grid", "collections", "location", "element-number"),
         *("request-settings", "removed-handler", "callback-throws", "no-rejection-handler"),
+        *("text-like-an-error", "destructured", "destructured-default", "storage-cleared"),
+        *("hidden-control", "prevented-save", "alias-that-splits"),
     ],
 )
 def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
@@ -302,13 +323,30 @@ def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
             "var formContext; function f(executionContext) {"
             " formContext = executionContext.getFormContext(); formContext.ui.close(); }",
         ),
+        (
+            _f("var o = {}; try { o.a(); } catch (e) { alert(1); Common.log(e); }"),
+            _f("var p = {}; try { p.a(); } catch (e) { alert(1); Common.log(e); }"),
+        ),
     ],
-    ids=["no-rejection-handler", "key-order", "renamed", "exec", "renamed-context", "kept-context"],
+    ids=[
+        *("no-rejection-handler", "key-order", "renamed", "exec", "renamed-context"),
+        *("kept-context", "engine-error-text"),
+    ],
 )
 def test_an_edit_that_changes_no_effect_reads_equal(tmp_path, original, edited):
     res = _run(tmp_path, original, edited)
     assert res.exit_code == 0, res.output
     assert _functions(res)["f"]["state"] == "equal"
+
+
+@needs_node
+def test_a_namespace_with_two_names_is_found_under_both(tmp_path):
+    original = "var A = { f: function () { alert(1); } }; var B = A;"
+    edited = "var B = { f: function () { alert(1); } }; var A = B;"
+    res = _run(tmp_path, original, edited)
+    assert res.exit_code == 0, res.output
+    assert {n: f["state"] for n, f in _functions(res).items()} == {"A.f": "equal", "B.f": "equal"}
+    assert _script(res)["only_in_edited"] == []
 
 
 @needs_node

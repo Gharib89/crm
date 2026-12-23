@@ -231,6 +231,19 @@ def _is_statement(node: Node) -> bool:
     )
 
 
+def _bound(pattern: Node | None) -> list[str]:
+    """The names a declaration binds: one identifier, or each one in a destructuring pattern."""
+    if pattern is None:
+        return []
+    if pattern.type in ("identifier", "shorthand_property_identifier_pattern"):
+        return [pattern.text.decode()] if pattern.text else []
+    if pattern.type in ("assignment_pattern", "object_assignment_pattern"):
+        return _bound(pattern.child_by_field_name("left"))
+    if pattern.type == "pair_pattern":
+        return _bound(pattern.child_by_field_name("value"))
+    return [name for child in pattern.named_children for name in _bound(child)]
+
+
 def _side(text: bytes) -> dict[str, Any]:
     """What the harness needs of one version: its statements and its top-level lexical names.
 
@@ -255,9 +268,7 @@ def _side(text: bytes) -> dict[str, Any]:
         if node.type == "lexical_declaration":
             parts = [n for n in node.named_children if n.type == "variable_declarator"]
         for part in parts:
-            name = part.child_by_field_name("name")
-            if name is not None and name.type == "identifier" and name.text:
-                lexical.append(name.text.decode())
+            lexical += _bound(part.child_by_field_name("name"))
     return {"sha256": _hex(text), "statements": sorted(starts), "lexical": lexical}
 
 

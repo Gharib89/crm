@@ -172,7 +172,7 @@ function standIn(set, limits) {
         getText: () => (value === null ? null : "text of " + String(value)),
         getParent: () => entity,
         getUserPrivilege: () => ({ canRead: true, canUpdate: true, canCreate: true }),
-        isValid: () => true,
+        isValid() { return this.getIsValid(); },
         controls: collection("controls of " + name, (n) => controls.get(n) || control(n), [name]),
       });
   }, ["name"]);
@@ -219,7 +219,7 @@ function standIn(set, limits) {
       getParent: () => section("parent of " + name),
       getValue: () => attributes.get(name) && attributes.get(name).getValue(),
       getViewSelector: () => ({ getCurrentView: () => reference("view"), isVisible: () => true, setCurrentView(v) { record("form", "view selector " + name, [v]); } }),
-      isVisible: () => true,
+      isVisible() { return this.getVisible(); },
     });
   const controls = collection("controls", control, ["name"]);
   const section = (name) => model("section " + name, { Visible: true, Label: name }, [], {
@@ -320,13 +320,15 @@ function standIn(set, limits) {
   };
   labels.set(context, "global context");
   const shared = {};
+  let prevented = false;
+  const prevent = (what) => () => { prevented = true; record("save", what, []); };
   const saveArgs = {
     getEntityReference: () => reference("record"),
     getSaveMode: () => 1,
-    isDefaultPrevented: () => false,
+    isDefaultPrevented: () => prevented,
     getDataLoadState: () => 1,
-    preventDefault: () => record("save", "prevented", []),
-    preventDefaultOnError: () => record("save", "prevented on error", []),
+    preventDefault: prevent("prevented"),
+    preventDefaultOnError: prevent("prevented on error"),
   };
   const execution = {
     getContext: () => context,
@@ -488,7 +490,7 @@ function standIn(set, limits) {
       getItem: (k) => (k in held ? held[k] : null),
       setItem(k, v) { held[k] = String(v); record("page", label + "." + k, [v]); },
       removeItem(k) { delete held[k]; record("page", label + " removed " + k, []); },
-      clear() { record("page", label + " cleared", []); },
+      clear() { for (const k of Object.keys(held)) delete held[k]; record("page", label + " cleared", []); },
     };
   };
   const place = { protocol: "https:", host: "internalcrm.contoso.local", hostname: "internalcrm.contoso.local", port: "", origin: "https://internalcrm.contoso.local" };
@@ -599,6 +601,13 @@ function standIn(set, limits) {
     return found;
   }
 
+  function member(value, k) {
+    let at = value;
+    while (at && !Object.prototype.hasOwnProperty.call(at, k)) at = Object.getPrototypeOf(at);
+    return own(at, k);
+  }
+  const opaque = (value) => value === null || (typeof value !== "object" && typeof value !== "function") || labels.has(value);
+
   /* Give the value of a parameter by its name, so a context the edit adds shifts nothing. */
   function argument(name, first) {
     if (/callback|^cb$|success|error|^fn$/i.test(name)) return (...args) => record("call", "argument " + name, args);
@@ -623,18 +632,26 @@ function standIn(set, limits) {
     walk(lexical) {
       const found = [], seen = new Set();
       const visit = (keys, value, depth) => {
-        if (value === null || (typeof value !== "object" && typeof value !== "function") || labels.has(value)) return;
+        if (opaque(value)) return;
         if (typeof value === "function") found.push(keys);
         if (seen.has(value) || depth >= limits.depth) return;
         seen.add(value);
-        for (const k of members(value)) {
-          let at = value;
-          while (at && !Object.prototype.hasOwnProperty.call(at, k)) at = Object.getPrototypeOf(at);
-          visit(keys.concat([k]), own(at, k), depth + 1);
-        }
+        for (const k of members(value)) visit(keys.concat([k]), member(value, k), depth + 1);
       };
       for (const [keys, value] of made(lexical).concat(extended())) visit(keys, value, keys.length - 1);
       return stringify(found);
+    },
+    /* Whether the script's function is at this path, also when walk() lists it under another. */
+    has(keys, lexical) {
+      return made(lexical).concat(extended()).some(([root, start]) => {
+        if (!root.every((k, i) => k === keys[i])) return false;
+        let value = start;
+        for (const k of keys.slice(root.length)) {
+          if (opaque(value) || !members(value).has(k)) return false;
+          value = member(value, k);
+        }
+        return typeof value === "function" && !labels.has(value);
+      });
     },
     call(keys, lexical, plan) {
       let owner = global, value = keys[0] in lexical ? lexical[keys[0]] : global[keys[0]];
@@ -724,11 +741,10 @@ class Side {
     for (const name of this.lexical) {
       try { lexical[name] = vm.runInContext(name, context); } catch (e) { /* its declaration never ran */ }
     }
-    const names = JSON.parse(api.walk(lexical));
+    const names = JSON.parse(api.walk(lexical)), has = (path) => api.has(path, lexical);
     let params = null, text = "";
     if (keys && !late) {
-      const missing = !names.some((n) => same(n, keys));
-      if (missing) return { missing, late, names, effects: [], params };
+      if (!has(keys)) return { missing: true, late, names, has, effects: [], params };
       const value = keys.slice(1).reduce((v, k) => v[k], keys[0] in lexical ? lexical[keys[0]] : global[keys[0]]);
       text = Function.prototype.toString.call(value);
       params = parameters(text);
@@ -737,16 +753,18 @@ class Side {
       inside(() => api.call(keys, lexical, given));
       await drain();
     }
-    return { late, cut, names, params, text, effects: JSON.parse(api.trace()) };
+    return { late, cut, names, has, params, text, effects: JSON.parse(api.trace()) };
   }
 }
 
 const same = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 const shown = (keys) => keys.map((k, i) => (i === 0 ? k : /^[\w$]+$/.test(k) ? "." + k : "[" + JSON.stringify(k) + "]")).join("");
-/* V8 quotes the source text of a failed call, which an edit changes by design. */
-const plain = (effect) => {
+/* V8 quotes the source text of a failed call, which an edit changes by design. A phrase that a
+   script holds itself is that script's own text, so it stays as it is. */
+const plain = (effect, sources) => {
   const { message, ...rest } = effect;
-  return JSON.stringify(rest).replace(/(?:[\w$.()\[\]])+ is not (a function|a constructor|iterable)/g, "<expression> is not $1");
+  return JSON.stringify(rest).replace(/(?:[\w$.()\[\]])+ (is not (?:a function|a constructor|iterable))/g,
+    (text, phrase) => (sources.some((s) => s.includes(phrase)) ? text : "<expression> " + phrase));
 };
 const opaque = (v) => v !== null && typeof v === "object" && (v.$ === "function" || v.$ === "undefined" || Object.values(v).some(opaque));
 const holdsFunction = (v) => v !== null && typeof v === "object" && (v.$ === "function" || Object.values(v).some(holdsFunction));
@@ -783,7 +801,7 @@ function literals(text, known) {
 async function compare(original, edited, keys, known) {
   const row = { name: keys ? shown(keys) : "(load)", state: "not_exercised", effects: 0 };
   const stubs = known.slice(), runs = [], stops = [];
-  const inputs = INPUTS.slice(), names = [];
+  const inputs = INPUTS.slice(), names = [], added = [], sources = [original.source, edited.source];
   let hangs = 0;
   for (let n = 0; n < inputs.length; n++) {
     const set = inputs[n];
@@ -797,7 +815,10 @@ async function compare(original, edited, keys, known) {
       inputs.push(...literals(a.text, []));
       inputs.push(...literals(b.text || "", inputs));
     }
-    for (const found of a.names) if (!names.some((m) => same(m, found))) names.push(found);
+    for (const found of a.names.concat(b.names)) {
+      const list = a.has(found) ? names : added;
+      if (!list.some((m) => same(m, found))) list.push(found);
+    }
     const run = { inputs: set.name, original: a.effects, edited: b.effects };
     runs.push(run);
     let differs = null;
@@ -811,7 +832,7 @@ async function compare(original, edited, keys, known) {
       const longest = a.late ? Math.min(kept(a), kept(b)) : Math.max(a.effects.length, b.effects.length);
       for (let i = 0; i < longest && !differs; i++) {
         const x = a.effects[i] || null, y = b.effects[i] || null;
-        if (!x || !y || plain(x) !== plain(y)) differs = { index: i, original: x, edited: y };
+        if (!x || !y || plain(x, sources) !== plain(y, sources)) differs = { index: i, original: x, edited: y };
       }
     }
     if (differs && !row.first_difference) row.first_difference = { inputs: set.name, ...differs };
@@ -837,7 +858,7 @@ async function compare(original, edited, keys, known) {
     row.stopped = reasons.slice(0, 3).concat(reasons.length > 3 ? [(reasons.length - 3) + " more reasons"] : []).join("; ");
   }
   if (stubs.length) row.stubbed = stubs;
-  return { row, runs, names, stubs };
+  return { row, runs, names, stubs, added: added.filter((n) => !names.some((m) => same(m, n))) };
 }
 
 function share(statements, coverage) {
@@ -866,12 +887,6 @@ async function one(item) {
   const load = await compare(original, edited, null, []);
   const rows = [load].filter((r) => r.row.reason !== "no effect recorded");
   for (const keys of load.names) rows.push(await compare(original, edited, keys, load.stubs));
-  const added = [];
-  for (const set of INPUTS) {
-    for (const n of (await edited.run(set, load.stubs, null, null, CALL_MS)).names) {
-      if (!load.names.some((m) => same(m, n)) && !added.includes(shown(n))) added.push(shown(n));
-    }
-  }
   const taken = post("Profiler.takePreciseCoverage").result;
   const covered = (side) => taken.find((s) => s.url === side.file);
   return {
@@ -879,7 +894,7 @@ async function one(item) {
     status: "compared",
     share_run: { original: share(item.original.statements, covered(original)), edited: share(item.edited.statements, covered(edited)) },
     functions: rows.map((r) => r.row),
-    only_in_edited: added,
+    only_in_edited: load.added.map(shown),
     traces: rows.map((r) => ({ name: r.row.name, runs: r.runs })),
   };
 }
