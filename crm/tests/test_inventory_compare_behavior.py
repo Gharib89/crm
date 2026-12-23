@@ -459,6 +459,15 @@ def test_a_harness_that_does_not_start_is_refused_with_its_error(tmp_path, monke
 
 
 @needs_node
+def test_a_node_that_does_not_start_is_refused_with_the_reason_it_prints_first(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("NODE_OPTIONS", "--require ./missing-module.js")
+    res = _run(tmp_path, SAVE, SAVE)
+    assert res.exit_code == 1 and "Cannot find module" in res.output
+
+
+@needs_node
 def test_a_timer_alone_is_no_effect(tmp_path):
     source = _f("setTimeout(function () {}, 5);")
     assert _functions(_run(tmp_path, source, source))["f"]["state"] == "not_exercised"

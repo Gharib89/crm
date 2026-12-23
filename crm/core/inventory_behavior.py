@@ -330,7 +330,7 @@ def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) 
         )
         written = out / "behavior.json"
         if done.returncode not in (0, 1) or not written.is_file():
-            raise InventoryError(f"the harness failed: {command}: {done.stderr.strip()[-500:]}")
+            raise InventoryError(f"the harness failed: {command}: {done.stderr.strip()[:1000]}")
         report: Any = json.loads(written.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise InventoryError(f"the harness failed: {command}: {exc}") from exc
