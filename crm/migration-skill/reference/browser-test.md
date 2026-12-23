@@ -113,7 +113,7 @@ taken from its expected behavior. Run it:
 ```sh
 node ~/.crm-browser/tool/browser-test.mjs ~/.crm-browser/session-<profile> \
   '<org url>/main.aspx?pagetype=entityrecord&etn=<entity>' \
-  <results folder>/evidence/<requirement> <results folder>/checks/<requirement>.mjs
+  <results folder>/runs/<requirement> <results folder>/checks/<requirement>.mjs
 ```
 
 Open a new record unless the expected behavior names an existing one; then add
@@ -156,7 +156,7 @@ Cite only the `screenshot.png` (the asserted state; it shows the signed-in
 user's name) and `console.log` (the browser console, where a handler's own
 errors land) the runner writes, as `reference/verification.md` says evidence is
 cited. A Playwright trace records network traffic and browser storage, session
-cookies included, so the runner records none. Before hashing a log, run
+cookies included, so the runner records none. Before recording a log, run
 `grep -inE 'cookie|bearer|token|eyJ|CrmOwinAuth|ReqClientId|ESTSAUTH' console.log`
 (`eyJ` starts a JWT; the last three are Dataverse and Entra session cookie
 names, which a logged `name=value` pair carries without the word "cookie") and

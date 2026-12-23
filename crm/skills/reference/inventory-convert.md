@@ -159,5 +159,5 @@ out a script that was not compared, then each function's `state`:
   registration passes it.
 - `only_in_edited` names functions that had no original to compare with.
 
-To cite a script's `evidence` in a verification result, copy the file into the results file's
-folder and give its path from there.
+To cite a script's `evidence` in a verification result, pass the file to
+`crm inventory results record --evidence` (`reference/inventory-packages.md`).

@@ -144,8 +144,8 @@ is missing stays open.
    and traces; a browser test follows `reference/browser-test.md`. Done when
    every requirement has an **outcome** (pass, fail, blocked, not tested) with
    its evidence.
-7. **Record the result.** Record each requirement's outcome with its evidence,
-   then run `crm inventory verify` and report each package's **verdict** as it
+7. **Record the result.** Record each requirement's outcome with its evidence
+   (`crm inventory results`), then run `crm inventory verify` and report each package's **verdict** as it
    gives it (`reference/verification.md`). Write a checkpoint beside the verify
    report listing each package not `complete`, its verdict and its next action,
    so the next session resumes from it. Done when every package has a verdict

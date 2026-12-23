@@ -1,6 +1,6 @@
-# Migration inventory: map to source, package, verify
+# Migration inventory: map to source, package, record, verify
 
-All three read files only and need no profile: an inventory from `crm inventory extract`
+All of them work on files only and need no profile: an inventory from `crm inventory extract`
 (`reference/inventory.md`), and the outputs of the step before.
 
 ## Mapping an inventory to source (`crm inventory map-source`)
@@ -64,6 +64,30 @@ same inventory is refused.
   deprecated finding on a process is the one kind that creates a package (a package of one
   for an isolated dialog), so `verify` judges that process too.
 
+## Recording verification results (`crm inventory results`)
+
+`crm inventory results init PACKAGES --out FILE` starts the verification results file with
+every requirement `not_tested`; `crm inventory results record` stores one outcome per run.
+Neither runs a check.
+
+- **Start with the requirements a patch touched**: `init --convert DIR` (the `convert --out`
+  folder) marks each row `touched_by_patch`. The mark orders the work; an untouched
+  requirement still needs its own test.
+- **Hand `record` the original artifact**: it copies each `--evidence` file beside the results
+  file and stores the hash, so you compute no hash and choose no path.
+- **`record` replaces**: read `data.replaced` for the outcomes it overwrote. A check and a
+  `--negative-control` are kept apart, one of each per requirement.
+- **An environment that was down is `blocked`, never `pass` or `fail`**: say what
+  blocked it in `--error`.
+- **A negative control** records a regression you introduced on purpose; its outcome should
+  be `fail`.
+- **For what the flags cannot express** (a second control on one requirement), edit the file
+  by hand: a row is `{"package", "requirement", "outcome", "evidence": [{"path": "<relative to
+  the results file>", "sha256"}], "expected", "actual", "deployed": [{"component", "sha256"}],
+  "errors": ["<text>"], "environment": {"profile", "org"}, "open_decisions": ["<text>"],
+  "negative_control"}`; a bare string for a list is refused. The next `record` for that
+  requirement replaces such rows too.
+
 ## Judging recorded verification results (`crm inventory verify`)
 
 `crm inventory verify PACKAGES --results FILE` checks each work package's
@@ -74,20 +98,9 @@ check and reads files only.
 - **Let `verify` call a repair complete**: record a result per requirement and
   report the verdict it gives. A `pass` with no evidence, or whose evidence file is
   missing or changed, counts as not tested.
-- **Record what you ran**: a results file is `{"schema_version": 1,
-  "packages_sha256": "<data.packages_sha256 of the packages run>", "results":
-  [{"package": "pkg-...", "requirement": "req-...", "outcome":
-  "pass|fail|blocked|not_tested", "evidence": [{"path": "<relative to the results
-  file>", "sha256": "..."}], "expected", "actual", "deployed": [{"component",
-  "sha256"}], "errors": ["<text>"], "environment": {"profile", "org"},
-  "open_decisions": ["<text>"], "negative_control"}]}`; `errors` and
-  `open_decisions` are lists of strings, and a bare string is refused. The package and requirement ids come from the packages
-  output; a results file of another packages output is refused (exit 1).
-- **An environment that was down is `blocked`, never `pass` or `fail`**: say what
-  blocked it in `errors`.
-- **A negative control** (`"negative_control": true`) records a regression you
-  introduced on purpose; it must `fail`. Report every `escaped` control: the check
-  missed the regression, so its package cannot be complete.
+- **Report every `escaped` control**: the check missed the regression, so its package
+  cannot be complete.
+- **A results file of another packages output is refused** (exit 1): start one for this output.
 - **Report `unknown_results`**: a result whose package or requirement id the packages
   output lacks, usually a typo or results from another run.
 - **Read the verdicts, not the exit code**: every verdict exits 0. The `--out`

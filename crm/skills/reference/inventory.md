@@ -2,7 +2,7 @@
 
 `extract` reads an org, a `crm2011` profile included (`reference/setup.md`, Legacy
 CRM 2011 orgs); `diff` reads files only and needs no profile. Mapping to source, work
-packages and verification (`map-source`, `packages`, `verify`) are in
+packages and verification (`map-source`, `packages`, `results`, `verify`) are in
 `reference/inventory-packages.md`; compatibility findings and the readiness roll-up
 (`assess`, `readiness`) in `reference/inventory-assess.md`; code conversion and its checks
 (`convert`, `check-applied`, `compare-behavior`) in `reference/inventory-convert.md`.

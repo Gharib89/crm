@@ -10,7 +10,8 @@ deployed; it is never a desired state for `crm apply`
 matches one to an application repository (see [Map an inventory to source](#map-an-inventory-to-source)),
 `crm inventory packages` groups one into work packages (see
 [Group an inventory into work packages](#group-an-inventory-into-work-packages)), and
-`crm inventory verify` judges recorded verification results against them (see
+`crm inventory results` records verification results for them (see
+[Record verification results](#record-verification-results)), `crm inventory verify` judges those (see
 [Verify work packages](#verify-work-packages)), and `crm inventory assess` runs the
 packaged compatibility rules over one (see
 [Assess compatibility](#assess-compatibility)), and `crm inventory readiness` reads its findings as a
@@ -820,6 +821,60 @@ crm --json inventory packages ./inv --source-map ./map.json --out ./packages \
   --in-use --sort usage
 ```
 
+## Record verification results
+
+```bash
+crm --json inventory results init ./packages --convert ./convert --out ./run/results.json
+crm --json inventory results record ./packages --results ./run/results.json \
+  --requirement req-8c1f0a2b3d4e5f60 --outcome pass --evidence ./logs/approve.log \
+  --environment test-org https://internalcrm.contoso.local/Org
+```
+
+`crm inventory results` writes the **verification results file** that
+[`crm inventory verify`](#verify-work-packages) judges. Both verbs read and write files only:
+no org, no profile, and no check is run.
+
+`init PACKAGES --out FILE` writes one row per verification requirement, every one
+`not_tested`. An `--out` that exists, or that is inside `PACKAGES` or the convert folder, is
+refused, so recorded results are never lost to a second `init`.
+
+`--convert DIR`, the folder `crm inventory convert --out` wrote for the same inventory, adds
+`touched_by_patch` to each row. It is `true` when a patched component is the requirement's
+member or something the member depends on in the packages' graph: a form's script, a script
+that script loads, a step's assembly. An effective ribbon also counts the ribbon diffs of its
+entity and of the application. The mark says what to test first. It is no result: an untouched
+requirement is still `not_tested`, and `verify` ignores the mark.
+
+`record PACKAGES --results FILE --requirement ID --outcome OUTCOME` stores one outcome:
+`pass`, `fail`, `blocked` or `not_tested`.
+
+- Each `--evidence FILE` (repeatable) is copied into `evidence/` beside the results file, and the
+  row stores the copy's path and SHA-256. The copy's name starts with 12 digits of that hash, so
+  two artifacts of one name never overwrite each other. A `pass` with no evidence is refused.
+- The new row **replaces** every earlier row of the requirement, and `replaced` lists their
+  outcomes. After `init` the first record therefore reports `["not_tested"]`. The replaced
+  row's evidence files stay on disk.
+- `--negative-control` records a [negative control](#verify-work-packages) beside the
+  requirement's check. A control replaces only an earlier control and a check only an earlier
+  check, so one requirement holds one control: to keep several, add rows to the file by hand.
+- `--expected`, `--actual`, `--error`, `--deployed COMPONENT SHA256`, `--environment PROFILE ORG`
+  and `--open-decision` fill the row's optional fields.
+- The mark `init` wrote and any field this version does not know are kept.
+
+| `data` key | Value |
+|---|---|
+| `init`: `out`, `packages_sha256` | the file, and the packages output it is for |
+| `init`: `packages`, `requirements` | how many of each `PACKAGES` holds |
+| `init`: `touched`, `untouched` | requirements per mark; `null` without `--convert` |
+| `record`: `package`, `requirement`, `kind`, `member` | the requirement recorded |
+| `record`: `outcome`, `evidence`, `negative_control` and each optional field given | the row as stored |
+| `record`: `replaced` | the outcomes of the rows it replaced, `[]` when there was none |
+| `record`: `results` | the results file |
+
+Both exit **0** when the file was written and **1**, changing nothing, when an input is refused: an
+unknown requirement id (the error names it), an unreadable or malformed file, a results file
+recorded against another packages output, or a convert output of another inventory.
+
 ## Verify work packages
 
 ```bash
@@ -832,7 +887,8 @@ recorded, and gives each package a verdict. It runs no check and touches no org;
 judges what was recorded, and never calls a package complete without a passing,
 evidenced result for every requirement.
 
-The results file is JSON, published as
+[`crm inventory results`](#record-verification-results) writes the results file. It is JSON,
+published as
 [`verification-results-v1.schema.json`](https://github.com/Gharib89/crm/blob/main/crm/schemas/verification-results-v1.schema.json).
 Like the manifest, a reader refuses an unknown `schema_version` and ignores an unknown
 field.
@@ -863,6 +919,7 @@ field.
 | `environment` | the crm profile name and the org it ran in (optional) |
 | `open_decisions` | manual decisions still open, reported with the package (optional) |
 | `negative_control` | `true` for a deliberately introduced regression, whose check must fail (optional, default `false`) |
+| `touched_by_patch` | the mark `crm inventory results init --convert` writes; `verify` ignores it (optional) |
 
 Each requirement takes the worst of its results (fail, blocked, not tested, pass). A
 `pass` counts only with evidence, and only when every evidence file exists under the
@@ -1644,8 +1701,8 @@ gets a state.
 
 `--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
 script, `behavior.json` and one file per script under `evidence/`. A
-[verification result](#verify-work-packages) cites an evidence file by `path` and `sha256`:
-copy it into the results file's folder and give its path from there.
+[verification result](#record-verification-results) cites an evidence file:
+`crm inventory results record --evidence` copies it beside the results file and stores its hash.
 
 **Node.js 18 or later is optional.** Nothing else in `crm` uses it ([ADR
 0039](../adr/0039-node-is-an-optional-external-tool.md)); an older version fails the command

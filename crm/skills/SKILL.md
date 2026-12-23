@@ -200,7 +200,7 @@ For per-domain detail:
 |---|---|
 | first-time setup: install the `crm` binary, create/switch a connection profile (NTLM, AD FS, OAuth or delegated `oauth-user` sign-in, secret storage), `--json`/no-TTY behavior; legacy CRM 2011 (read-only `crm legacy`); the PAC target check before a `pac` write | `reference/setup.md` |
 | migration inventory of any org (`crm inventory extract`), comparing two (`crm inventory diff`) | `reference/inventory.md` |
-| matching an inventory to an application repository (`crm inventory map-source`), grouping one into work packages (`crm inventory packages`), judging recorded verification results against them (`crm inventory verify`) | `reference/inventory-packages.md` |
+| matching an inventory to an application repository (`crm inventory map-source`), grouping one into work packages (`crm inventory packages`), recording verification results (`crm inventory results`) and judging them (`crm inventory verify`) | `reference/inventory-packages.md` |
 | compatibility findings for a migration target (`crm inventory assess`) and their online readiness checklist (`crm inventory readiness`) | `reference/inventory-assess.md` |
 | rewriting the code a compatibility rule can prove (`crm inventory convert`), checking a repository carries the patches (`crm inventory check-applied`), and comparing what a script does before and after an edit (`crm inventory compare-behavior`) | `reference/inventory-convert.md` |
 | migrating an org (CRM 2011 or on-premises) to the cloud: the staged workflow and its evidence rules (if absent, suggest `crm skill install --skill crm-migration`) | the `crm-migration` skill |
