@@ -781,17 +781,25 @@ def _other_scripts(
 def _unread_openers(inv: Inventory, edges: Iterable[Edge]) -> str:
     """Why *edges* may miss an opener of a page, or "" when every kind that opens one was read.
 
-    The merged ``ribbon`` holds what a ``ribbon_diff`` adds, so that kind is not asked for.
+    In a whole-org read the merged ``ribbon`` holds what a ``ribbon_diff`` adds. A read of named
+    solutions leaves the application ribbon out, so there a ``ribbon_diff`` read that faulted
+    counts too; ``unsupported`` is the platform's limit, which no other extract lifts.
     """
     for kind in ("form", "ribbon", "sitemap", "web_resource"):
         coverage = inv.coverage.get(kind)
         status = coverage.status if coverage is not None else "missing"
         if status != "complete":
             return f"the {kind} coverage is {status}, so another opener may exist"
-    broken = sorted(
-        e.source for e in edges if e.reason == "unreadable" and e.source.startswith("form:")
-    )
-    return f"{broken[0]} cannot be read in full, so another opener may exist" if broken else ""
+    diff = inv.coverage.get("ribbon_diff")
+    if inv.scope.mode == "solutions" and diff and diff.status in ("failed", "partial"):
+        return f"the ribbon_diff coverage is {diff.status}, so another opener may exist"
+    broken = {e.source for e in edges if e.reason == "unreadable" and e.source.startswith("form:")}
+    broken |= {
+        f"{r.kind}:{r.key}"
+        for r in inv.records
+        if r.kind in ("form", "ribbon", "sitemap") and not r.artifacts
+    }
+    return f"{min(broken)} cannot be read in full, so another opener may exist" if broken else ""
 
 
 def _not_on_a_form(

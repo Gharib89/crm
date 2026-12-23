@@ -16,6 +16,7 @@ import pytest
 from click.testing import CliRunner
 
 from crm.cli import cli
+from crm.core import inventory as inv
 from crm.core import inventory_assess as assess
 from crm.core.inventory_packages import build_packages, write_packages
 from crm.core.inventory_source_map import map_source
@@ -137,12 +138,14 @@ def _run(
     *flags: str,
     drop: str | None = None,
     text: str | None = None,
-    unread: str | None = None,
-    broken_form: bool = False,
+    coverage: tuple[str, str] | None = None,
+    scope: inv.Scope | None = None,
+    form: str | None = None,
 ) -> dict:
     """*drop* names a form, a script or the sitemap whose artifact to delete, or to overwrite
-    with *text*, after the packages are made. *unread* names a kind whose read failed, so the
-    inventory holds none of it, and *broken_form* adds a form whose XML does not parse.
+    with *text*, after the packages are made. *coverage* is a kind and its status, and a
+    ``failed`` one leaves no record of it. *form* adds a form with that XML, or with no stored
+    content when it is empty.
     """
     folder = root / "inv"
     folder.mkdir(parents=True)
@@ -165,16 +168,19 @@ def _run(
     records.append(
         _record("sitemap", {"unique_name": None}, folder, files=[("sitemap.xml", sitemap)])
     )
-    if broken_form:
+    if form is not None:
         fields = {"entity": "contact", "form_type": 2, "name": "Broken"}
         fields |= {"handlers": [], "libraries": []}
-        records.append(_record("form", fields, folder, files=[("form.xml", "<form><Url>")]))
-    records = [r for r in records if r.kind != unread]
-    _write(folder, "crm2011", records, ("web_resource", "form", "sitemap", "ribbon"))
-    if unread is not None:
+        records.append(_record("form", fields, folder, files=[("form.xml", form)] if form else []))
+    kind, status = coverage or ("", "")
+    if status == "failed":
+        records = [r for r in records if r.kind != kind]
+    kinds = ("web_resource", "form", "sitemap", "ribbon", "ribbon_diff")
+    _write(folder, "crm2011", records, kinds, scope)
+    if coverage is not None:
         path = folder / "manifest.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        manifest["coverage"][unread] |= {"status": "failed", "errors": ["HTTP 500"]}
+        manifest["coverage"][kind] |= {"status": status, "errors": ["HTTP 500"]}
         path.write_text(json.dumps(manifest), encoding="utf-8")
     target = _entity("account", "accounts", {"name": "String", "accountid": "Uniqueidentifier"})
     _write(root / "target", "onprem", target, ("entity", "attribute"))
@@ -375,14 +381,45 @@ def test_an_unproven_graph_leaves_the_qualified_calls(tmp_path, drop, text, said
     assert "graph cannot be read" in reason and said in reason
 
 
-@pytest.mark.parametrize(("kind", "page"), [("sitemap", "both"), ("ribbon", "odata")])
-def test_an_opener_kind_that_was_not_read_leaves_the_qualified_calls(tmp_path, kind, page):
-    ((_, reason),) = _reviews(_run(tmp_path, unread=kind), page)
-    assert f"{kind} coverage is failed" in reason
+@pytest.mark.parametrize(
+    ("kind", "status", "page"),
+    [
+        ("sitemap", "failed", "both"),
+        ("ribbon", "failed", "odata"),
+        ("form", "partial", "odata"),
+        ("web_resource", "partial", "odata"),
+    ],
+)
+def test_an_opener_kind_not_read_in_full_leaves_the_qualified_calls(tmp_path, kind, status, page):
+    ((_, reason),) = _reviews(_run(tmp_path, coverage=(kind, status)), page)
+    assert f"{kind} coverage is {status}" in reason
 
 
-def test_a_form_that_does_not_parse_leaves_the_qualified_calls(tmp_path):
-    run = _run(tmp_path, broken_form=True)
+SOLUTION = inv.Scope("solutions", ("Contoso",))
+
+
+@pytest.mark.parametrize(
+    ("scope", "status", "patched"),
+    [
+        (SOLUTION, "failed", False),
+        (SOLUTION, "partial", False),
+        (SOLUTION, "unsupported", True),
+        (None, "partial", True),
+    ],
+)
+def test_a_ribbon_diff_counts_only_where_no_merged_ribbon_holds_it(
+    tmp_path, scope, status, patched
+):
+    run = _run(tmp_path, coverage=("ribbon_diff", status), scope=scope)
+    entry = _entries(run, "odata")[PAGE_RULE]
+    assert (entry["status"] == "patched") is patched
+    if not patched:
+        assert f"ribbon_diff coverage is {status}" in entry["manual_review"][0]["reason"]
+
+
+@pytest.mark.parametrize("form", ["<form><Url>", "<form><Url>http://[x/a.htm</Url></form>", ""])
+def test_a_form_not_read_in_full_leaves_the_qualified_calls(tmp_path, form):
+    run = _run(tmp_path, form=form)
     ((_, reason),) = _reviews(run, "odata")
     assert "cannot be read in full" in reason and "broken" in reason.lower()
 
