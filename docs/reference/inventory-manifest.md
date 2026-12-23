@@ -196,6 +196,7 @@ A v9 or Dataverse extract records three more fields, which `inventory convert
 | `attribute` | `schema_name` | the attribute's `SchemaName`, the spelling an OData v2 body uses |
 | `attribute` | `date_behavior` | DateTime only: the `DateTimeBehavior` value (`UserLocal`, `DateOnly`, `TimeZoneIndependent`) |
 | `relationship` | `navigation_property` | one-to-many only: the referencing entity's navigation property, the name a Web API body binds the lookup through (`parentcustomerid_account`); `null` where the server returns none |
+| `relationship` | `referenced_navigation_property` | one-to-many only: the referenced entity's collection navigation property (`contact_customer_accounts`), which is not always the relationship's schema name; `null` where the server returns none |
 
 A CRM 2011 extract records none of them. Each is optional, so adding them needed
 no `schema_version` bump, and `inventory diff` skips each where only one side

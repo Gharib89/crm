@@ -131,6 +131,7 @@ def test_inventory_extract_is_valid_and_repeatable(cli, tmp_path):
     lookups = [r for r in parsed.records if r.kind == "relationship"
                and r.fields.get("type") == "one_to_many"]  # fmt: skip
     assert all("navigation_property" in r.fields for r in lookups)
+    assert all("referenced_navigation_property" in r.fields for r in lookups)
     findings_file = tmp_path / "findings.json"
     proc = cli(
         ["--json", "inventory", "assess", str(tmp_path / "one"), "--target", "online",

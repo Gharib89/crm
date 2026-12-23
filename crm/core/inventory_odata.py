@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from crm.core.inventory import read_inventory
+from crm.core.inventory import Inventory, read_inventory
 from crm.core.inventory_html import HTML_PAGE
 from crm.core.inventory_transforms import (
     ODATA_TRANSFORM,
@@ -156,7 +156,11 @@ _OWNERS = ("systemuser", "team")
 
 def read_target(folder: Path) -> Target:
     """Read the entity set names, attribute types and write metadata of the target inventory."""
-    inv = read_inventory(folder)
+    return target_of(read_inventory(folder))
+
+
+def target_of(inv: Inventory) -> Target:
+    """The names of the read inventory *inv*."""
     attributes: dict[str, dict[str, str]] = {}
     schema: dict[str, dict[str, str]] = {}
     dates: dict[str, set[str]] = {}
@@ -212,8 +216,12 @@ def read_target(folder: Path) -> Target:
     )
 
 
-def check_target(target: Target, tables: Iterable[str] = ()) -> tuple[str, ...]:
-    """Why *target* cannot support a rewrite to Web API names, one warning per cause.
+def check_target(
+    target: Target,
+    tables: Iterable[str] = (),
+    unnamed_effect: str = "no OData v2 call can be rewritten",
+) -> tuple[str, ...]:
+    """Why *target* cannot support work with Web API names, one warning per cause.
 
     *tables* are the logical names the source code uses. The ones the target lacks are listed
     only when nothing else is wrong: a target with no set names or no stock components has to be
@@ -222,8 +230,8 @@ def check_target(target: Target, tables: Iterable[str] = ()) -> tuple[str, ...]:
     out: list[str] = []
     if target.unnamed:
         out.append(
-            "the target inventory records no entity set names, so no OData v2 call can be"
-            " rewritten: extract it again from the v9 or Dataverse target org with a current crm"
+            f"the target inventory records no entity set names, so {unnamed_effect}:"
+            " extract it again from the v9 or Dataverse target org with a current crm"
             " (`crm inventory extract`)"
         )
     if target.stock_left_out:
@@ -658,7 +666,7 @@ def _declares(node: Node) -> str | None:
     return None
 
 
-class _Scopes:
+class Scopes:
     """Where each name of one file is declared, how often it is written, and each read of it.
 
     Every `var`, `let` and `const` binds in its function (block scopes are not told apart, so
@@ -764,6 +772,13 @@ class _Scopes:
             return f"`{name}` is never assigned"
         return None
 
+    def why_not_at(self, b: _Binding, read: Node) -> str | None:
+        """Why the follow cannot take *b* to its value at *read*, or None when it can."""
+        why = self.why_not(b)
+        if why is None and not _encloses(_scope(self.values[b][0]), read):
+            why = _not_enclosing(b)
+        return why
+
 
 @dataclass(frozen=True)
 class _Leaf:
@@ -782,9 +797,9 @@ class _Leaf:
     """For a hole, where and why the follow stopped, if it was a follow stop."""
 
 
-def _expand(
+def expand(
     node: Node,
-    scopes: _Scopes,
+    scopes: Scopes,
     keep: frozenset[int] = frozenset(),
     via: tuple[tuple[_Binding, Node], ...] = (),
 ) -> list[_Leaf]:
@@ -806,11 +821,9 @@ def _expand(
             elif any(b == seen for seen, _ in via):
                 stop = f"`{_text(p)}` refers to itself"
             else:
-                stop = scopes.why_not(b)
-                if stop is None and not _encloses(_scope(scopes.values[b][0]), p):
-                    stop = _not_enclosing(b)
+                stop = scopes.why_not_at(b, p)
                 if stop is None:
-                    out.extend(_expand(scopes.values[b][0], scopes, keep, (*via, (b, p))))
+                    out.extend(expand(scopes.values[b][0], scopes, keep, (*via, (b, p))))
                     continue
         elif p.type == "call_expression":
             stop = (
@@ -842,7 +855,7 @@ class _Site:
 def _attempt(
     call: Node,
     url: Node,
-    scopes: _Scopes,
+    scopes: Scopes,
     keep: frozenset[int],
     target: Target | None,
     xhr: frozenset[tuple[int, str]],
@@ -850,7 +863,7 @@ def _attempt(
     """The ``open`` *call* planned with its *url* followed (except at *keep*), or None when the URL
     reaches no v2 literal.
     """
-    leaves = _expand(url, scopes, keep)
+    leaves = expand(url, scopes, keep)
     hits = [x for x in leaves if x.literal and _V2.search(x.node.text or b"")]
     if not hits:
         return None
@@ -877,7 +890,7 @@ def _site(
     leaves: list[_Leaf],
     target: Target,
     xhr: frozenset[tuple[int, str]],
-    scopes: _Scopes,
+    scopes: Scopes,
 ) -> tuple[list[Edit], tuple[Used, ...]]:
     """Plan the edits that rewrite one ``open`` *call*, else raise `_No` with why not.
 
@@ -1006,7 +1019,7 @@ def _site(
     return edits, result.selected
 
 
-def _write_method(call: Node, recv: Node, scopes: _Scopes) -> tuple[str, Node | None]:
+def _write_method(call: Node, recv: Node, scopes: Scopes) -> tuple[str, Node | None]:
     """The Web API method of the v2 ``POST`` *call* and the ``X-HTTP-Method`` statement to
     remove: ``POST`` and None for a create, else ``PATCH`` (``MERGE``) or ``DELETE``.
 
@@ -1088,7 +1101,7 @@ def _member(node: Node | None) -> tuple[Node | None, Node | None]:
     return node.child_by_field_name("object"), node.child_by_field_name("property")
 
 
-def _sends_nothing(statement: Node, binding: _Binding | None, scopes: _Scopes) -> bool:
+def _sends_nothing(statement: Node, binding: _Binding | None, scopes: Scopes) -> bool:
     """Whether *statement* surely sends nothing now: ``<req>.setRequestHeader(<literal>,
     <literal>)``, or ``<req>.on<event> = function ...`` (a handler runs later), on *binding*.
     Only an ``on`` handler: assigning ``setRequestHeader`` or ``send`` replaces a method that
@@ -1133,21 +1146,26 @@ def _opens(node: Node) -> bool:
 
 
 def _shared(
-    via: Mapping[_Binding, set[int]], scopes: _Scopes, reached: Mapping[_Binding, set[int]]
+    via: Mapping[_Binding, set[int]], scopes: Scopes, reached: Mapping[_Binding, set[int]]
 ) -> _Binding | None:
     """The first followed variable in *via* with a read outside *reached*, if any."""
     return next((b for b in via if {r.id for r in scopes.reads.get(b, [])} - reached[b]), None)
 
 
-def _urls(strings: list[Node], scopes: _Scopes) -> list[Node]:
-    """The ``+`` chains the v2 literals *strings* are part of, directly or through a variable."""
+def url_chains(strings: list[Node], scopes: Scopes, templates: bool = False) -> list[Node]:
+    """The ``+`` chains the literals *strings* are part of, directly or through a variable.
+
+    With *templates*, a chain inside a template literal's ``${}`` goes on as that literal.
+    """
     held = {v.id: b for b, values in scopes.values.items() for v in values}
     out: dict[int, Node] = {}
     todo = list(strings)
     while todo:
         top = todo.pop()
         while top.parent is not None and (
-            _is_plus(top.parent) or top.parent.type == "parenthesized_expression"
+            _is_plus(top.parent)
+            or top.parent.type == "parenthesized_expression"
+            or (templates and top.parent.type in ("template_substitution", "template_string"))
         ):
             top = top.parent
         if top.id not in out:
@@ -1166,7 +1184,7 @@ def _tables(leaves: list[_Leaf]) -> set[str]:
     return {m.group(1).lower() for m in _NAMED.finditer(text)}
 
 
-def _unreached(s: Node, scopes: _Scopes) -> str:
+def _unreached(s: Node, scopes: Scopes) -> str:
     """Why the v2 literal *s*, which no ``open`` call's URL reaches, is not rewritten."""
     top = s
     while top.parent is not None and top.parent.type in (
@@ -1227,7 +1245,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         args = node.child_by_field_name("arguments")
         if _opens(node) and args and len(args.named_children) >= 2:
             calls.append((node, args.named_children[1]))
-    scopes = _Scopes(root)
+    scopes = Scopes(root)
     xhr = _xhr_names(root)
     sites: list[_Site] = []
     for call, url in calls:
@@ -1287,7 +1305,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         cleared=len({h.id for x in done for h in x.hits}),
         adapter=tuple(u for x in done for u in x.selected),
         tables=frozenset[str]().union(
-            *(_tables(_expand(u, scopes)) for u in _urls(strings, scopes))
+            *(_tables(expand(u, scopes)) for u in url_chains(strings, scopes))
         ),
     )
 

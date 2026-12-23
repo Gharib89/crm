@@ -1,4 +1,4 @@
-# Migration inventory: convert code, check it applied, compare its behaviour
+# Migration inventory: convert code, check it applied, compare its behaviour, check its names
 
 These verbs need no profile and never write to the repository or an org. Assess, whose
 findings convert reads, is in `reference/inventory-assess.md`; the `crm-migration` skill,
@@ -200,3 +200,18 @@ out a script that was not compared, then each function's `state`:
 
 To cite a script's `evidence` in a verification result, pass the file to
 `crm inventory results record --evidence` (`reference/inventory-packages.md`).
+
+## Checking the names in an edited script (`crm inventory check-edit`)
+
+Run it on each script you wrote or finished by hand, before deploying it. It takes the same
+target inventory as convert. In `checks`, read `status`, then every row of `names` by `state`:
+
+- `unknown`: the target does not have the name at that `line`. Correct it from `reason` or from
+  the target's metadata, never by guessing a spelling, and run the check again.
+- `not_answered`, or `status` `not_run`: the script is not at fault and nothing is proven. Fix the
+  target inventory as `reasons` says.
+- `unchecked`: the name is built at run time, or no inventory records it (an action, a function,
+  FetchXML). Check each one by hand; a pass does not cover it.
+
+Exit 0 covers `not_run` too, so read `status` with it. A pass is about names only: it does not
+show that the script works.

@@ -1,0 +1,376 @@
+"""`crm inventory check-edit`: the Web API names of one script against a target inventory.
+
+Every test goes through the CLI: a script file and a target inventory in, the envelope and the
+exit code out.
+"""
+
+# pyright: basic
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from crm.cli import cli
+from crm.core import inventory as inv
+from crm.tests.test_inventory_convert_odata import _entity, _lookup, _write
+
+KINDS = ("entity", "attribute", "relationship")
+ID = "11111111-1111-1111-1111-111111111111"
+API = "/api/data/v9.2"
+
+
+def _one_to_many(schema: str, to: str, entity: str, attribute: str, nav: str, back: str | None):
+    """A one-to-many record; *back* is the collection's name, None as an older extract left it."""
+    record = _lookup(schema, to, entity, attribute, nav)
+    if back is None:
+        return record
+    return replace(record, fields={**record.fields, "referenced_navigation_property": back})
+
+
+def _many_to_many(schema: str, one: str, two: str) -> inv.Record:
+    fields = {
+        "schema_name": schema,
+        "type": "many_to_many",
+        "entity1": one,
+        "entity2": two,
+        "intersect_entity": schema,
+    }
+    return inv.Record("relationship", schema, None, None, "system", False, "published", fields, ())
+
+
+TABLES = [
+    *_entity(
+        "account",
+        "accounts",
+        {
+            "accountid": "Uniqueidentifier",
+            "name": "String",
+            "primarycontactid": "Lookup",
+            "primarycontactidname": "String",
+            "ownerid": "Owner",
+            "owneridtype": "EntityName",
+            "statuscode": "Status",
+            "createdon": "DateTime",
+        },
+    ),
+    *_entity(
+        "contact",
+        "contacts",
+        {
+            "contactid": "Uniqueidentifier",
+            "fullname": "String",
+            "parentcustomerid": "Customer",
+        },
+    ),
+    *_entity("activitypointer", "activitypointers", {"activityid": "Uniqueidentifier",
+                                                     "senton": "DateTime"}),
+    *_entity("task", "tasks", {"activityid": "Uniqueidentifier", "subject": "String"}),
+    *_entity("list", "lists", {"listname": "String"}),
+    *_entity("systemuser", "systemusers", {"fullname": "String"}),
+    *_entity("owner", "owners", {"ownerid": "Uniqueidentifier", "name": "String"}),
+    *_entity("knowledgearticle", "KnowledgeArticles", {"title": "String"}),
+]  # fmt: skip
+RELATIONS = [
+    _one_to_many("account_primary_contact", "contact", "account", "primarycontactid",
+                 "primarycontactid", "account_primary_contact"),
+    _one_to_many("contact_customer_accounts", "account", "contact", "parentcustomerid",
+                 "parentcustomerid_account", "contact_customer_accounts"),
+    _one_to_many("lk_account_owner", "owner", "account", "ownerid", "ownerid", "owner_accounts"),
+    _many_to_many("listaccount_association", "list", "account"),
+]  # fmt: skip
+
+
+@pytest.fixture
+def check(tmp_path: Path) -> Callable:
+    """Run the command on *script* against a target; returns the exit code and the envelope."""
+
+    def go(script: str, records=None, scope=None, partial=None, args=("--json",)):
+        target = tmp_path / "target"
+        _write(target, "cloud", TABLES + RELATIONS if records is None else records, KINDS, scope)
+        if partial is not None:
+            manifest = json.loads((target / inv.MANIFEST_NAME).read_text(encoding="utf-8"))
+            manifest["coverage"][partial]["status"] = "partial"
+            (target / inv.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+        path = tmp_path / "script.js"
+        path.write_text(script, encoding="utf-8")
+        argv = [*args, "inventory", "check-edit", str(path), "--target-inventory", str(target)]
+        res = CliRunner().invoke(cli, argv)
+        if "--json" not in args:
+            return res.exit_code, res.output
+        return res.exit_code, json.loads(res.stdout)
+
+    return go
+
+
+def _names(envelope: dict, state: str) -> list[tuple]:
+    (found,) = envelope["data"]["checks"]
+    return [
+        (n["line"], n["kind"], n["name"], n["looked_up_on"])
+        for n in found["names"]
+        if n["state"] == state
+    ]
+
+
+def _status(envelope: dict) -> str:
+    (found,) = envelope["data"]["checks"]
+    assert found["check"] == "web_api_names"
+    return found["status"]
+
+
+GOOD = {
+    "url": f'fetch(base + "{API}/accounts({ID})?$select=name,_primarycontactid_value");',
+    "url-options": f'fetch("{API}/accounts?$select=name&$filter=contains(name,\'nope\') and '
+    "createdon ge 2026-01-01T00:00:00Z&$orderby=createdon desc&$expand=primarycontactid("
+    "$select=fullname;$expand=parentcustomerid_account($select=name)),"
+    'contact_customer_accounts($select=fullname)&$top=5");',
+    "encoded": f"fetch(\"{API}/accounts?$filter=name%20eq%20'x'%20and%20statuscode%20eq%201\");",
+    "segments": f'fetch("{API}/accounts({ID})/primarycontactid/fullname/$value");',
+    "collection-ref": f'fetch("{API}/accounts({ID})/contact_customer_accounts/$ref");',
+    "alternate-key": f"fetch(\"{API}/accounts(name='x')?$select=createdon\");",
+    "many-to-many": f'fetch("{API}/accounts?$expand=listaccount_association($select=listname)");',
+    "lambda": f'fetch("{API}/accounts?$filter='
+    'contact_customer_accounts/any(o:o/fullname eq \'x\')");',
+    "query-function": f"fetch(\"{API}/accounts?$filter=Microsoft.Dynamics.CRM.In("
+    "PropertyName='name',PropertyValues=['a','b'])\");",
+    "path-filter": f'fetch("{API}/accounts?$filter=primarycontactid/fullname ne null");',
+    "type-cast": f'fetch("{API}/activitypointers/Microsoft.Dynamics.CRM.task?$select=subject");',
+    "activity-base": f'fetch("{API}/tasks?$select=subject,senton");',
+    "owner-of-user": f'fetch("{API}/systemusers?$expand=owner_accounts($select=name)");',
+    "lower-cased-set": f'fetch("{API}/knowledgearticles?$select=title");',
+    "value-holes": f'fetch("{API}/accounts'
+    '(" + id + ")?$select=name&$filter=name eq \'" + n + "\' and'
+    ' statuscode eq " + code + "&$top=" + n);',
+    "template": f"fetch(`${{base}}{API}/accounts(${{id}})?$select=name`);",
+    "variable": f'var root = url + "{API}/";\n'
+    'var q = root + "accounts";\nfetch(q + "?$select=name");',
+    "variable-in-template": f'var root = "{API}";\nfetch(`${{root}}/accounts?$select=name`);',
+    "escape": f"fetch('{API}/accounts?$filter=name eq \\'x\\'');",
+    "webapi": 'Xrm.WebApi.retrieveRecord("account", id, "?$select=name&$expand=primarycontactid");',
+    "webapi-many": 'Xrm.WebApi.online.retrieveMultipleRecords("contact", "?$filter=fullname eq '
+    "'x'\", 10);",
+    "webapi-create": 'var data = {name: "x", '
+    '"primarycontactid@odata.bind": "/contacts(" + id + ")"};\n'
+    'data.statuscode = 1;\ndata["ownerid@odata.bind"] = "/systemusers(" + id + ")";\n'
+    'Xrm.WebApi.createRecord("account", data);',
+    "webapi-deep": 'parent.Xrm.WebApi.createRecord("account", {contact_customer_accounts: '
+    '[{fullname: "x"}], primarycontactid: {fullname: "y"}});',
+    "webapi-alias": 'var api = Xrm.WebApi;\napi.deleteRecord("account", id);',
+    "comment": f'// fetch("{API}/nopes")\nXrm.WebApi.deleteRecord("account", id);',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", GOOD)
+def test_a_script_whose_names_all_exist_passes(check, case):
+    code, envelope = check(GOOD[case])
+    (found,) = envelope["data"]["checks"]
+    assert (code, found["status"], found["names"]) == (0, "pass", [])
+    assert found["checked"] > 0
+
+
+A, C = "table account", "table contact"
+PROP, NAV, SET = "column", "navigation property", "entity set"
+BAD = {
+    "set": (f'\nfetch("{API}/acounts?$top=1");', [(2, SET, "acounts", "the target")]),
+    "set-by-key": (f'fetch("{API}/new_Things({ID})");', [(1, SET, "new_Things", "the target")]),
+    "set-case": (f'fetch("{API}/Accounts");', [(1, SET, "Accounts", "the target")]),
+    "select": (f'fetch("{API}/accounts?$select=name,nope");', [(1, PROP, "nope", A)]),
+    "select-case": (f'fetch("{API}/accounts?$select=Name");', [(1, PROP, "Name", A)]),
+    "select-label-column": (
+        f'fetch("{API}/accounts?$select=primarycontactidname,owneridtype");',
+        [(1, PROP, "owneridtype", A), (1, PROP, "primarycontactidname", A)],
+    ),
+    "orderby": (f'fetch("{API}/accounts?$orderby=nope desc");', [(1, PROP, "nope", A)]),
+    "filter": (
+        f'fetch("{API}/accounts?$filter=(name eq \'gone\' and '
+    'nope eq 1) or startswith(nop2,\'x\')");',
+        [(1, PROP, "nop2", A), (1, PROP, "nope", A)],
+    ),
+    "filter-path": (
+        f'fetch("{API}/accounts?$filter=primarycontactid/name eq \'x\'");',
+        [(1, PROP, "name", C)],
+    ),
+    "filter-lambda": (
+        f'fetch("{API}/accounts?$filter=contact_customer_accounts/any(o:o/name eq \'x\')");',
+        [(1, PROP, "name", C)],
+    ),
+    "query-function": (
+        f"fetch(\"{API}/accounts?$filter=Microsoft.Dynamics.CRM.In(PropertyName='nope',"
+        "PropertyValues=['a'])\");",
+        [(1, PROP, "nope", A)],
+    ),
+    "expand": (f'fetch("{API}/accounts?$expand=nope($select=x)");', [(1, NAV, "nope", A)]),
+    "expand-column": (f'fetch("{API}/accounts?$expand=name");', [(1, NAV, "name", A)]),
+    "expand-nested": (
+        f'fetch("{API}/accounts?$expand=primarycontactid($select=name;$expand=nope)");',
+        [(1, PROP, "name", C), (1, NAV, "nope", C)],
+    ),
+    "segment": (f'fetch("{API}/accounts({ID})/nope");', [(1, PROP, "nope", A)]),
+    "alternate-key": (f"fetch(\"{API}/accounts(nope='x')\");", [(1, PROP, "nope", A)]),
+    "line-of-the-literal": (
+        f'var o = "?$select=name" +\n  ",nope";\nfetch("{API}/accounts" + o);',
+        [(2, PROP, "nope", A)],
+    ),
+    "template-lines": (f"fetch(`{API}/accounts\n?$select=nope`);", [(2, PROP, "nope", A)]),
+    "webapi-table": (
+        'Xrm.WebApi.deleteRecord("accounts", id);',
+        [(1, "table", "accounts", "the target")],
+    ),
+    "webapi-options": (
+        'Xrm.WebApi.retrieveMultipleRecords("account",\n "?$select=nope");',
+        [(2, PROP, "nope", A)],
+    ),
+    "webapi-body": (
+        'var data = {nope: 1};\ndata.nop2 = 2;\nXrm.WebApi.updateRecord("account", id, data);',
+        [(1, PROP, "nope", A), (2, PROP, "nop2", A)],
+    ),
+    "bind-navigation": (
+        'Xrm.WebApi.createRecord("contact", '
+    '{"parentcustomerid@odata.bind": "/accounts(" + id + ")"});',
+        [(1, NAV, "parentcustomerid", C)],
+    ),
+    "bind-set": (
+        'Xrm.WebApi.createRecord("account", '
+    '{"primarycontactid@odata.bind": "/contact(" + id + ")"});',
+        [(1, SET, "contact", "the target")],
+    ),
+    "bind-without-a-table": (
+        'var body = {};\nbody["nope@odata.bind"] = "/contacts(" + id + ")";\nsend(body);',
+        [(2, NAV, "nope", "any table")],
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", BAD)
+def test_an_unknown_name_fails_with_its_line_and_what_it_was_looked_up_on(check, case):
+    script, expected = BAD[case]
+    code, envelope = check(script)
+    assert (code, envelope["ok"], _status(envelope)) == (1, False, "fail")
+    assert sorted(_names(envelope, "unknown")) == sorted(expected)
+
+
+def test_a_name_in_another_case_says_how_the_target_spells_it(check):
+    _, envelope = check(f'fetch("{API}/accounts?$select=Name");')
+    (name,) = envelope["data"]["checks"][0]["names"]
+    assert "case-sensitive" in name["reason"] and "`name`" in name["reason"]
+
+
+OK_CALL = 'Xrm.WebApi.deleteRecord("account", id);\n'
+RUN_TIME = {
+    "set": f'fetch("{API}/" + set + "?$select=name");',
+    "part-of-a-name": f'fetch("{API}/accounts?$select=new_" + suffix);',
+    "select": f'fetch("{API}/accounts?$select=" + columns);',
+    "filter-start": f'fetch("{API}/accounts?$filter=" + filter);',
+    "filter-name": f'fetch("{API}/accounts?$filter=" + column + " eq 1");',
+    "options": 'Xrm.WebApi.retrieveMultipleRecords("account", options());',
+    "table": 'Xrm.WebApi.retrieveRecord(table, id, "?$select=name");',
+    "base-in-a-parameter": 'function f(u) { fetch(u + "/accounts?$select=nope"); }',
+    "base-returned": f'function root() {{ return "{API}/"; }}\nfetch(root() + "nopes");',
+    "changed-variable": f'var u = "{API}/accounts";\nu += "?$select=nope";\nfetch(u);',
+    "body": 'function f(data) { Xrm.WebApi.createRecord("account", data); }',
+    "computed-key": 'Xrm.WebApi.createRecord("account", {[key]: 1});',
+    "bind-key": 'var d = {};\nd[nav + "@odata.bind"] = "/contacts(1)";',
+    "bind-value": 'Xrm.WebApi.createRecord("account", {"primarycontactid@odata.bind": ref});',
+    "bind-table-not-known": 'send({"primarycontactid@odata.bind": "/contacts(1)"});',
+    "function": f'fetch("{API}/WhoAmI()");',
+    "action": f'fetch("{API}/new_Approve", {{method: "POST"}});',
+    "bound-operation": f'fetch("{API}/accounts({ID})/Microsoft.Dynamics.CRM.new_Do");',
+    "metadata": f"fetch(\"{API}/EntityDefinitions(LogicalName='account')?$select=LogicalName\");",
+    "execute": "Xrm.WebApi.online.execute(request);",
+    "fetchxml": 'Xrm.WebApi.retrieveMultipleRecords("account", "?fetchXml=<fetch/>");',
+}
+
+
+@pytest.mark.parametrize("case", RUN_TIME)
+def test_a_name_the_script_does_not_spell_out_is_listed_as_unchecked(check, case):
+    code, envelope = check(OK_CALL + RUN_TIME[case])
+    assert (code, _status(envelope)) == (0, "pass")
+    assert _names(envelope, "unchecked") and not _names(envelope, "unknown")
+
+
+def test_a_script_with_only_run_time_names_is_not_run_rather_than_passed(check):
+    code, envelope = check(f'fetch("{API}/" + set);')
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert envelope["data"]["checks"][0]["checked"] == 0
+
+
+def test_a_target_with_no_entity_set_names_gives_not_run_and_says_why(check):
+    records = _entity("account", None, {"name": "String"})
+    code, envelope = check(BAD["select"][0], records)
+    assert (code, envelope["ok"], _status(envelope)) == (0, True, "not_run")
+    assert "records no entity set names" in envelope["data"]["checks"][0]["reasons"][0]
+
+
+STOCK_OUT = inv.Scope("org", (), system="excluded")
+SOLUTION = inv.Scope("solutions", ("contoso",))
+
+
+@pytest.mark.parametrize(
+    ("scope", "says"), [(STOCK_OUT, "stock components"), (SOLUTION, "--solution")]
+)
+def test_a_table_left_out_of_the_target_gives_not_run(check, scope, says):
+    script = OK_CALL + 'Xrm.WebApi.deleteRecord("incident", id);'
+    code, envelope = check(script, scope=scope)
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert _names(envelope, "not_answered") == [(2, "table", "incident", "the target")]
+    assert says in " ".join(envelope["data"]["checks"][0]["reasons"])
+
+
+def test_a_kind_the_extract_did_not_completely_read_does_not_rule_a_name_out(check):
+    script = OK_CALL + f'fetch("{API}/accounts?$select=nope");'
+    code, envelope = check(script, partial="attribute")
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert "not completely read" in envelope["data"]["checks"][0]["reasons"][0]
+
+
+def test_a_name_the_target_can_rule_out_still_fails_beside_one_it_cannot(check):
+    script = OK_CALL + f'fetch("{API}/incidents");\nfetch("{API}/accounts?$select=nope");'
+    code, envelope = check(script, scope=SOLUTION)
+    assert (code, _status(envelope)) == (1, "fail")
+    assert _names(envelope, "unknown") == [(3, PROP, "nope", A)]
+    assert _names(envelope, "not_answered") == [(2, SET, "incidents", "the target")]
+
+
+def test_a_target_from_before_collection_names_were_recorded_does_not_rule_one_out(check):
+    old = _one_to_many("contact_customer_accounts", "account", "contact", "parentcustomerid",
+                       "parentcustomerid_account", None)  # fmt: skip
+    script = f'fetch("{API}/accounts?$expand=contact_customer_accounts,nope");'
+    code, envelope = check(script, [*TABLES, old])
+    assert (code, _status(envelope)) == (0, "not_run")
+    assert _names(envelope, "not_answered") == [(1, NAV, "nope", A)]
+    assert "extract it again" in envelope["data"]["checks"][0]["reasons"][0]
+
+
+def test_the_output_gives_no_score_and_nothing_is_written(check, tmp_path):
+    _, envelope = check(BAD["select"][0])
+    assert set(envelope["data"]) == {"script", "target_inventory", "checks", "note"}
+    assert set(envelope["data"]["checks"][0]) == {"check", "status", "reasons", "checked", "names"}
+    assert sorted(p.name for p in tmp_path.rglob("*")) == ["manifest.json", "script.js", "target"]
+    assert (tmp_path / "script.js").read_text(encoding="utf-8") == BAD["select"][0]
+
+
+def test_the_terminal_output_lists_the_same_rows_and_exit_code(check):
+    code, text = check(BAD["select"][0], args=())
+    assert code == 1
+    assert "unknown" in text and "nope" in text and "web_api_names" in text
+
+
+@pytest.mark.parametrize("script", ["fetch(;", "<!DOCTYPE html><p>a</p>"])
+def test_a_script_that_does_not_parse_is_an_error(check, script):
+    code, envelope = check(script)
+    assert (code, envelope["ok"]) == (1, False)
+    assert "does not parse" in envelope["error"]
+
+
+def test_an_unreadable_target_is_an_error(tmp_path):
+    script = tmp_path / "a.js"
+    script.write_text("x();", encoding="utf-8")
+    argv = ["--json", "inventory", "check-edit", str(script), "--target-inventory", str(tmp_path)]
+    res = CliRunner().invoke(cli, argv)
+    assert res.exit_code == 1
+    assert json.loads(res.stdout)["ok"] is False

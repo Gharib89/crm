@@ -88,7 +88,7 @@ ledger entry and every `residual_sites` row whose `sites` is not 0 has a task.
 
 ## The loop after convert
 
-Convert, `compare-behavior` and `check-applied` never write to the repository or
+Convert, `compare-behavior`, `check-edit` and `check-applied` never write to the repository or
 an org: the steps that do are yours, each behind its gate. Do them in order and
 stop at the first gate that fails.
 
@@ -99,7 +99,9 @@ stop at the first gate that fails.
    script prove nothing: note them for the tests in step 6 and go on. Do the same when
    the user declines. Skip the step when convert patched no web resource (the command
    exits 1 and says so). A script you finish by hand gets the same comparison and gate
-   against its original, before step 5.
+   against its original, before step 5, and then `crm inventory check-edit` with the
+   target inventory. Gate: `status` is `pass`, and each `unchecked` name was read by hand
+   or is a recorded unknown. On `not_run`, fix the target inventory as `reasons` says.
 3. `git apply --check`, then `git apply`, in the repository. Gate: the check
    passes; a failed check means re-run `map-source` and convert again, or edit by hand.
 4. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with

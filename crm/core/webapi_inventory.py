@@ -122,10 +122,14 @@ def _one_to_many(rel: dict[str, Any]) -> dict[str, Any]:
     """Reshape a one-to-many relationship.
 
     ``navigation_property`` is the lookup's name in a write body (``<nav>@odata.bind``), so it
-    is never derived from a logical name. A key the server left out stays unknown: it is
-    recorded as absent rather than null.
+    is never derived from a logical name. ``referenced_navigation_property`` is the collection's
+    name on the other table, which is not always the schema name. A key the server left
+    out stays unknown: it is recorded as absent rather than null.
     """
-    key = "ReferencingEntityNavigationPropertyName"
+    names = (
+        ("navigation_property", "ReferencingEntityNavigationPropertyName"),
+        ("referenced_navigation_property", "ReferencedEntityNavigationPropertyName"),
+    )
     return {
         "schema_name": rel.get("SchemaName") or "",
         "metadata_id": rel.get("MetadataId"),
@@ -135,7 +139,7 @@ def _one_to_many(rel: dict[str, Any]) -> dict[str, Any]:
         "referenced_attribute": rel.get("ReferencedAttribute") or "",
         "referencing_entity": rel.get("ReferencingEntity") or "",
         "referencing_attribute": rel.get("ReferencingAttribute") or "",
-        **({"navigation_property": rel[key]} if key in rel else {}),
+        **{field: rel[key] for field, key in names if key in rel},
     }
 
 

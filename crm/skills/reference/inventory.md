@@ -5,7 +5,7 @@ CRM 2011 orgs); `diff` reads files only and needs no profile. Mapping to source,
 packages and verification (`map-source`, `packages`, `results`, `verify`) are in
 `reference/inventory-packages.md`; compatibility findings and the readiness roll-up
 (`assess`, `readiness`) in `reference/inventory-assess.md`; code conversion and its checks
-(`convert`, `check-applied`, `compare-behavior`) in `reference/inventory-convert.md`.
+(`convert`, `check-applied`, `compare-behavior`, `check-edit`) in `reference/inventory-convert.md`.
 
 ## Extracting an inventory (`crm inventory extract`)
 
@@ -143,7 +143,9 @@ it needs no profile and no network.
   the stock components included (calls name stock tables such as `contact`),
   and re-extract a target whose `attribute` records lack `schema_name`, whose date
   attributes lack `date_behavior` or whose one-to-many relationships lack
-  `navigation_property`.
+  `navigation_property`. `check-edit` also reads the `referenced_navigation_property`
+  of a one-to-many relationship; without it a collection name it cannot find reads
+  `not_answered`.
 - **An inactive form in the later stage is a finding, and `diff` misses it against CRM
   2011.** A v9 extract records `active` on each `form` record (from `formactivationstate`);
   a CRM 2011 extract or an older one has none, so `diff` skips it where one side lacks it
