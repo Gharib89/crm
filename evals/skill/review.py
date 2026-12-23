@@ -8,7 +8,7 @@ org — so a run can be judged (and *re-judged* against an edited skill) at zero
 
 Per task it routes ``{prompt, crm command sequence, metrics, correctness verdict, the
 live skill text}`` (and, when a ``--counterfactual`` skill-absent leg exists, that leg
-for comparison) to a reviewer command (Claude, ``claude -p --model opus`` by default —
+for comparison) to a reviewer command (Claude, Opus at medium effort by default —
 a judgment task) and parses a **structured** verdict: three graded axes (*goal reached* /
 *command economy* / *skill adherence*), a **skill-lift** call (``helped|neutral|hindered``),
 and a **skill-fix** suggestion (the payoff — the concrete skill edit, or ``none``).
@@ -35,7 +35,7 @@ from datetime import date as _date
 from pathlib import Path
 from typing import Any
 
-from evals.skill.llm_cmd import run_llm_cmd
+from evals.skill.llm_cmd import EVALUATOR_FLAGS, parse_reply, requested_identity, run_llm_cmd
 from evals.skill.record import (
     RUNS_ROOT,
     TaskRunRecord,
@@ -45,7 +45,7 @@ from evals.skill.record import (
     write_record,
 )
 
-DEFAULT_REVIEW_CMD = "claude -p --model opus"
+DEFAULT_REVIEW_CMD = f"claude -p --model opus {EVALUATOR_FLAGS}"
 """Default reviewer command. Opus by default: judging a trace against the skill is a
 judgment task, not the cheap tier the agent-under-test runs on."""
 
@@ -73,7 +73,7 @@ _ORG_FINGERPRINT = "00155d"
 """The org's Hyper-V MAC OUI fingerprint; see ``_GUID_RE``."""
 
 Reviewer = Callable[[str], str]
-"""A reviewer takes a composed prompt and returns the raw reviewer text."""
+"""A reviewer takes a composed prompt and returns the reviewer's raw stdout."""
 
 
 class ReviewError(RuntimeError):
@@ -242,6 +242,7 @@ def review_records(
     reviewer: Reviewer,
     task: str | None = None,
     failed_only: bool = False,
+    requested: dict[str, str] | None = None,
 ) -> list[TaskRunRecord]:
     """Review each skill-present record, attaching its ``efficacy_review``; return them.
 
@@ -252,6 +253,10 @@ def review_records(
     the batch: one bad review must not lose the rest. The skill-absent leg is paired to
     its present sibling by ``(task_id, target)``: a ``both`` run can hold an ``either``
     task's cloud and on-prem legs, which must not cross-pair.
+
+    Every review names who wrote it under ``reviewer``: the ``requested`` model and effort
+    of the reviewer command, and the ``actual_model`` read from its output (unknown when it
+    printed plain text).
     """
     counterfactuals = {(r.task_id, r.target): r for r in records if r.counterfactual}
     reviewed: list[TaskRunRecord] = []
@@ -267,11 +272,13 @@ def review_records(
             skill_text=skill_text,
             counterfactual=counterfactuals.get((rec.task_id, rec.target)),
         )
-        raw = reviewer(prompt)
+        reply, actual_model = parse_reply(reviewer(prompt))
         try:
-            rec.efficacy_review = parse_review(raw)
+            verdict = parse_review(reply)
         except ReviewError as exc:
-            rec.efficacy_review = {"unparsed": True, "error": str(exc), "raw_excerpt": raw[:500]}
+            verdict = {"unparsed": True, "error": str(exc), "raw_excerpt": reply[:500]}
+        verdict["reviewer"] = {**(requested or {}), "actual_model": actual_model}
+        rec.efficacy_review = verdict
         reviewed.append(rec)
     return reviewed
 
@@ -402,7 +409,8 @@ def run_review_cmd(
         return 1
     target = Path(target)
 
-    actual_reviewer = reviewer or (lambda p: run_reviewer(p, resolve_review_cmd(review_cmd)))
+    cmd = resolve_review_cmd(review_cmd)
+    actual_reviewer = reviewer or (lambda p: run_reviewer(p, cmd))
     records = load_records(target)
     done: set[int] = set()
     for skill in dict.fromkeys(r.skill for r in records):
@@ -413,6 +421,7 @@ def run_review_cmd(
             reviewer=actual_reviewer,
             task=task,
             failed_only=failed_only,
+            requested=requested_identity(cmd),
         )
         done.update(id(r) for r in reviewed_group)
     reviewed = [r for r in records if id(r) in done]

@@ -9,9 +9,9 @@ Two committed markdown artifacts derived from the ``evals/results/`` records tha
   comparison against the same-series baseline, the flipped-task list, and — only when the
   run was judged — an **advisory** L2 judge section (isolated from pass/fail and lift per ADR 0028).
 - :func:`build_matrix` — the derived ``matrix.md``: the **latest reportable run per series**
-  (model × target × k). Absolute pass rates are only comparable *within* a model/target;
-  the cross-series (cross-harness) comparable number is the **lift over the run's own bare
-  baseline**, so that is the column carried across series.
+  (actual model × effort × target × k). Absolute pass rates are only comparable *within* a
+  model/target; the cross-series (cross-harness) comparable number is the **lift over the
+  run's own bare baseline**, so that is the column carried across series.
 
 Everything here is pure (records in, markdown str out) so the whole reporting path is
 unit-testable offline; :func:`collect_reportable` reads committed ``run.json`` files, so the
@@ -28,6 +28,7 @@ from typing import Any, NamedTuple
 
 from evals.skill.regression import RegressionReport, macro_pass_rate
 from evals.skill.results import TaskAggregate, TrialRecord, iter_run_records, series_key
+from evals.skill.trace import UNKNOWN
 
 ARTIFACT_NAMES = ("run.json", "trials.jsonl", "report.md")
 """The only files a reportable run commits (force-added over ``.gitignore``).
@@ -92,6 +93,16 @@ def invocation_split(trials: list[TrialRecord]) -> InvocationSplit:
     return InvocationSplit(inv_pass, inv_fail, noinv_pass, noinv_fail, uncaptured)
 
 
+def _cap_counts(trials: list[TrialRecord], leg: str) -> tuple[int, int]:
+    """``(turn-cap, wall-clock)`` capped trials on ``leg``.
+
+    A capped row that names no cap predates #1425, when only the wall clock was detected.
+    """
+    caps = [t.cap for t in trials if t.leg == leg and t.capped]
+    turns = caps.count("turns")
+    return turns, len(caps) - turns
+
+
 def _judge_score(verdict: dict[str, Any], dimension: str) -> str:
     """The 1–5 score for ``dimension`` from a judge verdict, or ``—`` if absent."""
     entry = (verdict.get("scores") or {}).get(dimension) or {}
@@ -118,8 +129,8 @@ def build_report(
     it is reused so the Macro and Regression sections can never disagree. The metadata
     section leaves out ``host``, because report.md is committed to a public repo and the
     live org host (esp. on-prem/internal) is sensitive; the series identity is
-    model x target x k. It also leaves out ``tasks`` (the resolved corpus id list), which
-    is resume-contract plumbing that the per-task table already covers.
+    actual model x effort x target x k. It also leaves out ``tasks`` (the resolved corpus id
+    list), which is resume-contract plumbing that the per-task table already covers.
     """
     skill_macro = regression.current_macro
     bare_macro = macro_pass_rate([a.pass_bare_rate for a in aggregates])
@@ -129,7 +140,18 @@ def build_report(
     lines: list[str] = [f"# skill-eval report — {run_id}", ""]
 
     lines += ["## Metadata", ""]
-    for key in ("model", "target", "k", "preset", "paired", "subset", "sandbox", "skill_sha"):
+    for key in (
+        "model",
+        "actual_model",
+        "effort",
+        "target",
+        "k",
+        "preset",
+        "paired",
+        "subset",
+        "sandbox",
+        "skill_sha",
+    ):
         if key in meta:
             lines.append(f"- **{key}**: {meta[key]}")
     lines += ["- **reportable**: true", ""]
@@ -149,6 +171,19 @@ def build_report(
             f"| {_leg_verdicts(trials, a.task_id, 'bare')} "
             f"| {a.pass_skill_rate:.0%} | {a.pass_bare_rate:.0%} | {gain} |"
         )
+    lines.append("")
+
+    lines += [
+        "## Capped trials",
+        "",
+        "Trials ended by a cap; each scores as a fail.",
+        "",
+        "| leg | turn cap | wall-clock cap |",
+        "| --- | --- | --- |",
+    ]
+    for leg in ("skill", "bare"):
+        turns, wall_clock = _cap_counts(trials, leg)
+        lines.append(f"| {leg} | {turns} | {wall_clock} |")
     lines.append("")
 
     gain_str = "N/A" if mean_gain is None else f"{mean_gain:+.2f}"
@@ -210,8 +245,9 @@ def build_report(
             "**[advisory]**: recorded alongside L1, never mixed into pass/fail, lift, or "
             "regression (ADR 0028).",
             "",
-            "| task | leg | trial | clarification | elegance | model | rubric |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| task | leg | trial | clarification | elegance | model | actual model | effort "
+            "| rubric |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         errors: list[str] = []
         for t in judged:
@@ -226,7 +262,8 @@ def build_report(
                 elegance = _judge_score(v, "elegance")
             lines.append(
                 f"| {t.task_id} | {t.leg} | {t.trial} | {clarification} | {elegance} "
-                f"| {model} | {rubric} |"
+                f"| {model} | {v.get('actual_model', UNKNOWN)} | {v.get('effort', UNKNOWN)} "
+                f"| {rubric} |"
             )
         if errors:
             lines += ["", *errors]
@@ -246,20 +283,27 @@ def collect_reportable(results_root: str | Path) -> list[dict[str, Any]]:
 
 
 def latest_reportable_by_series(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The newest reportable run per series (model × target × k), sorted by series.
+    """The newest reportable run per series, sorted by series.
 
     A non-reportable run is dropped; within a series the newest ``run_id`` (its UTC-timestamp
-    prefix sorts lexicographically) wins.
+    prefix sorts lexicographically) wins. A run with no series (its model or effort was not
+    recorded) supersedes nothing and is superseded by nothing, so each keeps its own entry,
+    oldest first after the real series.
     """
-    newest: dict[tuple[str, str, int], dict[str, Any]] = {}
+    newest: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+    seriesless: list[dict[str, Any]] = []
     for run in runs:
         if not run.get("reportable"):
             continue
         key = series_key(run.get("meta", {}))
+        if key is None:
+            seriesless.append(run)
+            continue
         cur = newest.get(key)
         if cur is None or str(run.get("run_id", "")) > str(cur.get("run_id", "")):
             newest[key] = run
-    return [newest[k] for k in sorted(newest)]
+    seriesless.sort(key=lambda r: str(r.get("run_id", "")))
+    return [newest[k] for k in sorted(newest)] + seriesless
 
 
 def build_matrix(runs: list[dict[str, Any]]) -> str:
@@ -273,12 +317,15 @@ def build_matrix(runs: list[dict[str, Any]]) -> str:
     lines = [
         "# skill-eval matrix",
         "",
-        "Latest **reportable** run per series (model × target × k), derived from the committed "
-        "`run.json` records. Absolute pass rates compare only *within* a model/target; the "
-        "cross-series comparable metric is **lift over the run's own bare baseline**.",
+        "Latest **reportable** run per series (actual model × effort × target × k), derived from "
+        "the committed `run.json` records. A run that recorded no actual model or effort is "
+        "`unknown`: it belongs to no series and is never a baseline. Absolute pass rates compare "
+        "only *within* a model/target; the cross-series comparable metric is "
+        "**lift over the run's own bare baseline**.",
         "",
-        "| model | target | k | run | tasks | skill % | bare % | lift (pp) | mean Hake |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| actual model | effort | requested | target | k | run | tasks | skill % | bare % "
+        "| lift (pp) | mean Hake |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for run in latest:
         meta = run.get("meta", {})
@@ -288,11 +335,12 @@ def build_matrix(runs: list[dict[str, Any]]) -> str:
         mean_gain = _mean_hake([a.get("hake_gain") for a in aggs])
         gain_str = "N/A" if mean_gain is None else f"{mean_gain:+.2f}"
         lines.append(
+            f"| {meta.get('actual_model', UNKNOWN)} | {meta.get('effort', UNKNOWN)} "
             f"| {meta.get('model')} | {meta.get('target')} | {meta.get('k')} "
             f"| `{run.get('run_id')}` | {len(aggs)} | {skill_macro:.0%} | {bare_macro:.0%} "
             f"| {(skill_macro - bare_macro) * 100:+.1f} | {gain_str} |"
         )
     if not latest:
-        lines.append("| _(no reportable runs yet)_ | | | | | | | | |")
+        lines.append("| _(no reportable runs yet)_ | | | | | | | | | | |")
     lines.append("")
     return "\n".join(lines)

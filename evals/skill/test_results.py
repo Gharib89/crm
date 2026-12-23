@@ -49,7 +49,9 @@ class TestHakeGain:
 
 class TestReportable:
     def test_full_paired_k3_is_reportable(self):
-        assert is_reportable(preset="full", paired=True, k=3) is True
+        identity = {"actual_model": "claude-sonnet-5-6", "effort": "medium"}
+        assert is_reportable(preset="full", paired=True, k=3, **identity) is True
+        assert is_reportable(preset="full", paired=True, k=3) is False
 
     def test_k_below_3_not_reportable(self):
         """The walking-skeleton default (k=1) is never a reportable, quotable run."""
@@ -215,16 +217,16 @@ class TestWriteResults:
             tmp_path,
             run_id="r1",
             meta={"preset": "full", "paired": True, "k": 3, "subset": False, "sandbox": True},
-            trials=[],
+            trials=[_trial("a", "skill", 0, actual_model="claude-sonnet-5-6", effort="medium")],
             aggregates=[],
         )
         report = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         assert report["reportable"] is True
 
 
-def _trial(task_id: str, leg: str, trial: int, passed: bool = True) -> TrialRecord:
+def _trial(task_id: str, leg: str, trial: int, passed: bool = True, **identity: str) -> TrialRecord:
     return TrialRecord(
-        task_id=task_id, leg=leg, trial=trial, passed=passed, reason="", capped=False
+        task_id=task_id, leg=leg, trial=trial, passed=passed, reason="", capped=False, **identity
     )
 
 

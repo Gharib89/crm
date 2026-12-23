@@ -20,7 +20,6 @@ from evals.skill.judge import (
     RUBRIC_VERSION,
     JudgeError,
     build_judge_prompt,
-    judge_model,
     make_judge,
     parse_judgment,
     resolve_judge_cmd,
@@ -49,13 +48,9 @@ def test_resolve_judge_cmd_rejects_malformed():
         resolve_judge_cmd('claude -p "unbalanced')
 
 
-def test_judge_model_extracts_flag():
-    """The judge model is read from the ``--model`` flag.
-
-    With no ``--model`` flag, argv[0] is the honest fallback.
-    """
-    assert judge_model(["claude", "-p", "--model", "opus"]) == "opus"
-    assert judge_model(["my-judge", "-x"]) == "my-judge"
+def test_verdict_names_a_command_without_a_model_flag_by_its_binary():
+    """With no ``--model`` flag, argv[0] is the honest fallback."""
+    assert make_judge("my-judge -x", run_cmd=lambda _p: _GOOD)("p", "t")["model"] == "my-judge"
 
 
 def test_build_judge_prompt_is_blind_to_condition():

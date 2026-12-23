@@ -54,7 +54,7 @@ _GOOD_REVIEW = {
 
 
 def test_default_review_cmd_is_opus():
-    assert review.resolve_review_cmd() == ["claude", "-p", "--model", "opus"]
+    assert review.resolve_review_cmd()[:4] == ["claude", "-p", "--model", "opus"]
 
 
 def test_review_cmd_env_and_arg_override(monkeypatch):

@@ -215,7 +215,7 @@ def _run(run_id, *, reportable, model="sonnet", target="cloud", k=3, skill=3, ba
     ]
     return {
         "run_id": run_id,
-        "meta": {"model": model, "target": target, "k": k},
+        "meta": {"actual_model": model, "effort": "medium", "target": target, "k": k},
         "reportable": reportable,
         "aggregates": [aggregate_task("t1", trials).to_dict()],
     }

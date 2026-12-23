@@ -18,7 +18,8 @@ Two invariants make it safe to keep in the loop:
   aggregation, Hake-gain, reportability, and regression code never read — so lift stats
   and regression verdicts are provably unaffected (see ``test_judge`` / ``test_paired``).
 
-The judge model and a pinned ``RUBRIC_VERSION`` are recorded with every verdict so a score
+The judge's requested and actual model, its effort and a pinned ``RUBRIC_VERSION`` are
+recorded with every verdict so a score
 is reproducible and a rubric change is visible in the record. Like the agent-under-test and
 the reviewer, the live judge is a ``claude -p`` subprocess resolved from ``--judge-cmd`` >
 ``$CRM_EVAL_JUDGE_CMD`` > a default; the pure prompt/parse functions are unit-tested with a
@@ -33,13 +34,14 @@ import shlex
 from collections.abc import Callable
 from typing import Any
 
-from evals.skill.llm_cmd import run_llm_cmd
+from evals.skill import trace
+from evals.skill.llm_cmd import EVALUATOR_FLAGS, parse_reply, requested_identity, run_llm_cmd
 
 RUBRIC_VERSION = "1"
 """Bumped whenever the rubric/prompt changes, so an old score is never silently compared to
 a new rubric. Recorded on every verdict."""
 
-DEFAULT_JUDGE_CMD = "claude -p --model opus"
+DEFAULT_JUDGE_CMD = f"claude -p --model opus {EVALUATOR_FLAGS}"
 """Default judge command. Opus: scoring clarification/elegance is a judgment task, not the
 cheap tier the agent-under-test runs on."""
 
@@ -54,7 +56,7 @@ judge command must never hang the whole eval run: on overrun it fails closed (re
 as an error verdict), never blocks the trial."""
 
 JudgeCmd = Callable[[str], str]
-"""A raw-text invoker: takes a composed prompt, returns the judge's raw text. The
+"""An invoker: takes a composed prompt, returns the judge's raw stdout. The
 offline-testable seam: tests pass a fake, the default is a ``claude -p`` subprocess."""
 
 Judge = Callable[[str, str], dict[str, Any]]
@@ -79,19 +81,6 @@ def resolve_judge_cmd(judge_cmd: str | None = None) -> list[str]:
     if not parts:
         raise JudgeError(f"empty judge command: {raw!r}")
     return parts
-
-
-def judge_model(judge_cmd: list[str]) -> str:
-    """The model id recorded on a verdict: the token after ``--model``, else argv[0].
-
-    A judge command bakes the model into a ``--model <id>`` flag (like the agent/reviewer);
-    surfacing it as its own field keeps a score honest about *which* model produced it,
-    rather than only the full command string.
-    """
-    for i, tok in enumerate(judge_cmd):
-        if tok == "--model" and i + 1 < len(judge_cmd):
-            return judge_cmd[i + 1]
-    return judge_cmd[0]
 
 
 def build_judge_prompt(prompt: str, transcript: str) -> str:
@@ -191,7 +180,8 @@ def make_judge(judge_cmd: str | None = None, *, run_cmd: JudgeCmd | None = None)
     ``run_cmd`` is the raw-text invoker (default: a :func:`run_judge` ``claude -p``
     subprocess); injectable so tests drive the whole build/parse/stamp path with a fake and
     no live model. The returned verdict is what lands on the trial record: the pinned
-    ``rubric_version``, the resolved judge ``model``, and the per-dimension ``scores``. A
+    ``rubric_version``, the judge's requested ``model`` and ``effort``, the ``actual_model``
+    that answered (unknown for a plain-text command), and the per-dimension ``scores``. A
     judge that errors or returns unparseable output yields a ``{..., "error": ...}`` verdict
     (scores omitted) rather than raising — the judge is advisory, so it must never fail a
     trial. The ``except`` is deliberately broad (``Exception``, not ``BaseException``): an
@@ -201,9 +191,16 @@ def make_judge(judge_cmd: str | None = None, *, run_cmd: JudgeCmd | None = None)
     invoke = run_cmd if run_cmd is not None else (lambda p: run_judge(p, cmd))
 
     def _judge(prompt: str, transcript: str) -> dict[str, Any]:
-        verdict: dict[str, Any] = {"rubric_version": RUBRIC_VERSION, "model": judge_model(cmd)}
+        verdict: dict[str, Any] = {
+            "rubric_version": RUBRIC_VERSION,
+            **requested_identity(cmd),
+            "actual_model": trace.UNKNOWN,
+        }
         try:
-            verdict["scores"] = parse_judgment(invoke(build_judge_prompt(prompt, transcript)))
+            reply, verdict["actual_model"] = parse_reply(
+                invoke(build_judge_prompt(prompt, transcript))
+            )
+            verdict["scores"] = parse_judgment(reply)
         except Exception as exc:  # noqa: BLE001
             verdict["error"] = str(exc)
         return verdict

@@ -9,6 +9,48 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.129.7 (2026-12-23)
+
+### Bug Fixes
+
+- **evals**: Match runs by actual model and effort, score turn-cap hits
+  ([#1429](https://github.com/Gharib89/crm/pull/1429),
+  [`70be60a`](https://github.com/Gharib89/crm/commit/70be60a72c49c48cc2346228fd0453fa800c00f1))
+
+- **evals**: Match skill-eval runs by actual model and effort, score turn-cap hits
+  ([#1429](https://github.com/Gharib89/crm/pull/1429),
+  [`70be60a`](https://github.com/Gharib89/crm/commit/70be60a72c49c48cc2346228fd0453fa800c00f1))
+
+- **evals**: Read the preflight verdict from the final reply only
+  ([#1429](https://github.com/Gharib89/crm/pull/1429),
+  [`70be60a`](https://github.com/Gharib89/crm/commit/70be60a72c49c48cc2346228fd0453fa800c00f1))
+
+- **evals**: Tell a resume with an unreadable model to resume again
+  ([#1429](https://github.com/Gharib89/crm/pull/1429),
+  [`70be60a`](https://github.com/Gharib89/crm/commit/70be60a72c49c48cc2346228fd0453fa800c00f1))
+
+### Chores
+
+- **harness**: Move the harness profile to schema 4 and refresh its scripts
+  ([#1424](https://github.com/Gharib89/crm/pull/1424),
+  [`91abbce`](https://github.com/Gharib89/crm/commit/91abbce8bd84eac1a658dcb515dcd437bb7fabb0))
+
+- **skills**: Refresh derived skills ([#1421](https://github.com/Gharib89/crm/pull/1421),
+  [`e6ad38f`](https://github.com/Gharib89/crm/commit/e6ad38f0ab0126fecbe3b55605d69a3608a16bdb))
+
+### Documentation
+
+- Give agents one rule for docs edits and drop stale facts
+  ([#1427](https://github.com/Gharib89/crm/pull/1427),
+  [`758b89b`](https://github.com/Gharib89/crm/commit/758b89b569d795ceecf8cf88bfbc08df7828528a))
+
+### Testing
+
+- **evals**: Pin the start-a-new-run advice of a refused resume
+  ([#1429](https://github.com/Gharib89/crm/pull/1429),
+  [`70be60a`](https://github.com/Gharib89/crm/commit/70be60a72c49c48cc2346228fd0453fa800c00f1))
+
+
 ## v1.129.6 (2026-12-22)
 
 ### Bug Fixes

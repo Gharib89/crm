@@ -203,11 +203,12 @@ def test_agent_argv_pins_allowed_tools_and_turn_cap():
     """Web tools are absent from the allowlist; only these five are permitted. The
     ``stream-json`` trace is what trace.py parses for the command sequence + metrics.
     """
-    argv = agent_argv(model="sonnet", max_turns=50)
+    argv = agent_argv(model="sonnet", effort="high", max_turns=50)
     joined = " ".join(argv)
     assert "--allowedTools Bash,Read,Grep,Glob,Skill" in joined
     assert "--max-turns 50" in joined
     assert "--model sonnet" in joined
+    assert "--effort high" in joined
     assert "stream-json" in joined
 
 
@@ -339,6 +340,7 @@ def _resume_args(**overrides):
     base = dict(
         preset="full",
         model="sonnet",
+        effort="high",
         k=3,
         tasks=None,
         sample=None,
@@ -363,6 +365,7 @@ def test_resume_command_reconstructs_the_originating_flags():
     assert "--resume 20260804T101010Z-abcd" in cmd
     assert "--preset full" in cmd
     assert "--model sonnet" in cmd
+    assert "--effort high" in cmd
     assert "--k 3" in cmd
     assert "D365_E2E=1" in cmd
     assert "--sample" not in cmd
