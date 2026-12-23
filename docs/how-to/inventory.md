@@ -1557,7 +1557,8 @@ sets. That is the rest of a call that threw, did not return within a second or l
 100 delayed calls, and a returned function, which the run does not call. After two calls that
 do not return, the remaining input sets are not tried.
 
-Timer code given as a string is compared as text and not run, so an edit from
+A timer's kind and delay are compared, but a timer alone does not make a function `equal`, and
+an interval runs once. Timer code given as a string is compared as text and not run, so an edit from
 `setTimeout("go()", 5)` to `setTimeout(go, 5)` reads `different`.
 
 A context parameter the edit adds (`executionContext`, `formContext`, `primaryControl`) gets the

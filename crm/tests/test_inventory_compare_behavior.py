@@ -270,6 +270,13 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
         (_f(GONE + "if (!c.isVisible()) alert(1);"),) * 2,
         ("function f(e) { " + PREVENT + "if (e.getEventArgs().isDefaultPrevented()) alert(1); }",)
         * 2,
+        (_f("alert(0); setInterval(f, 5);"), _f("alert(0); setTimeout(f, 5);")),
+        (_f("alert(0); setTimeout(g, 1);") + "function g() {}",) * 2,
+        (_f("var i = setInterval(function () { clearInterval(i); alert(0); }, 5);"),)
+        + (_f("var i = setInterval(function () { alert(0); }, 5);"),),
+        ("function f(e) { alert(0); e.setSharedVariable('skip', 1); }",) * 2,
+        (_f("alert(0); window.scrollTo(0, 1);"),) * 2,
+        (_f("alert(0); window.removeEventListener('1', f);"),) * 2,
         (
             "var A = { f: function () { alert(1); } }; var B = A;",
             "var A = { f: function () { alert(1); } }; var B = { f: function () { alert(2); } };",
@@ -290,7 +297,8 @@ VALUE = 'var v = Xrm.Page.getAttribute("a").getValue(); '
         *("literal-of-the-edit", "set", "grid", "collections", "location", "element-number"),
         *("request-settings", "removed-handler", "callback-throws", "no-rejection-handler"),
         *("text-like-an-error", "destructured", "destructured-default", "storage-cleared"),
-        *("hidden-control", "prevented-save", "alias-that-splits"),
+        *("hidden-control", "prevented-save", "timer-kind", "timer-delay", "timer-cleared"),
+        *("shared-variable", "scroll", "listener-removed", "alias-that-splits"),
     ],
 )
 def test_an_effect_that_is_easy_to_miss_is_compared(tmp_path, original, edited):
@@ -435,6 +443,12 @@ def test_a_throw_alone_is_no_effect(tmp_path):
     source = 'function f() { throw new Error("no"); }'
     row = _functions(_run(tmp_path, source, source))["f"]
     assert row["state"] == "not_exercised" and "no" in row["reason"]
+
+
+@needs_node
+def test_a_timer_alone_is_no_effect(tmp_path):
+    source = _f("setTimeout(function () {}, 5);")
+    assert _functions(_run(tmp_path, source, source))["f"]["state"] == "not_exercised"
 
 
 @needs_node

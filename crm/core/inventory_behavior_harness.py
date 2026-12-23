@@ -337,7 +337,7 @@ function standIn(set, limits) {
     getEventSource: () => attributes.get("event_source"),
     getFormContext: () => form,
     getSharedVariable: (k) => shared[k],
-    setSharedVariable(k, v) { shared[k] = v; },
+    setSharedVariable(k, v) { shared[k] = v; record("form", "shared variable " + k, [v]); },
   };
   labels.set(execution, "execution context");
 
@@ -505,11 +505,15 @@ function standIn(set, limits) {
   place.toString = () => address;
   const quiet = () => {};
   const listen = (type, fn) => { record("page", "listens to " + type, []); if (/^(on)?(load|DOMContentLoaded)$/.test(type)) later(fn, [{ type }]); };
-  const cancel = (id) => { const i = queue.findIndex((t) => t.id === id); if (i >= 0) queue.splice(i, 1); };
-  const timer = (fn, ms, ...args) => {
+  const cancel = (id) => { record("timer", "cleared", [Boolean(id)]); const i = queue.findIndex((t) => t.id === id); if (i >= 0) queue.splice(i, 1); };
+  const timer = (kind) => (fn, ms, ...args) => {
+    record("timer", kind, [Number(ms) || 0]);
     if (typeof fn === "string") record("call", "timer code", [fn]);
     return later(fn, args, ms);
   };
+  const unlisten = (type) => record("page", "stops listening to " + type, []);
+  const moves = {};
+  for (const name of ["focus", "blur", "scrollTo", "moveTo", "resizeTo"]) moves[name] = (...args) => record("page", "window." + name, args);
   const known = {
     Xrm, XMLHttpRequest, Date: FixedDate, GetGlobalContext: () => context,
     window: global, self: global, parent: global, top: global, frames: global, opener: null,
@@ -524,11 +528,11 @@ function standIn(set, limits) {
     showModalDialog: (...args) => { record("dialog", "modal dialog", args); return undefined; },
     close: () => record("page", "window closed", []),
     print: () => record("page", "printed", []),
-    focus: quiet, blur: quiet, scrollTo: quiet, moveTo: quiet, resizeTo: quiet,
-    addEventListener: listen, attachEvent: listen, removeEventListener: quiet, detachEvent: quiet,
+    ...moves,
+    addEventListener: listen, attachEvent: listen, removeEventListener: unlisten, detachEvent: unlisten,
     postMessage: (...args) => record("page", "message posted", args),
-    setTimeout: timer, setInterval: timer, clearTimeout: cancel, clearInterval: cancel,
-    requestAnimationFrame: (fn) => later(fn, [0]),
+    setTimeout: timer("setTimeout"), setInterval: timer("setInterval"), clearTimeout: cancel, clearInterval: cancel,
+    requestAnimationFrame: (fn) => { record("timer", "requestAnimationFrame", []); return later(fn, [0]); },
     fetch(target, options) {
       record("request", "fetch " + String(target), options === undefined ? [] : [options]);
       const body = { value: set.kind === "empty" ? [] : [{}] };
@@ -768,8 +772,9 @@ const plain = (effect, sources) => {
 };
 const opaque = (v) => v !== null && typeof v === "object" && (v.$ === "function" || v.$ === "undefined" || Object.values(v).some(opaque));
 const holdsFunction = (v) => v !== null && typeof v === "object" && (v.$ === "function" || Object.values(v).some(holdsFunction));
-/* An effect that proves the function did something: not a throw, and not an unreadable result. */
-const proves = (e) => e.kind !== "throw" && !(e.kind === "return" && opaque(e.args[0]));
+/* An effect that proves the function did something: not a throw, not a timer on its own, and not
+   an unreadable result. */
+const proves = (e) => e.kind !== "throw" && e.kind !== "timer" && !(e.kind === "return" && opaque(e.args[0]));
 
 /* The names the original expects from other scripts, found by running it: a name only the
    edited script misses is never stubbed, so it throws there and reads different. */
