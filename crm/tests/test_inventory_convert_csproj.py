@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -44,9 +45,12 @@ def _type(assembly: str, folder: Path):
 
 
 class World:
-    """An inventory of three assemblies against a repository holding two of their projects."""
+    """An inventory of three assemblies against a repository holding two of their projects.
 
-    def __init__(self, root: Path) -> None:
+    *files* adds repository files, or replaces a default project, before the map is made.
+    """
+
+    def __init__(self, root: Path, files: Mapping[str, str | bytes] | None = None) -> None:
         self.inventory = root / "inv"
         self.inventory.mkdir()
         records = [
@@ -79,6 +83,10 @@ class World:
             folder = self.repo / "src" / name
             folder.mkdir(parents=True)
             (folder / f"{name}.csproj").write_text(text, encoding="utf-8", newline="")
+        for rel, content in (files or {}).items():
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
         self.source_map = root / "source-map.json"
         self.source_map.write_text(dump_source_map(map_source(self.inventory, self.repo)), "utf-8")
         self.findings = root / "findings.json"
@@ -254,12 +262,11 @@ def test_cli_repo_without_a_source_map_is_a_usage_error(world: World) -> None:
 
 
 def test_an_assembly_held_by_two_packages_gets_its_files_under_each(world: World) -> None:
-    from crm.core.inventory_convert import _project_entries
+    from crm.core.inventory_convert import _retargets
 
     held = {"plugin_assembly:Contoso.Plugins": ["wp-a", "wp-b"]}
-    entries = _project_entries(
-        world.out, world.repo, "Contoso.Plugins", "src/Contoso.Plugins/Contoso.Plugins.csproj", held
-    )
+    projects = {"Contoso.Plugins": "src/Contoso.Plugins/Contoso.Plugins.csproj"}
+    entries = _retargets(world.out, world.repo, projects, held)
     assert [e.package for e in entries] == ["wp-a", "wp-b"]
     for e in entries:
         assert e.status == "patched"

@@ -29,6 +29,7 @@ from crm.core.inventory import (
     read_inventory,
     text_form,
 )
+from crm.core.inventory_csproj import blank_comments
 from crm.core.inventory_extract import WEB_RESOURCE_EXT
 
 SCHEMA_VERSION = 1
@@ -495,7 +496,7 @@ def _project(root: Path, rel: str) -> _Project:
     references = sorted(
         {
             posixpath.normpath(posixpath.join(folder, ref.replace("\\", "/")))
-            for ref in _PROJECT_REF.findall(text)
+            for ref in _PROJECT_REF.findall(blank_comments(text))
         }
     )
     packages: set[tuple[str, str | None]] = set()
@@ -608,24 +609,34 @@ def _header(tokens: list[str], start: int) -> tuple[tuple[str, ...], int]:
     return tuple(bases), i
 
 
-def _scan(root: Path) -> _Repo:
-    """Scan the checkout at *root* for its files, projects and C# type declarations.
+def _projects(root: Path, paths: Iterable[str]) -> dict[str, _Project]:
+    """Read every C# project among *paths*, the files of the checkout at *root*.
 
     A ProjectReference spelled in another letter case names the same file on Windows: the
     checkout's own spelling wins, else the first spelling in sort order.
     """
-    repo = _Repo()
-    paths = list(_walk(root))
-    for rel in paths:
-        if rel.lower().endswith(".csproj"):
-            repo.projects[rel] = _project(root, rel)
+    projects = {rel: _project(root, rel) for rel in paths if rel.lower().endswith(".csproj")}
     spelled: dict[str, str] = {}
-    for ref in sorted(r for p in repo.projects.values() for r in p.references):
+    for ref in sorted(r for p in projects.values() for r in p.references):
         spelled.setdefault(ref.lower(), ref)
-    spelled.update({rel.lower(): rel for rel in repo.projects})
-    for rel, project in repo.projects.items():
+    spelled.update({rel.lower(): rel for rel in projects})
+    for rel, project in projects.items():
         refs = sorted({spelled.get(ref.lower(), ref) for ref in project.references})
-        repo.projects[rel] = replace(project, references=tuple(refs))
+        projects[rel] = replace(project, references=tuple(refs))
+    return projects
+
+
+def repository_references(repo: Path) -> dict[str, tuple[str, ...]]:
+    """Each C# project under *repo*, plug-in or not, to the projects it references: an empty tuple
+    for none, and a path that is no key for one that is not a C# project of the checkout.
+    """
+    return {rel: p.references for rel, p in _projects(repo, _walk(repo)).items()}
+
+
+def _scan(root: Path) -> _Repo:
+    """Scan the checkout at *root* for its files, projects and C# type declarations."""
+    paths = list(_walk(root))
+    repo = _Repo(projects=_projects(root, paths))
     by_folder: dict[str, list[str]] = {}
     for rel in repo.projects:
         by_folder.setdefault(posixpath.dirname(rel), []).append(rel)

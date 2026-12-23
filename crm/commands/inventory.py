@@ -823,7 +823,8 @@ def inventory_results_record_cmd(
     "repo_dir",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="The application repository --source-map was made from; adds the SDK-style net462"
-    " retarget of each plug-in project the map matches to an assembly.",
+    " retarget of each plug-in project the map matches to an assembly, and of the library"
+    " projects it references.",
 )
 @click.option(
     "--adapter-resource",
@@ -870,9 +871,12 @@ def inventory_convert_cmd(
     resource the map links to a file by hash. With --repo (the checkout the map was made
     from) each plug-in assembly the map matches to one project also gets that project
     rewritten to SDK-style `net462` with the `Microsoft.CrmSdk.CoreAssemblies` package in
-    place of SDK 5.0 references, signing kept; a `Microsoft.Xrm.Client` or ILMerge use, or a
-    project that is not a class library, is a manual-review entry. The build stays outside
-    convert. `ledger.json` (its own schema_version)
+    place of SDK 5.0 references (`Microsoft.CrmSdk.Workflow` for the workflow assembly),
+    signing kept, and a `Microsoft.Xrm.Client` reference removed when no file the project
+    compiles names that namespace; one in use, an ILMerge use, or a
+    project that is not a class library, is a manual-review entry. A library project those
+    projects reference is retargeted once, its entry listing the projects that use it. The
+    build stays outside convert. `ledger.json` (its own schema_version)
     records each patch with the SHA-256 of the original and the patched text, and
     each manual-review entry (file, line, rule, reason) where a rule matches but the
     rewrite is not proven. A patch is written only if the patched code parses with no

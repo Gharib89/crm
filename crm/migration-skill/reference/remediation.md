@@ -115,7 +115,10 @@ stop at the first gate that fails.
 ## Plug-in projects: retarget, then build outside convert
 
 `convert --repo` retargets the project of a plug-in assembly the source map
-matched to exactly one project; apply the `.patched.csproj` by copying it over the project. Each
-`manual-review` line on its entry (a reference the new package does not carry, an
+matched to exactly one project, and once each library project those reference (an entry of
+`kind` `project`); apply the `.patched.csproj` by copying it over the project, a library
+together with the projects its `used_by` lists. A project in `used_by` with no patch of its
+own is a task: build it against the retargeted library. Each
+`manual-review` line on an entry (a `Microsoft.Xrm.Client` reference in use, an
 ILMerge step) and each whole-file `manual-review` entry is a task. Builds happen
 outside convert, on the build worker; a failed build is a task on that project.

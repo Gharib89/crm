@@ -517,3 +517,75 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
                 for owner in static_types:
                     add(owner, function)
     return {name: sorted(sites) for name, sites in found.items()}
+
+
+def names_namespace(source: bytes, namespace: str) -> bool | None:
+    """Whether the C# *source* (valid UTF-8) names *namespace* or one below it in code.
+
+    A comment or a string literal does not count. A name is read as written, or completed by a
+    namespace the file is inside or by an alias of a parent namespace; what it could be instead (a
+    member of the same name) is not asked, so this can over-report and never under-reports
+    a name the file spells. Every branch of an ``#if`` counts. None when the file has syntax
+    errors.
+    """
+    target = namespace.split(".")
+    if not all(part.encode() in source for part in target[1:]):
+        return False
+    variants = _variants(source)
+    if variants is None:
+        return None
+    roots = [parse("c_sharp", variant) for variant in variants]
+    if any(error_count(root) for root in roots):
+        return None
+    chains: set[tuple[str, ...]] = set()
+    completed = {tuple(target)}
+    for root in roots:
+        chain: list[str] = []
+        joined = False
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if node.type in _CONDITIONALS:
+                return None
+            if node.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+                inside = _enclosing(node)
+                completed |= {
+                    tuple(target[n:]) for n in range(1, len(target)) if inside[:n] == target[:n]
+                }
+            elif node.type == "using_directive":
+                alias = node.child_by_field_name("name")
+                parent = (_dotted(node.named_children[-1]) or "").split(".")
+                if alias is not None and parent == target[: len(parent)]:
+                    completed.add(((alias.text or b"").decode(), *target[len(parent) :]))
+            stack.extend(reversed(node.children))
+            if node.children or node.type == "comment":
+                continue
+            if node.type in (".", "::"):
+                joined = True
+                continue
+            if node.type == "identifier":
+                name = (node.text or b"").decode().removeprefix("@")
+                if not joined:
+                    chains.add(tuple(chain))
+                    chain = []
+                chain.append(name)
+            joined = False
+            if node.type != "identifier":
+                chains.add(tuple(chain))
+                chain = []
+        chains.add(tuple(chain))
+    width = len(target)
+    return any(
+        list(chain[i : i + width]) == target for chain in chains for i in range(len(chain))
+    ) or any(chain[: len(rest)] == rest for chain in chains for rest in completed)
+
+
+def _enclosing(node: Node) -> list[str]:
+    """The full name of the namespace the declaration *node* opens, in parts."""
+    parts: list[str] = []
+    at: Node | None = node
+    while at is not None:
+        if at.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+            parts = (_dotted(at.child_by_field_name("name")) or "").split(".") + parts
+        at = at.parent
+    return parts

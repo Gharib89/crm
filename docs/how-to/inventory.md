@@ -1505,7 +1505,7 @@ Under `--out`, per work package and component:
 | `<package id>/<stem>.diff` | unified diff against the extracted text, normalized (no BOM, LF) |
 | `<package id>/<stem>.patched.js` | the patched text |
 | `<package id>/<stem>.repo.diff` | diff against the repository file, only when `--source-map` marks the web resource `matched` by hash |
-| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; an entry whose calls use a [deprecated or unsupported form](#context-calls-through-parentxrm-and-in-html-pages) has `notes`, a list of texts, absent when there are none; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
+| `ledger.json` | `schema_version` 1; one entry per package, component key and rule: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `file`, `line`, `rule`, `reason` and three optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; an entry whose calls use a [deprecated or unsupported form](#context-calls-through-parentxrm-and-in-html-pages) has `notes`, a list of texts, absent when there are none, as does a [retargeted project](#plug-in-projects), which can also have `used_by`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
 
 ### Context calls through `parent.Xrm` and in HTML pages
 
@@ -1614,34 +1614,54 @@ them and the files `uncounted`. Without `--json` it prints one `residual <rule>`
 
 With `--repo` (the checkout `map-source` read) and `--source-map`, convert also retargets each
 plug-in assembly the map marks `matched` to exactly one `.csproj`; an assembly the map leaves
-`ambiguous`, `candidate` or `missing_source`, and a project only referenced by others (a shared
-library), is not touched. Without `--repo` no project is read, and `--repo` without
+`ambiguous`, `candidate` or `missing_source` is not touched. A library project that a retargeted
+project references, directly or through another library, is retargeted too, once however many
+projects use it. Without `--repo` no project is read, and `--repo` without
 `--source-map` is a usage error (exit **2**). The project is rewritten as a whole to SDK-style:
 
 | Old-style project | SDK-style result |
 |---|---|
 | `TargetFrameworkVersion` below 4.6.2 (or absent) | `<TargetFramework>net462</TargetFramework>`; a project already on 4.6.2 or later keeps it (`net472`, `net48`) |
 | `Microsoft.Xrm.Sdk` and `Microsoft.Crm.Sdk.Proxy` references (the SDK 5.0 `HintPath` ones) | one `Microsoft.CrmSdk.CoreAssemblies` package reference, version `9.0.2.60` |
+| `Microsoft.Xrm.Sdk.Workflow` reference | one `Microsoft.CrmSdk.Workflow` package reference, the same version |
+| `Microsoft.Xrm.Client` reference that no compiled file uses | removed, with the reason in the entry's `notes` |
 | `SignAssembly` and `AssemblyOriginatorKeyFile` | kept |
 | explicit `Compile`, `None`, `EmbeddedResource` and `ProjectReference` items, other references, conditional property groups | kept as written; `EnableDefaultItems` and `GenerateAssemblyInfo` are `false`, so the project builds exactly its listed files and keeps its own `AssemblyInfo.cs` |
 | `Configuration`, `Platform`, `ProjectGuid`, `ProductVersion`, `SchemaVersion`, `AppDesignerFolder`, `TargetFrameworkProfile`, `OutputType`, `FileAlignment` and the `Microsoft.Common.props` and `Microsoft.CSharp.targets` imports | dropped (the SDK supplies them) |
 
-These are **manual-review entries**. A `Microsoft.Xrm.Client` or `Microsoft.Xrm.Sdk.Workflow`
-reference (the package carries neither) and any ILMerge use are flagged on a patched project, the
-reference or merge step kept as written. A project that is not a class library, is already
+No `Microsoft.CrmSdk` 9 package carries `Microsoft.Xrm.Client`, so convert reads the files the
+project's `Compile` items list, linked and generated ones included, and removes the reference
+when none of them names that namespace in code (a comment or a string is not a use). A use through
+reflection is therefore not seen: the note says to restore the reference if the code has one.
+
+These are **manual-review entries**. A `Microsoft.Xrm.Client` reference that a compiled file uses is
+kept as written, and the reason names the file. It is also kept when the compiled files cannot be
+settled: a listed file that is absent or does not parse, a path with an MSBuild property only a
+build resolves, an import that may add files, or the assembly named elsewhere in the project (a
+build event that copies it). Any ILMerge use is flagged with the merge step kept, and so is a
+`ProjectReference` to something that is not a C# project under `--repo`, which is not retargeted. A project that is not a class library, is already
 SDK-style, sets `ProjectTypeGuids`, has a `TargetFrameworkVersion` that is not a version, is not
 well-formed, or is missing or not UTF-8 under `--repo`, is left untouched, with one whole-file
 entry (no `line`).
 
 The ledger entry has `kind` `plugin_assembly`, the assembly's component key, one entry per work
 package holding it (`unpackaged` when none does); a patched entry has `edits` 1 and `repo_path`
-the project's path.
+the project's path. A library project's entry has `kind` `project` and its path as `key`, in the
+work package of the projects that use it. `used_by` lists every C# project of the repository that
+references the entry's project, plug-in or not (a console tool that shares the library builds
+against the new framework too), and is absent when none does. `notes` on a patched project says
+what was removed, and, for a framework below 4.8, that `net462` is the supported floor while
+Microsoft advises 4.8 on both targets
+([Dataverse](https://learn.microsoft.com/power-apps/developer/data-platform/supported-customizations),
+[on-premises](https://learn.microsoft.com/dynamics365/customerengagement/on-premises/developer/supported-extensions)).
 Its `rule` and `transform` are both `csproj-sdk-net462`, the id of the rule
 [`assess --source-map --repo`](#plug-in-projects-found-by-assess) flags the project with: the
 repository, not the inventory, is what it detects on, and one detector decides both. Per project, `--out/<package id>/` holds
 `<repo path, "/" as "__" and "_" as "_u">.diff` against the repository path and `.patched.csproj`, the full
 project: copy it over the original, or apply the diff, which keeps the project's CRLF line endings and BOM.
-Builds stay outside convert's gate, on any host with the .NET SDK (Linux is enough).
+Builds stay outside convert's gate, on any host with the .NET SDK (Linux is enough). The project
+needs no `Microsoft.NETFramework.ReferenceAssemblies` line for that: the SDK adds that package to a
+.NET Framework project by itself, so the package feed must serve it.
 
 A component with no transformable finding gets no patch and no entry. `--out` must be new or empty
 and not inside the inventory. The repo diff keeps the repository file's CRLF line endings and BOM, read from the source map's `text_form`, so

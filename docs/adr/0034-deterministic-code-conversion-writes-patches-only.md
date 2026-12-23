@@ -98,7 +98,8 @@ graph.
   shapes, which leaves consumer code untouched. Async remains an optional finding.
 - **C# retarget.** Old-style csproj files become SDK-style, targeting `net462`, with
   `Microsoft.CrmSdk.CoreAssemblies` in place of SDK 5.0 HintPaths and signing kept.
-  `Microsoft.Xrm.Client` usage gets a manual-review entry. Builds run outside convert's
+  `Microsoft.Xrm.Client` usage gets a manual-review entry (narrowed 2026-12-23, see
+  [Amendments](#amendments)). Builds run outside convert's
   gate, on Linux with the .NET SDK: the pilot built 9 of 9 converted projects that way
   (#1059), so no Windows worker is needed.
 
@@ -250,3 +251,8 @@ still translated at convert time.
     So the target inventory's platform decides. On a Dataverse online target a null single-target lookup sends `<nav>@odata.bind: null`, and a null customer lookup binds null through its first navigation property, which cleared a customer pointing at a contact through `parentcustomerid_account`. On an on-premises target any null lookup throws, so the site stays manual review. A null owner lookup, or a null on any other lookup with more than one navigation property, throws on both. The adapter never sends `<nav>: null`, which on-premises silently ignores. Rejected: a `DELETE .../$ref` per null lookup after the `PATCH`, which clears on-premises but turns one v2 `MERGE` into several requests that are not atomic.
 
   Status stays **accepted**: the split (URL and method at convert time, body at run time) and every throw-before-send rule hold; only their edges changed.
+
+- **2026-12-23, the C# retarget reads around the project ([#1435](https://github.com/Gharib89/crm/issues/1435)).** Three decisions narrow or extend the "C# retarget" bullet:
+  - **An unused `Microsoft.Xrm.Client` reference is removed.** The proof is that no file the project compiles names the namespace, read with the C# grammar from the `Compile` items. Anything that leaves the list of compiled files open keeps the reference and its manual-review entry. Reflection is not seen, so the ledger records each removal with its reason.
+  - **A referenced library project is retargeted once**, with its own ledger entry and the list of the projects that use it, because a plug-in project on `net462` cannot be built in one toolchain with an old-style library beside it.
+  - **The written project names no reference-assembly package.** `Microsoft.NETFramework.ReferenceAssemblies` is what lets Linux build `net462`, and the .NET SDK adds it by itself (`AutomaticallyUseReferenceAssemblyPackages`, measured on SDK 8.0.427 and 10.0.403). Rejected: writing it into each project, a second pin to maintain that a Windows build with the targeting pack does not need.
