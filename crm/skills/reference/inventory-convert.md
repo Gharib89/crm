@@ -89,9 +89,10 @@ spans lines are manual review for every row. Read `ledger.json`:
 - **`residual_sites`** is the legacy code still left: per file and rule, the sites the rule still
   finds after the patches, a rule with no transform included. Measure progress by it, since a
   site can be left with no `manual-review` entry. `sites` `null` means not counted (`reason`
-  says why; the summary's `uncounted` is their number): treat it as open work. Rules overlap on a site, so compare per rule, never as one
-  total. Only matches in a file's text are in it: take registration, plug-in project, binary and
-  field findings from the findings file.
+  says why; the summary's `uncounted` is their number): treat it as open work. Rules overlap
+  on a site, so compare per rule, never as one total. Only matches in a file's text are in it:
+  take registration, plug-in project, binary and field findings, and an `unknown` that names no
+  rule, from the findings file.
 - A component with no entry had no transformable finding; its `residual_sites` rows still count
   what the other rules found.
 
