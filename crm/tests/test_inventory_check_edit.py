@@ -437,6 +437,54 @@ def test_a_name_the_script_does_not_spell_out_is_listed_as_unchecked(check, case
     assert _names(envelope, "unchecked") and not _names(envelope, "unknown")
 
 
+APPENDED = {
+    "number-in-a-filter": "accounts?$filter=statuscode eq 1",
+    "literal-in-a-filter": "accounts?$filter=name eq null",
+    "expand-item": "accounts?$expand=primarycontactid($select=fullname)",
+    "nested-options-left-open": "accounts?$expand=primarycontactid($select=",
+    "option-name": "accounts?$",
+    "option-with-another-value": "accounts?$select=name&$top=5",
+    "count-segment": "accounts/$count",
+    "expand-count": "accounts?$expand=contact_customer_accounts/$count",
+    "record-key": "accounts(1)/primarycontactid(1)",
+    "alternate-key": "accounts(name='x'",
+    "query-function": "accounts?$filter=Microsoft.Dynamics.CRM.",
+}
+
+
+@pytest.mark.parametrize("case", APPENDED)
+def test_run_time_text_joined_to_the_end_of_finished_text_is_listed(check, case):
+    tail = {"option-name": "=nope", "alternate-key": ")", "nested-options-left-open": ""}
+    script = f'fetch("{API}/{APPENDED[case]}" + more + "{tail.get(case, "")}");'
+    code, envelope = check(OK_CALL + script)
+    assert (code, _status(envelope)) == (0, "pass")
+    assert _names(envelope, "unchecked") and not _names(envelope, "unknown")
+
+
+def test_an_annotation_key_that_ends_at_run_time_is_listed(check):
+    script = 'Xrm.WebApi.createRecord("account", {["primarycontactid@" + bind]: "/contacts(1)"});'
+    code, envelope = check(OK_CALL + script)
+    assert (code, _status(envelope)) == (0, "pass")
+    assert _names(envelope, "unchecked")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '$filter=statuscode eq " + v + "',
+        '$filter=createdon ge 2024-" + m + "-01',
+        '$filter=createdon ge " + d + "T00:00:00Z',
+        "$filter=name eq '\" + v + \"'",
+        '$select=name&$top=" + n + "',
+        '$expand=primarycontactid($select=fullname;$top=" + n + ")',
+    ],
+)
+def test_a_value_built_at_run_time_is_not_listed(check, query):
+    code, envelope = check(f'fetch("{API}/accounts?{query}");')
+    assert (code, _status(envelope)) == (0, "pass")
+    assert not _names(envelope, "unchecked")
+
+
 def test_a_script_with_only_run_time_names_is_not_run_rather_than_passed(check):
     code, envelope = check(f'fetch("{API}/" + set);')
     assert (code, _status(envelope)) == (0, "not_run")

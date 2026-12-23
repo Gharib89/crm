@@ -7,9 +7,10 @@ script spells out in Web API URLs, in their query options, in ``@odata.bind`` ke
 
 A URL is followed through variables with the follow convert uses (`Scopes`, `expand`). What the
 script does not spell out is a hole in the text: a hole where a value goes is ignored, and one
-where a name goes is listed as ``unchecked``. So is a query option, a bind key, a base address or
-a record the reader cannot tie to a table, and a text or record that a call it does not follow can
-change. Not read at all: the plain keys of a body sent without ``Xrm.WebApi``, and ``@odata.type``.
+where a name goes, or joined to the end of finished text, is listed as ``unchecked``. So is a
+query option, a bind key, a base address or a record the reader cannot tie to a table, and a text
+or record that a call it does not follow can change. Not read at all: the plain keys of a body sent
+without ``Xrm.WebApi``, and ``@odata.type``.
 """
 
 from __future__ import annotations
@@ -94,6 +95,8 @@ _GUID = re.compile(r"\(\s*'?(?:[0-9a-fA-F-]{36}|\x00)'?\s*\)")
 _PERCENT = re.compile(r"%([0-7][0-9a-fA-F])")
 _DIRECTION = re.compile(r"\s+(?:asc|desc)\s*$")
 _KEY_NAME = re.compile(r"[(,]\s*([^=,()']+?)\s*=")
+_KEY_GOES_ON = re.compile(r"[')\w]\x00")
+"""A run-time piece after a finished key value, or after the key."""
 _NAMESPACE = "Microsoft.Dynamics.CRM."
 _UNREAD_OPTIONS = {
     "$apply": "this check does not read the columns of an aggregation",
@@ -104,7 +107,7 @@ _WORDS = _COMPARES | {"and", "or", "not", "in", "has", "true", "false", "null", 
 _FILTER = re.compile(
     r"""(?P<ws>[\s+]+)
     |(?P<str>'(?:[^']|'')*')
-    |(?P<value>[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|-?\d[\w:.\-\x00]*|@\w+)
+    |(?P<value>[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|-?\d(?:[\w:.\-]|(?<=[:.\-T])\x00)*|@\w+)
     |(?P<name>[\w$.\x00]+(?:/[\w$.\x00]+)*)
     |(?P<punct>[()\[\],:=/])""",
     re.X,
@@ -181,6 +184,11 @@ class _Text:
     @property
     def name(self) -> str:
         return self.text.strip()
+
+    @property
+    def appended(self) -> bool:
+        """Whether a run-time piece, which can go on with more names, ends a longer text."""
+        return len(self.name) > 1 and self.name.endswith(_HOLE)
 
     @property
     def shown(self) -> str:
@@ -278,6 +286,11 @@ class _Reader:
         else:
             self.rows[NameRow(answer.state, text.line, kind, name, on, answer.reason)] = None
         return answer.table
+
+    def _tail(self, text: _Text, table: str | None) -> None:
+        """List *text*, which a run-time piece goes on from where no name is read."""
+        why = f"what follows is {_RUN_TIME} and can hold more names"
+        self._unchecked(text.line, QUERY, text.shown, _on(table), why)
 
     def _text_of(self, node: Node, via: tuple[Any, ...] = ()) -> _Text:
         """The text of the expression *node*, its variables followed, each other piece a hole."""
@@ -430,6 +443,8 @@ class _Reader:
         options = None if query < 0 else rest[slice(query + 1, None)]
         segments = [s for s in path.decoded().split("/") if s.name]
         if segments and segments[0].text.startswith("$"):
+            if _HOLE in segments[0].text:
+                self._tail(segments[0], None)
             return
         table = self._first_segment(segments[0], options) if segments else None
         for segment in segments[1:]:
@@ -479,6 +494,8 @@ class _Reader:
         if start < 0:
             return
         unquoted = re.sub(r"'(?:[^']|'')*'", lambda q: "'" * len(q.group()), segment.text)
+        if _KEY_GOES_ON.search(unquoted, start):
+            self._tail(segment, table)
         for m in _KEY_NAME.finditer(unquoted, start):
             self._column(segment[slice(m.start(1), m.end(1))], table, "key")
 
@@ -486,6 +503,8 @@ class _Reader:
         """The table a path segment after the entity set leads to."""
         name = segment.name.split("(")[0]
         if name.startswith("$"):
+            if _HOLE in name:
+                self._tail(segment, table)
             return table
         if name.startswith(_NAMESPACE):
             cast_to = name.removeprefix(_NAMESPACE)
@@ -514,7 +533,11 @@ class _Reader:
         A type cast (``Microsoft.Dynamics.CRM.<table>``) names the table itself.
         """
         for part in path.split("/"):
-            if at is None or part.name.startswith("$"):
+            if at is None:
+                break
+            if part.name.startswith("$"):
+                if _HOLE in part.text:
+                    self._tail(part, at)
                 break
             if part.name.startswith(_NAMESPACE):
                 name = part[slice(part.text.find(_NAMESPACE) + len(_NAMESPACE), None)]
@@ -542,7 +565,8 @@ class _Reader:
         if key in _UNREAD_OPTIONS:
             self._unchecked(option.line, QUERY, option.shown, _on(table), _UNREAD_OPTIONS[key])
         elif key not in _OPTION_NAMES:
-            return
+            if _HOLE in key or value.appended:
+                self._tail(option, table)
         elif table is None:
             why = "the table these names belong to is not known"
             self._unchecked(option.line, QUERY, option.shown, None, why)
@@ -566,14 +590,18 @@ class _Reader:
         head = item if start < 0 else item[slice(0, start)]
         to = self._walk(NAVIGATION, head, table, self.target.navigation)
         if start >= 0:
-            for option in item[slice(start + 1, item.text.rfind(")"))].split(";"):
+            end = item.text.rfind(")")
+            for option in item[slice(start + 1, end if end >= 0 else None)].split(";"):
                 self._option(option, to)
+            if end >= 0 and _HOLE in item.text[end:]:
+                self._tail(item, table)
 
     def _filter(self, value: _Text, table: str) -> None:
         """Read the column names of a ``$filter`` expression.
 
         A run-time piece is a value after a comparison, inside a value list, or as a later
-        argument of a function; anywhere else it can hold a name.
+        argument of a function; anywhere else, the end of a finished value included, it can hold
+        a name.
         """
         tokens: list[tuple[str, _Text]] = []
         at = 0
@@ -605,9 +633,10 @@ class _Reader:
                 continue
             if kind != "name" or token.text in _WORDS or lists:
                 continue
-            if _HOLE in token.text and (before in _COMPARES or before in (",", "=")):
+            run_time = _HOLE in token.text
+            if run_time and not token.appended and (before in _COMPARES or before in (",", "=")):
                 continue
-            if after in ("=", ":") or token.text.startswith("$"):
+            if not run_time and (after in ("=", ":") or token.text.startswith("$")):
                 continue
             path, _, last = token.text.rpartition("/")
             if after == "(":
@@ -615,10 +644,10 @@ class _Reader:
                     to = self._path(token[slice(0, len(path))], table, variables)
                     if i + 3 < len(tokens) and tokens[i + 3][1].text == ":":
                         variables[tokens[i + 2][1].text] = to
-                elif _HOLE in token.text:
+                elif run_time:
                     self._path(token, table, variables)
                 continue
-            if token.text.startswith(_NAMESPACE) and not path:
+            if token.text.startswith(_NAMESPACE) and not path and not run_time:
                 continue
             value_of = tokens[i + 2][1].text if i + 2 < len(tokens) else ""
             compared = after in _COMPARES | {"in"} and value_of != "null"
@@ -734,7 +763,8 @@ class _Reader:
         if key.text.endswith(_BIND):
             self._bind(key, value, table)
         elif "@" in key.text or not key.text:
-            return
+            if _HOLE in key.text.partition("@")[2]:
+                self._tail(key, table)
         elif table is None:
             why = "the table this name belongs to is not known"
             self._unchecked(key.line, COLUMN, key.shown, None, why)
