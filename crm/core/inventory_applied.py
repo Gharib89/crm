@@ -82,12 +82,14 @@ class AppliedReport:
         }
 
 
-def _read_ledger(out: Path) -> list[dict[str, Any]]:
-    """Read the conversion ledger's entries from ``out``.
+def read_ledger(path: Path) -> dict[str, Any]:
+    """Read the conversion ledger at *path*, its ``entries`` checked to be a list of objects.
 
     ``ValueError`` covers both a malformed-UTF-8 file and malformed JSON.
+
+    Raises:
+        InventoryError: the ledger is missing, unreadable or of another schema version.
     """
-    path = out / LEDGER_NAME
     try:
         ledger: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -102,7 +104,7 @@ def _read_ledger(out: Path) -> list[dict[str, Any]]:
     entries = body.get("entries")
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):  # pyright: ignore[reportUnknownVariableType]
         raise InventoryError(f"{path}: entries must be a list of objects")
-    return cast(list[dict[str, Any]], entries)
+    return body
 
 
 def check_applied(out: Path, repo: Path) -> AppliedReport:
@@ -112,7 +114,7 @@ def check_applied(out: Path, repo: Path) -> AppliedReport:
         InventoryError: the ledger is missing, unreadable or of another schema version.
     """
     rows: list[Row] = []
-    entries = _read_ledger(out)
+    entries = cast(list[dict[str, Any]], read_ledger(out / LEDGER_NAME)["entries"])
     for e in entries:
         try:
             who = (e["package"], e["kind"], e["key"], e["rule"])

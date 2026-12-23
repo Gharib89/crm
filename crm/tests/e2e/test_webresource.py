@@ -8,6 +8,7 @@ import json
 import pytest
 
 from crm.tests.e2e.coverage import covers
+from crm.tests.test_inventory_convert_adapter_registration import READ, _lib, _pipeline, _xml
 
 
 @covers("webresource delete")
@@ -355,3 +356,70 @@ def test_webresource_push_directory(cli, tmp_path, unique, request, ephemeral_so
     assert env["meta"]["dry_run"] is True, env
     got = cli(["--json", "webresource", "get", name_new], check=False)
     assert got.returncode != 0, f"dry-run wrote {name_new}: {got.stdout}"
+
+
+@covers("webresource push")
+@pytest.mark.slow
+def test_webresource_push_ledger(cli, tmp_path, unique, request, ephemeral_solution):
+    """Push one work package of a real convert ledger: names with no extension keep their exact
+    name and type, the generated adapter goes with them, a changed file is refused, and
+    --dry-run writes nothing. A finalizer deletes every name.
+    """
+    script, helper, adapter = (f"new_e2e_{unique}_{n}" for n in ("script", "helper", "adapter"))
+
+    def _cleanup():
+        for n in (script, helper, adapter):
+            try:
+                cli(["--json", "webresource", "delete", n, "--yes"], check=False)
+            except Exception:
+                pass
+
+    request.addfinalizer(_cleanup)
+
+    run = _pipeline(
+        tmp_path,
+        {"Main": _xml(_lib(helper, 1), _lib(script, 2))},
+        scripts={
+            script: READ,
+            helper: "function g() {\n  return Xrm.Page.context.getVersion();\n}\n",
+        },
+        flag=adapter,
+    )
+    assert run["res"].exit_code == 0, run["res"].output
+    (package,) = {e["package"] for e in run["ledger"]["entries"]}
+
+    def push(*flags: str, check: bool = True) -> dict:
+        args = [
+            "--json",
+            *flags,
+            "webresource",
+            "push",
+            "--ledger",
+            str(run["out"] / "ledger.json"),
+        ]
+        args += ["--package", package, "--solution", ephemeral_solution]
+        return json.loads(cli(args, check=check).stdout)
+
+    def live(name: str) -> bool:
+        return cli(["--json", "webresource", "get", name], check=False).returncode == 0
+
+    preview = push("--dry-run")["data"]
+    assert set(preview["would_create"]) == {script, helper, adapter}, preview
+    assert not any(live(n) for n in (script, helper, adapter)), "dry-run wrote a web resource"
+
+    first = push()["data"]
+    assert first["pushed"] == 3 and first["failed"] == [], first
+    assert [i["kind"] for i in first["not_deployed"]] == ["form"], first
+    for name in (script, helper, adapter):
+        row = json.loads(cli(["--json", "webresource", "get", name]).stdout)["data"]
+        assert row["name"] == name and row["webresourcetype"] == 3, row
+
+    again = push()["data"]
+    assert again["skipped"] == 3 and again["pushed"] == again["updated"] == 0, again
+
+    entry = next(e for e in run["ledger"]["entries"] if e["key"] == helper and e["files"])
+    (run["out"] / entry["files"]["patched"]).write_text("// edited after review\n")
+    refused = push(check=False)
+    assert refused["ok"] is False, refused
+    assert [f["name"] for f in refused["data"]["failed"]] == [helper], refused
+    assert refused["data"]["updated"] == 0, refused
