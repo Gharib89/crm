@@ -1828,9 +1828,9 @@ file. Where the script passes one to a call the check does not follow (`.concat`
 `Object.assign`, a function of your own), that is listed as `unchecked`. So is text it joins to the end
 of a finished URL part at run time (`"...&$top=5" + more`), or adds to an address it holds in a
 property, returns, passes to a function of the file, picks with `? :` or `||`, or assigns twice, since
-that text can hold more names. A value built at run time (`"...$top=" + n`) is not listed. Not seen
-at all: text added to an address that comes back through a class field, a getter or a destructured
-name. Names are case-sensitive, as
+that text can hold more names. A value built at run time (`"...$top=" + n`) is not listed. Text added
+to an address that comes back another way, such as through a class constructor or field, a getter, a
+destructured name, an array or an immediately called function, is not seen. Names are case-sensitive, as
 they are for the Web API: `$select=Name` is unknown where the column is `name`. A lookup compared
 with a value needs its query name, so `$filter=primarycontactid eq <id>` is unknown and
 `_primarycontactid_value` is not.

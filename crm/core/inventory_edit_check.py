@@ -265,13 +265,15 @@ class _Reader:
         self.nodes = walk(self.root)
         self.scopes = Scopes(self.root)
         self.named: dict[tuple[str, str], list[Node]] = {}
-        """Each member, call and function of the script, by what it is and each of its names."""
+        """Each member, call, function and undeclared name, by what it is and each of its names."""
         self.bound: dict[tuple[int, str], list[Node]] = {}
         """Each place that names a variable or a parameter of the script."""
         for n in self.nodes:
             if n.type in ("identifier", "shorthand_property_identifier"):
                 if (binding := self.scopes.resolve(n)) is not None:
                     self.bound.setdefault(binding, []).append(n)
+                else:
+                    self.named.setdefault(("undeclared", _raw(n)), []).append(n)
             elif n.type in _MEMBERS:
                 self.named.setdefault(("member", _last_name(n)), []).append(n)
             elif n.type == "call_expression":
@@ -515,7 +517,9 @@ class _Reader:
         if into.type != "identifier":
             return self._known("member", _last_name(into), seen)
         binding = self.scopes.resolve(into)
-        if binding is None or binding in seen:
+        if binding is None:
+            return self._known("undeclared", _raw(into), seen)
+        if binding in seen:
             return []
         places = self.bound.get(binding, [])
         if value in self.scopes.values.get(binding, []):
@@ -524,7 +528,7 @@ class _Reader:
         return places
 
     def _known(self, what: str, name: str, seen: set[Any]) -> list[Node]:
-        """The members or calls of this *name*, the first time a search asks for them."""
+        """What goes by this *name*, the first time a search asks for them."""
         if not name or (what, name) in seen:
             return []
         seen.add((what, name))
@@ -974,9 +978,10 @@ def _whole(node: Node) -> tuple[Node, bool, bool]:
         if over.type == "binary_expression":
             operator = over.child_by_field_name("operator")
             sign = _raw(operator) if operator is not None else ""
-            if sign not in ("+", "||", "&&", "??"):
+            left = over.child_by_field_name("left") == node
+            if sign not in ("+", "||", "&&", "??") or (sign == "&&" and left):
                 break
-            joined |= sign == "+" and over.child_by_field_name("left") == node
+            joined |= sign == "+" and left
             picked |= sign != "+"
         elif over.type == "template_substitution":
             joined |= over.next_sibling is not None and over.next_sibling.type != "`"

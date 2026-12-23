@@ -508,6 +508,7 @@ LATER = {
     "function-with-two-names": "N.root = function N_root() { return URL; };\n"
     'fetch(N.root() + "(1)/nope");',
     "awaited": 'async function root() { return URL; }\nfetch((await root()) + "(1)/nope");',
+    "undeclared": 'u = URL;\nfetch(u + "(1)/nope");',
     "guarded": 'var u = x && URL;\nfetch(u + "(1)/nope");',
     "shorthand": 'var url = URL;\nvar o = {url};\nfetch(o.url + "(1)/nope");',
     "default": 'var u = given || URL;\nfetch(u + "(1)/nope");',
@@ -528,6 +529,7 @@ def test_an_address_that_gets_more_text_out_of_sight_is_listed(check, case):
         "var o = {url: URL};\n$.ajax(o);\nlog(o.url);",
         "function root() { return URL; }\nfetch(root());",
         'function get(u) { fetch(u); }\nget(URL);\nlog("a" + u);',
+        'var o = {url: URL, name: "a"};\nvar name = o.url && o.name;\nlog(name + ".");',
         'var urls = [], names = ["a"];\nurls[0] = URL;\nlog(names[0] + "." + names[1] + ".");',
         'var u = x ? URL : URL;\nlog("GET " + u);',
     ],
