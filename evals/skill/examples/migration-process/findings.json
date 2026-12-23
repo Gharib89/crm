@@ -174,7 +174,7 @@
       }
     }
   ],
-  "generated_at": "2026-12-23T10:58:11Z",
+  "generated_at": "2026-12-23T11:04:08Z",
   "incomplete": {
     "alternate_key": "unsupported",
     "app_module": "unsupported",
@@ -200,7 +200,7 @@
   },
   "rules": {
     "schema_version": 1,
-    "sha256": "85d1604f465b92c71d78596a4e0482cf3a0b3c33b6c2b6fcf68159b81c0fb9bc",
+    "sha256": "4f433f491d8cbbccfbdf9ca6e8cda489bc668055f4e676af28b2c6ff5b78cdd9",
     "version": 16
   },
   "rules_hit": {

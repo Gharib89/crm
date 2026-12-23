@@ -813,9 +813,10 @@ def inventory_assess_cmd(
     """Run the compatibility rules shipped with crm over INVENTORY for --target: offline.
 
     Reads the inventory folder and touches no org. Each rule hit carries its
-    fix and Microsoft Learn sources. Every component gets at least one finding, keyed by
-    component key: a rule hit gives its class with evidence (the artifact
-    path, its sha256 and the matched lines, or the recorded field); a
+    fix and its sources, one a Microsoft Learn page. Every component
+    gets at least one finding, keyed by component key: a rule hit gives its
+    class with evidence (the artifact path, its sha256 and the matched
+    lines, or the recorded field); a
     component of a covered kind that no rule selects gives unknown "no rule",
     and a kind no active rule covers rolls up to one uncovered_kinds entry
     (its record count, reason "no rule") instead; one the rules find
@@ -860,7 +861,7 @@ def inventory_assess_cmd(
     server that is switched off, so a blocker `source-host-web-resource` (script and HTML web
     resources), `source-host-sitemap`, `source-host-ribbon`, `source-host-ribbon-diff` or
     `source-host-process` is reported per component whose text names a host, with the same
-    evidence as a content rule (matched lines, comments included). The match ignores case
+    evidence as a content rule (matched lines), comments included. The match ignores case
     and covers the whole host: crm01 matches crm01.contoso.com, not crm010 or crm01-test.
     A plug-in step's configuration is not recorded in the inventory, so it is not read. A
     host with a scheme, port or path exits 1. The findings file lists the hosts, sorted, as

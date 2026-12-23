@@ -26,8 +26,9 @@ separate files.
   - browser XSLT, which Edge 159 and Chrome 158 turned off: `XSLTProcessor`,
     `transformNode` and an XML page that applies an XSL stylesheet are `blocker`; an XSL
     web resource (`web-resource-xsl-stylesheet`) is `deprecated`: find what applies it. These
-    four skip comments and strings, which every other script rule matches; a script that
-    does not parse can read `unknown`. An SVG web resource is not read;
+    four skip comments and a script's strings, which every other script rule matches, so
+    `window['XSLTProcessor']` is missed; a script that does not parse, or text that is not
+    UTF-8, can read `unknown`. An SVG web resource is not read;
   - plug-in assembly registration: storage in the database and isolation mode
     (`assembly-*`);
   - plug-in steps on `systemuser` (`step-on-systemuser`, `online` only, a blocker:

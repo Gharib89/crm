@@ -148,7 +148,7 @@
                   "minLength": 1
                 },
                 "code_only": {
-                  "description": "When true, a match in a comment, a string or anything else a browser does not run is no hit. Reads web resource types 1, 3, 4 and 9 only. Absent means false: the whole text is searched.",
+                  "description": "When true, only what a browser acts on is searched: a match in a comment, in a script's strings, in a page's text or in an XML instruction after the root element opens is no hit. Reads web resource types 1, 3, 4 and 9 only. Absent means false: the whole text is searched.",
                   "type": "boolean"
                 },
                 "web_resource_types": {

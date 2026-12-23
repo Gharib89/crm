@@ -1662,7 +1662,10 @@ def _assess_record(
             continue
         for path, text in sorted(texts.items()):
             locations, count = _locations(d.pattern, text)
-            if count and isinstance(d, ContentPattern) and d.code_only:
+            code_only = isinstance(d, ContentPattern) and d.code_only
+            if code_only and "\0" in text:
+                out.append(finding("unknown", rule.id, f"the text is not UTF-8: {path}"))
+            if count and code_only:
                 if path not in live:
                     live[path] = live_code(record.fields["web_resource_type"], text)
                 code, parsed = live[path]

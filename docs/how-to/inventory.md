@@ -1037,17 +1037,25 @@ without `--repo`, or `--repo` without `--source-map`, is a usage error (exit **2
 Edge 159 and Chrome 158 turned browser XSLT off. The `XSLTEnabled` browser policy brings it back
 only until version 176 of each
 ([Edge release notes](https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel),
-[Chrome](https://developer.chrome.com/docs/web-platform/deprecating-xslt)). Edge 159 and
-Chrome 159 on Linux were run against one page per pattern on 2026-12-23: `XSLTProcessor` is not
-defined, `transformNode` is not a function, and an XML page with an XSL `xml-stylesheet`
-instruction shows its XML tree in place of the transformed page. The three rules for those
-patterns are therefore `blocker`. The rule for the stylesheet itself is `deprecated`, since a
-stylesheet that only server code reads still works.
+[Chrome](https://developer.chrome.com/docs/web-platform/deprecating-xslt)). The same
+pages, one per pattern, were opened headless on Linux on 2026-12-23:
 
-Unlike the other script rules, these four read live code only: a match in a comment, a string or
-the text of a page is no hit. In a page they read the inline scripts, the event handler attributes
-and the `javascript:` addresses. A script that does not parse and whose only matches look like
-comments or strings is `unknown` (`a script does not parse, so a match may be live code: <path>`).
+| Page | Edge 159.0.4402.72 and Chrome 159.0.8154.112 | Chrome 157.0.8103.78 |
+|---|---|---|
+| a script that transforms with `XSLTProcessor` | `ReferenceError`: not defined | transformed |
+| a script that calls `transformNode` on an XML document | `TypeError`: not a function | the same error: Chrome never had it |
+| an XML file with an XSL `xml-stylesheet` instruction | shows the XML tree and a notice, not the page | transformed |
+
+The three rules for those patterns are therefore `blocker`. The rule for the stylesheet itself is
+`deprecated`, since a stylesheet that only server code reads still works.
+
+Unlike the other script rules, these four read only what a browser acts on: a match in a comment,
+in a script's string or in the text of a page is no hit. In a page they read the inline scripts, the
+event handler attributes and the `javascript:` addresses. When every match is outside live code and
+a script does not parse, the finding is `unknown` (`a script does not parse, so a match may be live
+code: <path>`), and so is a file that is not UTF-8 (`the text is not UTF-8: <path>`). A name written
+as a string index (`window['XSLTProcessor']`) is a string, so it is missed; a feature test
+(`typeof XSLTProcessor`) is a hit, so read the line before you act on it.
 In an XML file only an instruction before the root element counts, with a `type` that browsers
 applied as XSL (`text/xsl`, `text/xml`, `application/xml`, or the XHTML, RSS and Atom types) and
 without `alternate="yes"`. An SVG web resource is not read, because the inventory stores it as a
@@ -1061,7 +1069,7 @@ once per name (`crm01`, `crm01.contoso.com`), turns on the five `source-host-*` 
 kind that holds text; Microsoft's solution checker has a `use-relative-uri` rule for web
 resources only. Each component whose text names a host gets a `blocker` with the same evidence as
 a script rule: the artifact `path`, its `sha256`, the `locations` (line and column) and the
-`match_count`. A match in a comment is reported like any other, because the rules read text, not
+`match_count`. A match in a comment is reported too, because the host rules read text, not
 syntax.
 
 The match ignores case and covers the whole host: `crm01` matches `crm01.contoso.com`, but not

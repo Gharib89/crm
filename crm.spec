@@ -21,7 +21,7 @@ a = Analysis(
     ],
     hiddenimports=[
         # tree-sitter and its grammars are lazy-imported inside crm.core.code_parse
-        # (`crm inventory convert`, ADR 0034); the grammars are C extensions.
+        # (`crm inventory convert` and `assess`, ADR 0034); the grammars are C extensions.
         'tree_sitter',
         'tree_sitter_javascript',
         'tree_sitter_c_sharp',

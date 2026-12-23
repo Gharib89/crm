@@ -506,7 +506,7 @@
       "id": "web-resource-transform-node",
       "kind": "web_resource",
       "class": "blocker",
-      "title": "Calls transformNode, an MSXML method Edge and Chrome do not have",
+      "title": "Uses transformNode, an MSXML method Edge and Chrome do not have",
       "source": {
         "from": "5.0",
         "before": null
@@ -546,13 +546,13 @@
       ],
       "detection": {
         "type": "content_pattern",
-        "pattern": "<\\?xml-stylesheet(?=(?:(?!\\?>)[\\s\\S])*\\stype\\s*=\\s*([\\\"'])(?:text/xsl|text/xml|application/(?:(?:xhtml|rss|atom)\\+)?xml)\\1)(?!(?:(?!\\?>)[\\s\\S])*\\salternate\\s*=\\s*[\\\"']yes[\\\"'])",
+        "pattern": "<\\?xml-stylesheet(?=(?:\\s+[\\w:-]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'))*?\\s+type\\s*=\\s*([\"'])(?:text/xsl|text/xml|application/(?:(?:xhtml|rss|atom)\\+)?xml)\\1)(?!(?:\\s+[\\w:-]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'))*?\\s+alternate\\s*=\\s*(?:\"yes\"|'yes'))",
         "code_only": true,
         "web_resource_types": [
           4
         ]
       },
-      "fix": "Replace the page with an HTML web resource that reads the XML and builds the markup in JavaScript. An XML file that scripts only read as data is not affected: remove the instruction. The XSLTEnabled browser policy brings XSLT back only until Edge 176 and Chrome 176.",
+      "fix": "Replace the page with an HTML web resource that reads the XML and builds the markup in JavaScript. Tool judgment: an XML file that scripts only read as data still works, and this rule cannot tell the two apart; there, remove the instruction. The XSLTEnabled browser policy brings XSLT back only until Edge 176 and Chrome 176.",
       "sources": [
         "https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel",
         "https://learn.microsoft.com/microsoft-edge/web-platform/site-impacting-changes",

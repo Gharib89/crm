@@ -8,6 +8,7 @@ its line and column.
 from __future__ import annotations
 
 import re
+from html import unescape
 
 from crm.core.code_parse import error_count, parse
 
@@ -18,23 +19,33 @@ READABLE = (HTML, SCRIPT, XML, XSL)
 _INERT = frozenset(
     ("comment", "html_comment", "string", "string_fragment", "escape_sequence", "regex")
 )
-_VALUE = r"\"[^\"]*\"|'[^']*'|[^\s\"'>]+"
 _TAG = r"(?:=\s*\"[^\"]*(?:\"|\Z)|=\s*'[^']*(?:'|\Z)|[^>])*+(?:>|\Z)"
 _HTML = re.compile(
-    r"<!--[\s\S]*?(?:-->|\Z)"
-    rf"|<script(?=[\s/>])(?P<attrs>{_TAG})"
-    r"(?P<body>[\s\S]*?)(?:(?P<close></script(?=[\s/>])[^>]*>)|\Z)"
+    r"<!--(?:-?>|[\s\S]*?(?:--!?>|\Z))"
+    rf"|<(?P<text>script|style|title|textarea)(?=[\s/>])(?P<attrs>{_TAG})"
+    r"(?P<body>[\s\S]*?)(?:(?P<close></(?P=text)(?=[\s/>])[^>]*>)|\Z)"
     rf"|<[a-z](?P<tag>{_TAG})",
     re.IGNORECASE,
 )
-"""Reads a tag as a browser does: a quote counts after ``=`` only, and an open tag, string,
-comment or script runs to the end of the page. So every alternative ends, and no page is
-scanned twice.
+"""Reads a page as a browser does: a quote counts after ``=`` only, the elements that hold text
+hold no tag or comment, and an open tag, string, comment or element runs to the end of the page.
 """
-_ATTR = re.compile(rf"(?P<name>[^\s=>\"'/]+)\s*=\s*(?P<value>{_VALUE})")
+_ATTR = re.compile(
+    r"(?<![^\s\"'/])(?P<name>[^\s=>\"'/]++)\s*+=\s*+(?P<value>\"[^\"]*\"|'[^']*'|[^\s\"'>][^\s>]*)"
+)
+_ENTITY = re.compile(r"&#?\w+;")
+_ADDRESSES = frozenset(("href", "src", "action", "formaction"))
 _RUNS = re.compile(r"|module|(?:text|application)/(?:x-)?(?:java|ecma|j|live)script[\d.]*")
-"""The ``type`` values of a script a browser runs; any other value marks a data block."""
-_XML = re.compile(r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)|<\?[\s\S]*?\?>|<[^!?/]")
+"""The ``type`` values of a script a browser runs; any other value marks a data block.
+
+Wider than `inventory_html.ScriptTag.javascript`, which names the scripts `convert` may rewrite.
+"""
+_XML = re.compile(
+    r"<!--[\s\S]*?(?:-->|\Z)|<!\[CDATA\[[\s\S]*?(?:\]\]>|\Z)|<\?[\s\S]*?(?:\?>|\Z)"
+    r"|<!DOCTYPE(?:\"[^\"]*\"|'[^']*'|[^\[>\"'])*+"
+    r"(?:\[(?:<!--[\s\S]*?-->|\"[^\"]*\"|'[^']*'|[^\]\"'])*+\]\s*)?>"
+    r"|<[^!?/]"
+)
 
 
 def _blank(text: str) -> str:
@@ -62,28 +73,35 @@ def _script(text: str) -> tuple[str, bool]:
 
 
 def _page(text: str) -> tuple[str, bool]:
-    """Keep the inline scripts, the event handler attributes and the ``javascript:`` addresses."""
-    live: list[tuple[int, int]] = []
+    """Keep the inline scripts, the event handler attributes and the ``javascript:`` addresses.
+
+    Of a repeated attribute a browser keeps the first. An entity in an attribute value becomes
+    its character, padded so that no column moves.
+    """
+    live: list[tuple[int, int, bool]] = []
     for m in _HTML.finditer(text):
         group = "attrs" if m["attrs"] is not None else "tag"
         if m[group] is None:
             continue
-        attrs = {
-            a["name"].lower(): (m.start(group) + a.start("value"), a["value"])
-            for a in _ATTR.finditer(m[group])
-        }
+        attrs: dict[str, tuple[int, str]] = {}
+        for a in _ATTR.finditer(m[group]):
+            attrs.setdefault(a["name"].lower(), (m.start(group) + a.start("value"), a["value"]))
         for name, (start, value) in attrs.items():
             quoted = value[0] in "\"'"
-            code = value.strip("\"'").lstrip().lower()
-            if name.startswith("on") or code.startswith("javascript:"):
-                live.append((start + quoted, start + len(value) - quoted))
+            address = unescape(value).strip("\"'").lstrip().lower()
+            if name.startswith("on") or (name in _ADDRESSES and address.startswith("javascript:")):
+                live.append((start + quoted, start + len(value) - quoted, True))
         kind = attrs.get("type", (0, ""))[1].strip("\"'").strip().lower()
-        if m["close"] is not None and "src" not in attrs and _RUNS.fullmatch(kind):
-            live.append(m.span("body"))
+        script = (m["text"] or "").lower() == "script"
+        if script and m["close"] is not None and "src" not in attrs and _RUNS.fullmatch(kind):
+            live.append((*m.span("body"), False))
     out: list[str] = []
     at, parsed = 0, True
-    for start, end in live:
-        code, whole = _script(text[start:end])
+    for start, end, attribute in live:
+        source = text[start:end]
+        if attribute:
+            source = _ENTITY.sub(lambda e: unescape(e[0]).ljust(len(e[0])), source)
+        code, whole = _script(source)
         out += (_blank(text[at:start]), code)
         at, parsed = end, parsed and whole
     out.append(_blank(text[at:]))
@@ -91,7 +109,7 @@ def _page(text: str) -> tuple[str, bool]:
 
 
 def _markup(text: str) -> str:
-    """Drop comments, CDATA sections and each processing instruction after the root element opens.
+    """Blank the comments, CDATA sections, DOCTYPE and every instruction past the root's start tag.
 
     A browser applies an ``xml-stylesheet`` instruction from the prolog only.
     """

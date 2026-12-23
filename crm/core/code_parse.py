@@ -1,7 +1,7 @@
 """Parse source code with tree-sitter, imported on first use.
 
-tree-sitter and its grammars are a runtime dependency of `crm inventory convert`
-only (ADR 0034). Importing them at module load would add to the cold start of
+tree-sitter and its grammars are a runtime dependency of the offline `crm inventory`
+verbs that read source only (ADR 0034). Importing them at module load would add to the cold start of
 every other command, so every import here sits inside a function.
 """
 

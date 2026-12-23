@@ -18,6 +18,7 @@ from click.testing import CliRunner
 
 from crm.cli import cli
 from crm.core import inventory as inv
+from crm.core import inventory_assess as assess
 from crm.tests.test_inventory_convert import ORG, _record
 
 PROCESSOR = "web-resource-xslt-processor"
@@ -98,6 +99,12 @@ def test_each_pattern_is_flagged_with_its_line_on_both_targets(
         (XML, f"<!-- {PI} -->\n<r/>"),
         (XML, f"<r><![CDATA[{PI}]]></r>"),
         (XML, f"<r>{PI}</r>"),
+        (XML, f"<!DOCTYPE r [<!-- {PI} -->]><r/>"),
+        (XML, '<?xml-stylesheet-x type="text/xsl" href="s.xsl"?><r/>'),
+        (XML, """<?xml-stylesheet type="text/css" title=' type="text/xsl"'?><r/>"""),
+        (HTML, '<a onclick="f(&quot;XSLTProcessor&quot;)">x</a>'),
+        (HTML, "<textarea><script>new XSLTProcessor()</script></textarea>"),
+        (HTML, "<a onclick='c()' onclick='new XSLTProcessor()'>x</a>"),
         (XML, '<?xml-stylesheet type="text/css" href="s.css"?><r/>'),
         (XML, '<?xml-stylesheet href="s.xsl"?><r/>'),
         (XML, '<?xml-stylesheet type="text/xsl" href="s.xsl" alternate="yes"?><r/>'),
@@ -126,6 +133,11 @@ def test_live_code_beside_a_string_or_comment_is_flagged_at_its_column(tmp_path,
     [
         '<a onclick="new XSLTProcessor()">x</a>',
         "<a href='javascript:new XSLTProcessor()'>x</a>",
+        "<a onclick='new XSLTProcessor()' onclick='c()'>x</a>",
+        "<a onclick=run('a',XSLTProcessor)>x</a>",
+        "<!-- a --!><script>new XSLTProcessor()</script>",
+        "<!--><script>new XSLTProcessor()</script>",
+        "<style><!-- a{}</style><script>new XSLTProcessor()</script>",
         "<script type=module>new XSLTProcessor()</script>",
         "<p don't><script>new XSLTProcessor()</script><p title='x'>",
         "<SCRIPT TYPE='text/jscript'>new XSLTProcessor()</SCRIPT >",
@@ -141,6 +153,7 @@ def test_every_place_a_page_runs_script_from_is_read(tmp_path, content):
     [
         "<?xml-stylesheet type='text/xsl' href='s.xsl'?>",
         '<?xml-stylesheet\n href="s.xsl?v=1"\n type = "text/xml" ?>',
+        """<?xml-stylesheet title=' alternate="yes"' type="text/xsl" href="s.xsl"?>""",
         '<?xml-stylesheet type="application/xml" href="s.xsl"?>',
         '<?xml-stylesheet type="application/xhtml+xml" href="s.xsl"?>',
         '<?xml-stylesheet type="application/rss+xml" href="s.xsl"?>',
@@ -158,10 +171,49 @@ def test_a_match_only_in_a_script_that_does_not_parse_is_unknown(tmp_path):
     assert "does not parse" in found[PROCESSOR][1]
 
 
-def test_a_page_of_unclosed_tags_is_read_in_linear_time(tmp_path):
+def test_a_repeated_attribute_moves_no_later_column(tmp_path):
+    page = "<a onclick='a()' href='javascript:b()' onclick='c()'>x</a><script>new XSLTProcessor()"
+    found = _assess(tmp_path, page + "</script>", HTML)
+    assert found == {PROCESSOR: ("blocker", None, [[1, page.index("XSLT") + 1]])}
+
+
+def test_an_instruction_after_an_entity_that_holds_markup_is_flagged(tmp_path):
+    doctype = '<!DOCTYPE r [<!ENTITY a "<b>]x</b>">]>'
+    assert _assess(tmp_path, f"{doctype}{PI}<r/>", XML).keys() == {APPLIED}
+
+
+@pytest.mark.parametrize(("code", "rule"), [(XML, APPLIED), (XSL, STYLESHEET)])
+def test_text_that_is_not_utf_8_is_unknown(tmp_path, code, rule):
+    content = f"{PI}<r {XSL_NS}/>".encode("utf-16").decode("latin-1")
+    assert _assess(tmp_path, content, code)[rule][0] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("code", "content"),
+    [
+        (HTML, "<a b " * 40_000 + "XSLTProcessor"),
+        (HTML, "<a " + "b" * 40_000 + ">XSLTProcessor"),
+        (XML, PI + "<?a " * 40_000),
+        (XML, "<?xml-stylesheet " * 4_000),
+    ],
+    ids=["open-tags", "long-name", "open-instructions", "bare-instructions"],
+)
+def test_malformed_markup_is_read_in_linear_time(tmp_path, code, content):
     started = time.monotonic()
-    _assess(tmp_path, "<a b " * 40_000 + "XSLTProcessor", HTML)
-    assert time.monotonic() - started < 10
+    _assess(tmp_path, content, code)
+    assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [({"code_only": "yes"}, "true or false"), ({"web_resource_types": [2]}, "code_only reads")],
+)
+def test_a_code_only_rule_that_cannot_be_read_is_refused(change, match):
+    data = json.loads(assess.RULES_PATH.read_text(encoding="utf-8"))
+    rule = next(r for r in data["rules"] if r["id"] == PROCESSOR)
+    rule["detection"].update(change)
+    with pytest.raises(inv.InventoryError, match=match):
+        assess.parse_rules(data)
 
 
 def test_a_web_resource_no_xslt_rule_hits_is_clear(tmp_path):
