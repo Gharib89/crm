@@ -9,6 +9,39 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.132.0 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Results init refuses a malformed edge reason and never overwrites a new file
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+- **inventory**: Results marks unresolved references, locks records and refuses empty values
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+- **inventory**: Results record refuses a linked results file
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+### Documentation
+
+- **inventory**: Migration skill records a check that could not run as blocked
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+- **inventory**: Results init and record in the how-to and both skills
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+### Features
+
+- **inventory**: Results init and record write the verification results file
+  ([#1458](https://github.com/Gharib89/crm/pull/1458),
+  [`eb6f70e`](https://github.com/Gharib89/crm/commit/eb6f70e32993d79677cef470dda99c840db0ab15))
+
+
 ## v1.131.2 (2026-12-23)
 
 ### Bug Fixes
