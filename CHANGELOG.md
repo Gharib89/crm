@@ -9,6 +9,43 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.129.9 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Convert an object-literal method only when nothing else can replace its object
+  ([#1452](https://github.com/Gharib89/crm/pull/1452),
+  [`7f92a89`](https://github.com/Gharib89/crm/commit/7f92a89fb0f1f98833792a9bbb5762b2e9a6f7cf))
+
+- **inventory**: Convert patches forms that hold InternalHandlers and reads object-literal handlers
+  ([#1452](https://github.com/Gharib89/crm/pull/1452),
+  [`7f92a89`](https://github.com/Gharib89/crm/commit/7f92a89fb0f1f98833792a9bbb5762b2e9a6f7cf))
+
+- **inventory**: Keep a literal in manual review when an attached function or an alias can reach it
+  ([#1452](https://github.com/Gharib89/crm/pull/1452),
+  [`7f92a89`](https://github.com/Gharib89/crm/commit/7f92a89fb0f1f98833792a9bbb5762b2e9a6f7cf))
+
+- **inventory**: Keep a literal whose methods reach it through a computed or passed this in manual
+  review ([#1452](https://github.com/Gharib89/crm/pull/1452),
+  [`7f92a89`](https://github.com/Gharib89/crm/commit/7f92a89fb0f1f98833792a9bbb5762b2e9a6f7cf))
+
+- **inventory**: Keep a literal whose owner is a local or a parameter in manual review
+  ([#1452](https://github.com/Gharib89/crm/pull/1452),
+  [`7f92a89`](https://github.com/Gharib89/crm/commit/7f92a89fb0f1f98833792a9bbb5762b2e9a6f7cf))
+
+### Chores
+
+- **harness**: Bring the check scripts up to setup-harness 0.20.1
+  ([#1450](https://github.com/Gharib89/crm/pull/1450),
+  [`382b624`](https://github.com/Gharib89/crm/commit/382b6245c0c2ea7cae100f957c29b2d40e49febf))
+
+- **harness**: Cloud proof at 9ae49a5b ([#1450](https://github.com/Gharib89/crm/pull/1450),
+  [`382b624`](https://github.com/Gharib89/crm/commit/382b6245c0c2ea7cae100f957c29b2d40e49febf))
+
+- **skills**: Refresh derived skills ([#1430](https://github.com/Gharib89/crm/pull/1430),
+  [`da540b5`](https://github.com/Gharib89/crm/commit/da540b5d6f1ab51d888e61c1dba623a1fa7e5958))
+
+
 ## v1.129.8 (2026-12-23)
 
 ### Bug Fixes
