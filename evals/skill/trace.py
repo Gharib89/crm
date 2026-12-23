@@ -13,6 +13,9 @@ else does, so they are parsed once here and stored on the run record:
   the "did it reach the goal efficiently?" question (fewest/most-appropriate commands).
 - ``parse_metrics`` — the turn/cost/duration totals from the terminal ``result`` event.
 
+``parse_model`` and ``parse_turn_capped`` read what a run must be told apart by: the model
+that really answered (an alias like ``sonnet`` moves), and whether the turn cap ended it.
+
 Kept a pure, offline-testable seam (no agent, no org), mirroring ``analyze``/``taskspec``.
 """
 
@@ -35,14 +38,23 @@ and in what order.
 _METRIC_KEYS = ("num_turns", "total_cost_usd", "duration_ms")
 """Run metrics lifted verbatim from the terminal ``result`` event, when present."""
 
+UNKNOWN = "unknown"
+"""An identity value (model, effort) nothing recorded. It never equals another run's value,
+another ``UNKNOWN`` included (see :func:`evals.skill.results.series_key`)."""
+
+MIXED = "mixed"
+"""An identity value that changed part way: two models in one trial, or across a run."""
+
 
 def iter_events(raw_trace: str) -> Iterator[dict[str, Any]]:
     """Yield each JSON object in a JSONL trace; skip blank or unparseable lines.
 
     The trace is captured stdout — a crashed/partial run can leave a truncated final
-    line — so a malformed line is skipped rather than aborting the parse.
+    line — so a malformed line is skipped rather than aborting the parse. Split on ``\\n``
+    only: ``str.splitlines`` also breaks on U+2028/U+0085, which JSON leaves unescaped
+    inside strings, and would cut such an event in two.
     """
-    for line in raw_trace.splitlines():
+    for line in raw_trace.split("\n"):
         line = line.strip()
         if not line:
             continue
@@ -106,19 +118,53 @@ def parse_invoked(raw_trace: str, skill: str = "crm") -> bool:
     return False
 
 
+def parse_model(raw_trace: str) -> str:
+    """The model that ran the main agent, :data:`MIXED` when it changed, else :data:`UNKNOWN`.
+
+    Read from the ``assistant`` events, never the ``result`` event's ``modelUsage``: that
+    also lists Claude Code's own background Haiku call, which would mark every trial mixed.
+    A subagent's events (non-null ``parent_tool_use_id``) and a placeholder such as
+    ``<synthetic>`` (a message Claude Code wrote itself) are not the main agent's model.
+    """
+    models: set[str] = set()
+    for event in iter_events(raw_trace):
+        if event.get("type") != "assistant" or event.get("parent_tool_use_id"):
+            continue
+        model = (event.get("message") or {}).get("model")
+        if isinstance(model, str) and model and not model.startswith("<"):
+            models.add(model)
+    if len(models) > 1:
+        return MIXED
+    return models.pop() if models else UNKNOWN
+
+
+def _is_turn_cap(result_event: dict[str, Any]) -> bool:
+    """A ``--max-turns`` hit. Claude Code sets ``is_error`` on it too, but the agent worked."""
+    return result_event.get("subtype") == "error_max_turns"
+
+
+def parse_turn_capped(raw_trace: str) -> bool:
+    """True when the terminal ``result`` event says the turn cap ended the run."""
+    capped = False
+    for event in iter_events(raw_trace):
+        if event.get("type") == "result":
+            capped = _is_turn_cap(event)
+    return capped
+
+
 def parse_api_error(raw_trace: str) -> bool:
     """True when the terminal ``result`` event is an agent-level API failure.
 
     ``is_error`` on the result event means the *driver* died (e.g. a 529 Overloaded from
     the model API) — the agent never got to work on the task, so scoring the trial as a
-    task fail would poison the run (issue #943). A cap-kill leaves **no** result event
-    (the process is killed), so this stays False for caps — a cap is a real, scored
-    outcome, never retried.
+    task fail would poison the run (issue #943). A cap is a real, scored outcome, never
+    retried, so this stays False for both: a wall-clock kill leaves **no** result event, and
+    a turn-cap hit is told apart by its subtype although it carries ``is_error`` (#1425).
     """
     error = False
     for event in iter_events(raw_trace):
         if event.get("type") == "result":
-            error = bool(event.get("is_error"))
+            error = bool(event.get("is_error")) and not _is_turn_cap(event)
     return error
 
 

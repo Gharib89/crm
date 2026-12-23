@@ -339,6 +339,7 @@ def _resume_args(**overrides):
     base = dict(
         preset="full",
         model="sonnet",
+        effort="high",
         k=3,
         tasks=None,
         sample=None,
@@ -363,6 +364,7 @@ def test_resume_command_reconstructs_the_originating_flags():
     assert "--resume 20260804T101010Z-abcd" in cmd
     assert "--preset full" in cmd
     assert "--model sonnet" in cmd
+    assert "--effort high" in cmd
     assert "--k 3" in cmd
     assert "D365_E2E=1" in cmd
     assert "--sample" not in cmd

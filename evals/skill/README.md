@@ -99,13 +99,13 @@ collected: run it on demand.
   override.
 - `regression.py` — **advisory regression detection** (#892, ADR 0028 §Regression):
   `find_baseline` scans `run.json`s for the newest reportable run of the same series
-  (model × target × k), and `detect_regression` flags a >5 pp with-skill macro-pass-rate
+  (actual model × effort × target × k, see "Run identity" below), and `detect_regression` flags a >5 pp with-skill macro-pass-rate
   drop or any task flipping `k/k → 0/k`. Advisory only — it never gates a run.
 - `judge.py` — the **advisory blind L2 judge** (#894, ADR 0028): scores dimensions the
   deterministic L1 can't reach (`clarification_quality`, `elegance`) from `(task_prompt,
   transcript)` — **blind to the leg**, which is never passed — and stamps each verdict with
-  a pinned `RUBRIC_VERSION` and the resolved judge model. `make_judge` is the seam
-  (offline-tested with a fake invoker; the live default is a `claude -p --model opus`
+  a pinned `RUBRIC_VERSION`, the judge's requested and actual model, and its effort. `make_judge` is the seam
+  (offline-tested with a fake invoker; the live default is a `claude -p --model opus --effort medium`
   subprocess resolved from `$CRM_EVAL_JUDGE_CMD` / `--judge-cmd`). It is **advisory only** —
   a malformed verdict is recorded as an error rather than failing the trial, and the verdict
   lands on `TrialRecord.judge`, a field the aggregation/Hake/regression code never reads.
@@ -130,7 +130,7 @@ collected: run it on demand.
   per-run `report.md` (metadata, per-task table with per-trial verdicts, macro pass rates +
   Hake gain, invocation-vs-success split, same-series baseline comparison, flipped-task
   list); `build_matrix` renders the derived `matrix.md` (latest reportable run per series
-  model × target × k, carrying lift-over-own-baseline as the cross-harness-comparable
+  actual model × effort × target × k, carrying lift-over-own-baseline as the cross-harness-comparable
   metric) purely from the committed `run.json` records (`collect_reportable`). `ARTIFACT_NAMES`
   / `artifact_paths` are the commit allow-list — the only paths a reportable run force-adds,
   so transcripts and `run.log` stay untracked because they are never named.
@@ -213,10 +213,11 @@ python -m evals.skill run --target cloud --repeat 3
 - **`--target cloud|onprem|both`** picks the standing profile(s) and the underlying runner;
   `both` is the default and runs `both_runner`'s default profile list (`agent-cloud` only,
   #1012).
-- The agent command defaults to **`claude -p --dangerously-skip-permissions --model sonnet`**
+- The agent command defaults to **`claude -p --dangerously-skip-permissions --model sonnet --effort medium`**
   — the permission-gate footgun is gone, and `sonnet` is the baseline (the harness measures
-  the skill, not the model). `--model <m>` swaps the model; `--agent-cmd <cmd>` overrides the
-  whole command (and `--model` is then rejected, not silently appended).
+  the skill, not the model). `--model <m>` swaps the model and `--effort <level>` the effort;
+  `--agent-cmd <cmd>` overrides the whole command (`--model` and `--effort` are then
+  rejected, not silently appended).
 - The cloud **allow-host is derived** from the resolved `agent-cloud` profile, so no
   `D365_E2E_ALLOW_HOST` paste is needed for the standing cloud target (an already-set value
   is respected).
@@ -395,7 +396,7 @@ the pass/fail gate.
 ### Capture — every `run` persists a durable record
 
 The front door's default agent command is now
-`claude -p --dangerously-skip-permissions --output-format stream-json --verbose --model <model>`,
+`claude -p --dangerously-skip-permissions --output-format stream-json --verbose --model <model> --effort <level>`,
 so the captured trace is the full JSONL event stream (every `tool_use` + a final `result`
 event with `num_turns` / `total_cost_usd` / `duration_ms`). **Every** `python -m evals.skill
 run` writes a durable run dir:
@@ -403,7 +404,8 @@ run` writes a durable run dir:
 ```
 evals/skill/runs/<UTC-ts>/<task-id>.<target>.json   # {prompt, raw_trace, commands[],
                                                     #  metrics, correctness_verdict,
-                                                    #  skill, skill_sha, target, efficacy_review?}
+                                                    #  skill, skill_sha, target, model, actual_model,
+                                                    #  effort, efficacy_review?}
 ```
 
 The filename is keyed by task **and** target, so a `--target both` run persisting both legs
@@ -425,7 +427,7 @@ python -m evals.skill review --run evals/skill/runs/<ts> --failed-only --task <i
 `review` reads the saved records and, per task, routes
 `{prompt, crm command sequence, metrics, correctness verdict, the live skill text}` to a
 reviewer command (`$CRM_EVAL_REVIEW_CMD` / `--review-cmd`, defaulting to
-`claude -p --model opus` — a judgment task) for a **structured** verdict: three graded axes
+`claude -p --model opus --effort medium` — a judgment task) for a **structured** verdict: three graded axes
 (*goal reached* / *command economy* / *skill adherence*, each `good|weak|bad`), a
 **skill-lift** call (`helped|neutral|hindered`), and a **skill-fix** suggestion (the
 concrete skill edit that would have helped, or `none`). It writes each verdict back into the
@@ -488,13 +490,14 @@ What it adds over the single-condition runner:
   a paired preset, bare (skill absent), forwarding *identical* env/flags to both; the
   treatment differs by exactly the skill install. Skill-only presets skip the bare leg.
 - **Advisory regression** (`regression.py`, #892) — after the run, its with-skill numbers
-  are compared to the newest reportable baseline of the same series (model × target × k);
+  are compared to the newest reportable baseline of the same series (actual model × effort ×
+  target × k);
   a >5 pp macro-pass-rate drop or any `k/k → 0/k` task flip is printed as a flag. It is
   **advisory only** — it never changes the exit code.
 - **Advisory blind L2 judge** (`judge.py`, #894) — opt-in with `--judge` (`--judge-cmd` /
-  `$CRM_EVAL_JUDGE_CMD` overrides the default `claude -p --model opus`). Per trial it scores
+  `$CRM_EVAL_JUDGE_CMD` overrides the default `claude -p --model opus --effort medium`). Per trial it scores
   `clarification_quality` and `elegance` from the transcript **blind to the leg**, recording
-  the verdict (with `RUBRIC_VERSION` + judge model) on `TrialRecord.judge`. Off by default
+  the verdict (with `RUBRIC_VERSION`, judge model and effort) on `TrialRecord.judge`. Off by default
   (extra model calls); like regression it **never gates and never enters lift stats** — the
   aggregation/Hake/regression code never reads the field, so a full run's numbers are
   identical with or without it.
@@ -516,7 +519,25 @@ What it adds over the single-condition runner:
   run without the block — a deliberate local-wiring escape hatch that is **unsafe and never
   reportable**.
 - **Turn + wall-clock caps** — `--max-turns 50` and a 10-minute per-trial wall clock; a
-  cap-hit is a distinct outcome scored as a fail.
+  cap-hit is a distinct outcome scored as a fail, with a reason that names the cap. It is
+  never retried and never aborts the run: `claude -p` flags a turn-cap hit `is_error`, but its
+  `error_max_turns` subtype tells it apart from an API failure. `report.md` counts the capped
+  trials per leg, by turn cap and by wall-clock cap.
+- **Run identity** (#1425): an alias such as `sonnet` moves to a new model on release, so a
+  run is matched by what answered, not by what was asked for. Every trial, judge verdict and
+  review records `model` (requested), `actual_model` and `effort`.
+    - `actual_model` comes from the main agent's `assistant` events. It is `mixed` when they
+      name two models and `unknown` when they name none. The `result` event's `modelUsage` is
+      not used, because it also lists Claude Code's background Haiku call. The judge and
+      reviewer defaults print `stream-json` for the same reason; a custom command that prints
+      plain text still works, with `actual_model` unknown.
+    - `effort` is the requested level, `medium` by default (`--effort` overrides it), because
+      the stream reports no effective one. `CLAUDE_CODE_EFFORT_LEVEL` outranks the flag, so it
+      is removed from the environment of all three commands.
+    - The series is actual model × effort × target × k. A run whose trials do not all share
+      one known model and effort belongs to no series: it is not reportable and never a
+      baseline. Runs from before #1425 load as `unknown` and keep their own matrix rows.
+    - The judge's and reviewer's identity is recorded only, since both are advisory.
 - **Session wheel** — a **built** crm wheel installed non-editable into a per-run venv (not
   a repo/editable install), so the eval exercises crm *as shipped*.
 - **Metrics + results dir** — pass-rate delta and **Hake normalized gain**
@@ -530,8 +551,10 @@ What it adds over the single-condition runner:
   (`run.json` with `in_progress: true` and `reportable` hard-`False`), and each task's
   trial block is appended to `trials.jsonl` as soon as all its legs finish. An interrupted
   run (token expiry, crash, Ctrl-C) therefore keeps every completed task;
-  `--resume <run-id>` validates the stamped meta (`model`/`target`/`k`/`preset`/`paired`/
-  `subset` must match, so two configurations can never mix in one run dir), prunes any
+  `--resume <run-id>` validates the stamped meta (`model`/`effort`/`target`/`k`/`preset`/
+  `paired`/`subset` must match, so two configurations can never mix in one run dir). It also
+  runs one probe agent and refuses, leaving the completed rows untouched, when the actual
+  model or effort differs from the completed trials or either side is unknown. It then prunes any
   half-finished trial block, and reruns only the incomplete tasks. Resume granularity is
   the **task**: a block is complete only with k skill (+ k bare when paired) trials —
   failed trials count (no silent best-of-N), asymmetric blocks rerun whole.

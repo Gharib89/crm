@@ -46,6 +46,8 @@ import subprocess
 import sys
 from typing import Any
 
+from evals.skill.llm_cmd import DEFAULT_EFFORT
+
 AAD_LOGIN_HOST = "login.microsoftonline.com"
 """The AAD endpoint the cloud target's OAuth client-credentials flow must reach (openid
 discovery + token). On-prem/NTLM authenticates against the org host itself and needs
@@ -114,8 +116,66 @@ def parse_enforcement(out: str) -> tuple[bool, bool]:
     return code != "000", web == "SEALED"
 
 
+def probe_argv(prompt: str, *, model: str, effort: str) -> list[str]:
+    """The probe agent's argv: the run's own model and effort, as a stream that names the model."""
+    return [
+        "claude",
+        "-p",
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--allowedTools",
+        "Bash",
+        "--model",
+        model,
+        "--effort",
+        effort,
+        prompt,
+    ]
+
+
+def probe_agent(
+    prompt: str = "Reply with only: OK",
+    *,
+    model: str,
+    effort: str,
+    settings: dict[str, Any] | None = None,
+    timeout: int = 180,
+) -> str:  # pragma: no cover
+    """Run one ``claude -p`` in the harness's own isolation; return its transcript.
+
+    A stalled agent times out and returns a transcript with no events, so a caller reading a
+    verdict or a model out of it fails closed.
+    """
+    from evals.skill import isolation
+
+    iso = isolation.provision_isolation(install_skill=False)
+    try:
+        if settings is not None:
+            cfg = iso.home / ".claude"
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                probe_argv(prompt, model=model, effort=effort),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=iso.env,
+                cwd=str(iso.work),
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return f"claude -p timed out after {timeout}s (stalled)"
+        return proc.stdout + proc.stderr
+    finally:
+        iso.cleanup()
+
+
 def probe_enforcement(
-    host: str, *, model: str = "sonnet", timeout: int = 180
+    host: str, *, model: str = "sonnet", effort: str = DEFAULT_EFFORT, timeout: int = 180
 ) -> tuple[bool, bool, str]:  # pragma: no cover
     """Drive one sandboxed ``claude -p`` and report ``(org_reachable, web_blocked, transcript)``.
 
@@ -127,39 +187,14 @@ def probe_enforcement(
     needed — so the probe exercises the exact path the paired eval takes. A stalled agent
     times out and reports ``(False, False, …)`` so a hang fails closed.
     """
-    from evals.skill import isolation
-
-    iso = isolation.provision_isolation(install_skill=False)
-    try:
-        cfg = iso.home / ".claude"
-        cfg.mkdir(parents=True, exist_ok=True)
-        (cfg / "settings.json").write_text(json.dumps(sandbox_settings(host)), encoding="utf-8")
-        try:
-            proc = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--dangerously-skip-permissions",
-                    "--allowedTools",
-                    "Bash",
-                    "--model",
-                    model,
-                    _PROBE_PROMPT.format(host=host),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=iso.env,
-                cwd=str(iso.work),
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return False, False, f"claude -p timed out after {timeout}s (stalled)"
-        out = proc.stdout + proc.stderr
-        return (*parse_enforcement(out), out)
-    finally:
-        iso.cleanup()
+    out = probe_agent(
+        _PROBE_PROMPT.format(host=host),
+        model=model,
+        effort=effort,
+        settings=sandbox_settings(host),
+        timeout=timeout,
+    )
+    return (*parse_enforcement(out), out)
 
 
 def _selfcheck(host: str) -> int:  # pragma: no cover

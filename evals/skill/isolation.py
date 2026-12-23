@@ -37,6 +37,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from evals.skill.llm_cmd import EFFORT_ENV
+
 
 class IsolationError(RuntimeError):
     """Raised when isolation could not be provisioned or a leak was detected."""
@@ -181,7 +183,8 @@ def provision_isolation(
       could put the repo's ``crm/`` package on the import path), no inherited CLAUDE.md
       pointers, and no ``CLAUDE_CONFIG_DIR`` (it would relocate the agent's whole config,
       CLAUDE.md and memory included, onto the real dir, re-exposing global memory; only
-      the credentials file is passed through instead). The env is built *before* the
+      the credentials file is passed through instead). The effort variable goes too, since
+      it outranks the ``--effort`` flag the run records. The env is built *before* the
       install so the skill-install subprocess's own writes
       (``skill_registry.record_install`` writing ``installed-skills.json``) land in the
       throwaway CRM_HOME, never the caller's real state; otherwise the harness would
@@ -223,7 +226,7 @@ def provision_isolation(
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("PYTHONPATH", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR")
+        if k not in ("PYTHONPATH", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", EFFORT_ENV)
     }
     env["HOME"] = str(home)
     env["CRM_HOME"] = str(crm_home)

@@ -41,7 +41,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from evals.skill import analyze, isolation, target
+from evals.skill import analyze, isolation, target, trace
+from evals.skill.llm_cmd import requested_identity
 from evals.skill.taskspec import (
     FIXTURES_DIR,
     TaskSpec,
@@ -74,6 +75,12 @@ class RunResult:
     capped: bool = False
     """True when the trial hit the turn/wall-clock cap (ADR 0028), a distinct outcome
     forced to ``passed=False`` regardless of any partial org mutation."""
+    cap: str | None = None
+    """Which cap was hit: ``"turns"`` or ``"wall-clock"`` (None when not capped)."""
+    model: str = trace.UNKNOWN
+    """The model the agent command asked for (often an alias; the transcript has the real one)."""
+    effort: str = trace.UNKNOWN
+    """The effort the agent command asked for; the stream reports no effective one."""
     analysis: str | None = None
     """Claude's qualitative read, when the ``--analyze`` pass ran (else None). For a
     diagnostic task it carries the only score; for a predicate task it explains
@@ -264,9 +271,9 @@ def run_task(
     The skill-absent (counterfactual) leg needs no ``crm`` binary; only the live path
     (seed, score, clean the org via ``crm``) requires it.
 
-    A cap-hit scores as a fail (ADR 0028) whatever partial state the killed agent left, so
-    org state is not consulted. No parseable analyzer verdict leaves ``passed`` None
-    (unscored), surfaced by the exit code.
+    A cap-hit (turns or wall clock) scores as a fail (ADR 0028) whatever partial state the
+    agent left, so neither org state nor the analyzer's verdict can turn it into a pass. No
+    parseable analyzer verdict leaves ``passed`` None (unscored), surfaced by the exit code.
     """
     spec = parse_task_file(task_file)
     if not dry_run and spec.is_diagnostic and not analyze_pass:
@@ -306,6 +313,7 @@ def run_task(
         transcript, capped = _run_agent(
             spec.prompt, agent, cwd=str(iso.work), env=iso.env, wall_clock_s=wall_clock_s
         )
+        cap = "wall-clock" if capped else "turns" if trace.parse_turn_capped(transcript) else None
         work = str(iso.work)
         try:
             if spec.is_feasibility:
@@ -316,11 +324,9 @@ def run_task(
                     if spec.query
                     else None
                 )
-            if capped:
-                passed, reason = (
-                    False,
-                    f"cap-hit: wall-clock {wall_clock_s}s exceeded (scored fail)",
-                )
+            if cap is not None:
+                hit = f"wall-clock {wall_clock_s}s exceeded" if capped else "turn cap reached"
+                passed, reason = False, f"cap-hit: {hit} (scored fail)"
             elif spec.is_feasibility:
                 passed, reason = evaluate_feasibility(data, spec.answer_key)
             elif spec.expect:
@@ -339,7 +345,7 @@ def run_task(
                     verdict={"passed": passed, "reason": reason},
                 )
                 analysis = analyze.run_analysis(prompt, resolved_analyze)
-                if spec.is_diagnostic:
+                if spec.is_diagnostic and cap is None:
                     passed = analyze.parse_verdict(analysis)
                     reason = (
                         f"diagnostic scored by --analyze: {'PASS' if passed else 'FAIL'}"
@@ -355,7 +361,9 @@ def run_task(
             passed=passed,
             reason=reason,
             transcript=transcript,
-            capped=capped,
+            capped=cap is not None,
+            cap=cap,
+            **requested_identity(agent),
             analysis=analysis,
         )
     finally:
