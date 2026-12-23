@@ -89,6 +89,7 @@ from crm.core.inventory_html import (
     inline_errors,
     loaded_names,
     loads_client_context,
+    may_load,
     page_names,
     plan_inline,
     plan_page_adapter,
@@ -1276,13 +1277,13 @@ def convert(
             edges = graph()
             no_parent = edges if isinstance(edges, str) else _not_on_a_form(key, edges, records)
         lost: dict[bytes, str] = {}
-        for library in sorted(loaded_names(text, name) & scripts().keys()):
+        for library in sorted(may_load(text, name, scripts().keys())):
             names = library_sets(library)
             if isinstance(names, str):
-                problem = f"the page loads {library}, which is not proven: {names}"
+                problem = f"the page may load {library}, which is not proven: {names}"
                 lost = dict.fromkeys(SCOPE_NAMES, problem) | lost
             else:
-                why = "which the page loads, so it may not be the platform's"
+                why = "which the page may load, so it may not be the platform's"
                 lost = {n: f"{n.decode()} may be set by {library}, {why}" for n in names} | lost
         return Page(
             page_names(text, "javascript"),

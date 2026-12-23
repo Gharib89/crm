@@ -76,6 +76,15 @@ FORM_PAGES = {
     "half": _html(f"var v = parent.{CTX}.getVersion();\nvar w = {CTX}.getVersion();\n"),
     "attribute": _html(body=f'<body><a onclick="go(parent.{CTX}.getVersion())">x</a></body>'),
 }
+FRAME = "WebResources/new_/scripts/frame.js"
+FORM_PAGES |= {
+    f"address-{n}": _html(f"var v = parent.{CTX}.getVersion();\n", head=head)
+    for n, head in {
+        "org": f'<script src="/Contoso/{FRAME}"></script>',
+        "host": f'<script src="https://internalcrm.contoso.local/Contoso/{FRAME}?v=1"></script>',
+        "base": '<base href="/Contoso/WebResources/new_/"><script src="scripts/frame.js"></script>',
+    }.items()
+}
 LIBRARIES = {
     "frame": "var parent = {};\n",
     "alias": "(function () { window.Xrm = window.parent.Xrm; })();\n",
@@ -272,6 +281,12 @@ def test_a_page_that_replaces_the_parent_or_its_xrm_is_not_rewritten(run, page):
 def test_a_library_that_sets_the_name_for_the_page_stops_the_rewrite(run, page, said):
     ((_, reason),) = _reviews(run, page)
     assert said in reason
+
+
+@pytest.mark.parametrize("address", ["org", "host", "base"])
+def test_a_library_is_found_by_file_name_when_its_address_does_not_resolve(run, address):
+    ((_, reason),) = _reviews(run, f"address-{address}")
+    assert "may be set by new_/scripts/frame.js" in reason
 
 
 def test_a_library_that_replaces_get_global_context_stops_the_rename(run):

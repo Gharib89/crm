@@ -1532,7 +1532,9 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
   page (a top-level declaration, an assignment with no `var` around it, or `window.Xrm = ...`
   anywhere) sends the page's calls on that name to manual review. One the inventory holds no
   content for, or whose file is missing or changed since extraction, does so for all three names.
-  A script from outside the inventory is not checked.
+  A script address that matches no web resource by its path (one with the organization's name or
+  host in it, or a page with a `<base>`) is matched by file name. A script from outside the
+  inventory is not checked.
 - Form access (`parent.Xrm.Page.getAttribute(...)`) is a manual-review entry at its own line, and so
   is a call in an event attribute such as `onclick`. The page's other calls are still patched.
 

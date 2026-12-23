@@ -220,6 +220,23 @@ def loaded_names(text: bytes, page: str) -> frozenset[str]:
     return frozenset(name.lower() for name in found if name is not None)
 
 
+def may_load(text: bytes, page: str, known: Collection[str]) -> frozenset[str]:
+    """The web resources of *known* (lowercase names) the script tags of *page* may load.
+
+    An address that resolves to none of them (one with the organization's name or host in it, or
+    a page with a ``<base>``) stands for every one of the same file name, so it is never read as
+    a script that sets nothing.
+    """
+    names: set[str] = set()
+    for tag in script_tags(text) or ():
+        if tag.src is None:
+            continue
+        exact = (resolve_src(page, tag.src) or "").lower()
+        file = unquote(re.split(r"[?#]", tag.src)[0]).rpartition("/")[2].lower()
+        names |= {exact} if exact in known else {k for k in known if posixpath.basename(k) == file}
+    return frozenset(names)
+
+
 def loads_client_context(text: bytes) -> bool:
     """True when a script tag of the page loads ``ClientGlobalContext.js.aspx``."""
     return any(
