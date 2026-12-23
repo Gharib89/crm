@@ -9,6 +9,59 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.133.0 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Convert checks the artifacts its page placement proof reads
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert finds a page's library when its address has the org in it
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert names the library behind each unproven page global
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert proves a page's Xrm and parent against the scripts it loads
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert reads a solution extract's ribbon diffs as opener evidence
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert reads undeclared and subscript globals of a page's libraries
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert takes no page placement proof from an incomplete extract
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Convert wants every ribbon diff of a solution extract before it proves a page
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+### Documentation
+
+- **inventory**: List both extract scopes that hide a page's opener in the skill
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+- **inventory**: Name the extract scope that shows a page's managed openers
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+### Features
+
+- **inventory**: Convert rewrites context calls in HTML pages and through parent.Xrm
+  ([#1460](https://github.com/Gharib89/crm/pull/1460),
+  [`796fec7`](https://github.com/Gharib89/crm/commit/796fec771f1f6d0bb4bdfdd51514a852027c02b4))
+
+
 ## v1.132.0 (2026-12-23)
 
 ### Bug Fixes
