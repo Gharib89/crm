@@ -75,12 +75,28 @@ def _script(text: str) -> tuple[str, bool]:
     return "".join(out), error_count(root) == 0
 
 
+def _attribute(value: str) -> tuple[str, bool]:
+    """Read the script in an attribute value with its entities decoded.
+
+    The output is as long as *value*: a decoded character is padded after the parse, so that an
+    operator written as two entities stays whole for it, and a decoded newline reads as a space.
+    """
+    code, whole = _script(_ENTITY.sub(lambda e: unescape(e[0]), value))
+    out: list[str] = []
+    at = read = 0
+    for entity in _ENTITY.finditer(value):
+        start = read + entity.start() - at
+        end = start + len(unescape(entity[0]))
+        out += (code[read:start], code[start:end].replace("\n", " ").ljust(len(entity[0])))
+        at, read = entity.end(), end
+    out.append(code[read:])
+    return "".join(out), whole
+
+
 def _page(text: str) -> tuple[str, bool]:
     """Keep the inline scripts, the event handler attributes and the ``javascript:`` addresses.
 
-    Of a repeated attribute a browser keeps the first. An entity in an attribute value becomes
-    its character, padded so that no column moves; one for a newline ends a line comment, then
-    reads as a space so that no line moves.
+    Of a repeated attribute a browser keeps the first.
     """
     live: list[tuple[int, int, bool]] = []
     for m in _HTML.finditer(text):
@@ -102,14 +118,7 @@ def _page(text: str) -> tuple[str, bool]:
     out: list[str] = []
     at, parsed = 0, True
     for start, end, attribute in live:
-        source = text[start:end]
-        if attribute:
-            source = _ENTITY.sub(lambda e: unescape(e[0]).ljust(len(e[0])), source)
-        code, whole = _script(source)
-        if attribute:
-            code = "".join(
-                " " if c == "\n" != raw else c for c, raw in zip(code, text[start:end], strict=True)
-            )
+        code, whole = (_attribute if attribute else _script)(text[start:end])
         out += (_blank(text[at:start]), code)
         at, parsed = end, parsed and whole
     out.append(_blank(text[at:]))

@@ -191,6 +191,14 @@ def test_an_entity_for_a_newline_moves_no_later_line(tmp_path):
     assert found == {PROCESSOR: ("blocker", None, [[1, page.index("XSLT") + 1]])}
 
 
+def test_an_operator_written_as_entities_parses(tmp_path):
+    """A handler that reads as broken would turn the comment into an `unknown`."""
+    handler = "if (a &amp;&amp; b &gt;&#61; c) go() /* XSLTProcessor */; d.transformNode(s)"
+    page = f'<a onclick="{handler}">x</a>'
+    column = page.index("transformNode")
+    assert _assess(tmp_path, page, HTML) == {TRANSFORM_NODE: ("blocker", None, [[1, column]])}
+
+
 @pytest.mark.parametrize("subset", ['<!ENTITY a "<b>]x</b>">', "<?a don't?>", "<!-- don't -->"])
 def test_an_instruction_after_a_doctype_that_holds_markup_is_flagged(tmp_path, subset):
     doctype = f"<!DOCTYPE r [{subset}]>"
