@@ -63,9 +63,11 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
         return value
 
     def locate(rel: str) -> Path:
+        if "\0" in rel:
+            raise malformed(f"{rel!r} names no file in the ledger's folder: it holds a NUL")
         try:
             path = (root / rel).resolve()
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             raise malformed(f"{rel!r} names no file in the ledger's folder: {exc}") from exc
         if not path.is_relative_to(root):
             raise malformed(f"{rel!r} is outside the ledger's folder")
