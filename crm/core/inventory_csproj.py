@@ -127,12 +127,21 @@ def _read(text: str) -> Element | str:
     return root
 
 
+def _names_sdk(root: Element) -> bool:
+    """Whether the project names an SDK as an attribute, an element or on an import."""
+    return (
+        root.get("Sdk") is not None
+        or root.find("Sdk") is not None
+        or any(i.get("Sdk") is not None for i in root.iter("Import"))
+    )
+
+
 def _is_sdk_style(root: Element) -> bool:
-    """Whether an SDK builds the project. An ``Sdk`` element beside an import of the old C# targets
-    only adds to an old-style project.
+    """Whether an SDK builds the project. An SDK named by an element or an import, beside an import
+    of the old C# targets, only adds to an old-style project.
     """
     return root.get("Sdk") is not None or (
-        root.find("Sdk") is not None
+        _names_sdk(root)
         and not any(_SDK_IMPORT.search(i.get("Project", "")) for i in root.iter("Import"))
     )
 
@@ -253,7 +262,7 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | str:
 
     Items under every condition count, and an ``Exclude`` is not applied. A task that outputs into
     ``Compile`` adds the item list ``@(Compile)``, whose files only a build knows. A project
-    that names an SDK, as an attribute or an element, can compile every C# file below it.
+    that names an SDK can compile every C# file below it.
     """
     root = _read(text)
     if isinstance(root, str):
@@ -267,7 +276,7 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | str:
     )
     if any(el.get("ItemName", "").strip().lower() == "compile" for el in root.iter("Output")):
         items += ("@(Compile)",)
-    if root.get("Sdk") is not None or root.find("Sdk") is not None:
+    if _names_sdk(root):
         items += ("**/*.cs",)
     return items, tuple(el.get("Project", "") for el in root.iter("Import"))
 

@@ -287,15 +287,18 @@ def test_a_conditional_or_repeated_framework_declaration_is_a_whole_file_review(
 
 
 @pytest.mark.parametrize(
+    "sdk", ['<Sdk Name="Contoso.Sdk" />', '<Import Project="Sdk.props" Sdk="Contoso.Sdk" />']
+)
+@pytest.mark.parametrize(
     ("targets", "old_style"),
     [("", False), ('<Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />', True)],
 )
-def test_an_sdk_element_marks_an_sdk_style_project_unless_the_old_targets_are_imported(
-    targets: str, old_style: bool
+def test_a_named_sdk_marks_an_sdk_style_project_unless_the_old_targets_are_imported(
+    targets: str, old_style: bool, sdk: str
 ) -> None:
     """An old-style project can add an SDK beside its own build targets."""
     text = (
-        '<Project><Sdk Name="Contoso.Sdk" /><PropertyGroup><TargetFrameworkVersion>v4.0'
+        f"<Project>{sdk}<PropertyGroup><TargetFrameworkVersion>v4.0"
         f"</TargetFrameworkVersion></PropertyGroup>{targets}</Project>"
     )
     assert (plan_csproj(text).patched is not None) is old_style
