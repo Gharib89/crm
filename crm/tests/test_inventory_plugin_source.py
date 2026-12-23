@@ -504,3 +504,76 @@ def test_a_pointer_cast_of_a_generic_type_does_not_raise() -> None:
     """The grammars disagree on this one: 0.23.0 and 0.25.0 misread it, 0.24.0 does not."""
     source = "using static System.IO.File;\nclass P { void M() { *(Foo<T>*)(d) = s; } }\n"
     assert type_uses(source.encode(), LISTED) in (None, {})
+
+
+@pytest.mark.parametrize(
+    ("body", "sites"),
+    [
+        (
+            "#if A\nif (x) {\n#else\nX();\n#endif\nFile.Delete(p);\n#if A\n}\n#else\nY();\n#endif",
+            [(8, 1)],
+        ),
+        (
+            "#if A\nif (x) {\n#elif B\nif (y) {\n#else\n{\n#endif\nFile.Delete(p);\n"
+            "#if A\n}\n#else\n}\n#endif",
+            [(10, 1)],
+        ),
+    ],
+    ids=["same-width", "shorter-second"],
+)
+def test_conditionals_that_split_a_block_stay_paired(
+    body: str, sites: list[tuple[int, int]]
+) -> None:
+    assert _uses(body, "using System.IO;") == {"System.IO.File": sites}
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ['var a = "/*";', "X(); // /*", """var q = '"'; var a = "/*";"""],
+    ids=["string", "line-comment", "char"],
+)
+def test_a_comment_opener_inside_text_hides_no_directive(opener: str) -> None:
+    body = f'{opener}\n#if A\nX();\n#else\nFile.Delete(p);\n#endif\nvar b = "*/";'
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(7, 1)]}
+
+
+@pytest.mark.parametrize("indent", ["\f", "\v", "\t "], ids=["form-feed", "vertical-tab", "tab"])
+def test_a_directive_may_follow_any_ascii_blank(indent: str) -> None:
+    body = f"{indent}#if A\nX();\n{indent}#else\nFile.Delete(p);\n{indent}#endif"
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(6, 1)]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\u00a0#if A\nX();\n\u00a0#else\nFile.Delete(p);\n\u00a0#endif",
+        "#if A\rX();\r#else\rFile.Delete(p);\r#endif\r",
+        'var a = $"{Get("/*")}";\n#if A\nX();\n#else\nFile.Delete(p);\n#endif\nvar b = "*/";',
+    ],
+    ids=["no-break-space", "bare-cr", "nested-quote"],
+)
+def test_a_conditional_the_scan_cannot_split_is_never_read_as_clean(body: str) -> None:
+    source = f"using System.IO;\nclass P {{ void M() {{\n{body}\n}} }}\n"
+    assert type_uses(source.encode(), LISTED) != {}
+
+
+def test_a_pattern_in_a_when_clause_hides_the_type_only_in_its_section() -> None:
+    body = (
+        "switch (o) { case int n when q is var (File, x): File.ToString(); break;\n"
+        "default: File.Delete(p); break; }"
+    )
+    assert _uses(body, "using System.IO;") == {"System.IO.File": [(4, 10)]}
+
+
+def test_a_local_in_a_switch_section_hides_the_type_in_the_other_sections() -> None:
+    body = "switch (o) { case 1: var (File, x) = t; break; case 2: File.ToString(); break; }"
+    assert _uses(body, "using System.IO;") == {}
+
+
+def test_the_arguments_of_a_method_named_var_are_read() -> None:
+    assert _uses("x.var(File.Open(p));", "using System.IO;") == {"System.IO.File": [(3, 7)]}
+
+
+def test_the_type_of_a_positional_pattern_is_not_a_call() -> None:
+    body = "switch (o) { case Pt(var (a, b), 1): break; }"
+    assert _uses(body, "using static System.IO.File;") == {}

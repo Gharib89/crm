@@ -101,7 +101,7 @@ _VALUE_PARENTS = frozenset(
 
 _DIRECTIVE_OR_TEXT = re.compile(
     rb"""
-      ^(?:\xef\xbb\xbf)?[ \t]*\#[ \t]*(?P<directive>\w+)[^\r\n]*
+      ^(?:\xef\xbb\xbf)?[^\S\r\n]*\#[^\S\r\n]*(?P<directive>\w+)[^\r\n]*
     | //[^\r\n]*
     | /\*.*?\*/
     | @\$?"(?:[^"]|"")*"
@@ -111,6 +111,7 @@ _DIRECTIVE_OR_TEXT = re.compile(
     """,
     re.VERBOSE | re.MULTILINE | re.DOTALL,
 )
+_CONDITIONALS = frozenset(("preproc_if", "preproc_elif", "preproc_else"))
 _ERROR_ONLY = re.compile(rb"\s*#[ \t]*error\b[^\r\n]*\s*")
 
 
@@ -417,6 +418,8 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
     File. Returns None when the file, or any one branch of its conditionals, has syntax errors,
     since a tree recovered from them proves nothing. An empty identifier is one: 0.25 reads
     ``*(Foo<T>*)(d)`` as a product with a name missing, and `error_count` does not see it.
+    So is a conditional still in a tree: `_variants` missed it, and 0.25 parses only its first
+    branch.
     """
     variants = _variants(source)
     if variants is None:
@@ -440,7 +443,7 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
     stack = roots[::-1]
     while stack:
         node = stack.pop()
-        if node.type == "identifier" and not node.text:
+        if node.type in _CONDITIONALS or (node.type == "identifier" and not node.text):
             return None
         function = node.child_by_field_name("function")
         if (
@@ -479,6 +482,7 @@ def type_uses(source: bytes, listed: Collection[str]) -> dict[str, list[tuple[in
             if (
                 function is not None
                 and function.type == "identifier"
+                and not (node.parent is not None and node.parent.type == "constant_pattern")
                 and imports.unshadowed((function.text or b"").decode(), function)
             ):
                 for owner in static_types:
