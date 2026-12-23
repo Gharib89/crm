@@ -751,7 +751,8 @@ crm --json inventory packages ./inv-v9 --source-map ./source-map.json \
 `--findings FILE` (optional) reads the file `crm inventory assess --out` wrote. Each
 blocker, deprecated, optional and unknown finding whose component is in a package joins
 that package's `findings` list as a `compatibility` finding, keeping its `class`, `rule`
-id, `evidence` and `sources` (the Microsoft Learn pages of its rule). A shared library's
+id, `evidence` and `sources` (the pages its rule cites, at least one on
+Microsoft Learn). A shared library's
 finding appears once, in the package holding the library. `clear` findings are not
 merged. A `blocker` or `deprecated` finding on a process creates a package for the
 process's group when no package holds it: an isolated dialog or workflow becomes a package
@@ -926,7 +927,7 @@ applies (see [Convert code](#convert-code)). The rules file is
 [`crm/rules/compatibility-rules.json`](https://github.com/Gharib89/crm/blob/main/crm/rules/compatibility-rules.json),
 published with its format,
 [`compatibility-rules-v1.schema.json`](https://github.com/Gharib89/crm/blob/main/crm/schemas/compatibility-rules-v1.schema.json).
-The rules cover web resource scripts (HTML and JavaScript) and Silverlight web resources, plug-in assembly
+The rules cover web resource scripts (HTML and JavaScript), XML, XSL and Silverlight web resources, plug-in assembly
 registration, how forms and ribbon diffs call those scripts, classic dialogs (process records of category 1), what a classic workflow's stored XAML holds (process records of category 0) and the data provider of a Reporting Services report:
 
 | Rule | Class | Targets |
@@ -948,6 +949,10 @@ registration, how forms and ribbon diffs call those scripts, classic dialogs (pr
 | `web-resource-activex`: `new ActiveXObject(` in a script or HTML web resource; Internet Explorer only, and IE11 is blocked for Dynamics 365 | blocker | both |
 | `web-resource-attach-event`: `.attachEvent(` in a script or HTML web resource; Internet Explorer only | blocker | both |
 | `web-resource-show-modal-dialog`: `showModalDialog(` in a script or HTML web resource; Chromium browsers removed it | blocker | both |
+| `web-resource-xslt-processor`: `XSLTProcessor` in the live code of a script or HTML web resource; Edge 159 and Chrome 158 turned browser XSLT off (see [Browser XSLT](#browser-xslt-found-by-assess)) | blocker | both |
+| `web-resource-transform-node`: `.transformNode` or `.transformNodeToObject` in the live code of a script or HTML web resource; an MSXML method that Edge and Chrome do not have | blocker | both |
+| `web-resource-xml-stylesheet-xsl`: an XML web resource (type 4) whose `xml-stylesheet` instruction applies an XSL stylesheet | blocker | both |
+| `web-resource-xsl-stylesheet`: an XSL web resource (type 9), which declares the XSL namespace; it matters only where a browser applies it | deprecated | both |
 | `web-resource-dom-access`: a script web resource (type 3) that reads the page's DOM directly: `document.getElementById`, `getElementsBy*`, `querySelector*`, `document.all` or `document.forms`, `parent`, `top` or `opener` `.document`, or a jQuery id selector (`$('#…')`). Microsoft does not support direct DOM access, and a vendored library carrying the match is reviewed, not rewritten | deprecated | both |
 | `web-resource-parent-dom-access`: an HTML web resource (type 1) that reaches into the parent form's DOM (`parent`, `top` or `opener` `.document`); the page's own DOM is not flagged | deprecated | both |
 | `form-handler-no-execution-context`: an enabled form handler without `passExecutionContext` whose library carries a `web-resource-xrm-page` finding (kind `form`) | deprecated | both |
@@ -1028,6 +1033,38 @@ still exits **0**; an unreadable inventory, an unknown `schema_version`, a sourc
 from another inventory or an `--out` inside the inventory folder exits **1**. `--source-map`
 without `--repo`, or `--repo` without `--source-map`, is a usage error (exit **2**).
 
+### Browser XSLT found by assess
+
+Edge 159 and Chrome 158 turned browser XSLT off. The `XSLTEnabled` browser policy brings it back
+only until version 176 of each
+([Edge release notes](https://learn.microsoft.com/deployedge/microsoft-edge-relnote-stable-channel),
+[Chrome](https://developer.chrome.com/docs/web-platform/deprecating-xslt)). The same
+pages, one per pattern, were opened headless on Linux on 2026-12-23:
+
+| Page | Edge 159.0.4402.72 and Chrome 159.0.8154.112 | Chrome 157.0.8103.78 |
+|---|---|---|
+| a script that transforms with `XSLTProcessor` | `ReferenceError`: not defined | transformed |
+| a script that calls `transformNode` on an XML document | `TypeError`: not a function | the same error: Chrome never had it |
+| an XML file with an XSL `xml-stylesheet` instruction | shows the XML tree and a notice, not the page | transformed |
+
+The three rules for those patterns are therefore `blocker`. The rule for the stylesheet itself is
+`deprecated`, since a stylesheet that only server code reads still works.
+
+Unlike the other script rules, these four read only what a browser acts on: a match in a comment,
+in a script's string or in the text of a page is no hit. In a page they read the inline scripts, the
+event handler attributes and the `javascript:` addresses. When every match is outside live code and
+a script does not parse, the finding is `unknown` (`a script does not parse, so a match may be live
+code: <path>`), and so is a file with no match that holds NUL characters, as a UTF-16 file does
+(`the text holds NUL characters, so it may not be UTF-8: <path>`). A name written
+as a string index (`window['XSLTProcessor']`) is a string, so it is missed, as is one
+with a letter written as an HTML entity. A script in a `<template>` is a hit, since it runs once a
+script inserts it. A feature test
+(`typeof XSLTProcessor`) is a hit, so read the line before you act on it.
+In an XML file only an instruction before the root element counts, with a `type` that browsers
+applied as XSL (`text/xsl`, `text/xml`, `application/xml`, or the XHTML, RSS and Atom types) and
+without `alternate="yes"`. An SVG web resource is not read, because the inventory stores it as a
+binary file. A `clear` XML or XSL web resource means only that these rules found nothing.
+
 ### Source host found by assess
 
 After a database upgrade the stored text of a web resource, the site map, a ribbon or a process
@@ -1036,7 +1073,7 @@ once per name (`crm01`, `crm01.contoso.com`), turns on the five `source-host-*` 
 kind that holds text; Microsoft's solution checker has a `use-relative-uri` rule for web
 resources only. Each component whose text names a host gets a `blocker` with the same evidence as
 a script rule: the artifact `path`, its `sha256`, the `locations` (line and column) and the
-`match_count`. A match in a comment is reported like any other, because the rules read text, not
+`match_count`. A match in a comment is reported too, because the host rules read text, not
 syntax.
 
 The match ignores case and covers the whole host: `crm01` matches `crm01.contoso.com`, but not

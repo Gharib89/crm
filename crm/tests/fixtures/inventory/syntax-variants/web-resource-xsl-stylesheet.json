@@ -1,0 +1,37 @@
+{
+  "rule": "web-resource-xsl-stylesheet",
+  "transform": null,
+  "language": "xml",
+  "cases": {
+    "plain": {
+      "variant": "",
+      "source": "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>",
+      "detected": true
+    },
+    "other-prefix": {
+      "variant": "",
+      "source": "<t:transform xmlns:t='http://www.w3.org/1999/XSL/Transform'/>",
+      "detected": true
+    },
+    "simplified": {
+      "variant": "",
+      "source": "<html xsl:version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>",
+      "detected": true
+    },
+    "draft-namespace": {
+      "variant": "",
+      "source": "<xsl:stylesheet xmlns:xsl=\"http://www.w3.org/TR/WD-xsl\"/>",
+      "detected": true
+    },
+    "comment-only": {
+      "variant": "",
+      "source": "<!-- xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" --><r/>",
+      "detected": false
+    },
+    "no-namespace": {
+      "variant": "",
+      "source": "<stylesheet/>",
+      "detected": false
+    }
+  }
+}

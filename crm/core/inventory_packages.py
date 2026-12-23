@@ -178,7 +178,7 @@ class Finding:
     *type* is ``unknown_edge``, ``extraction_gap`` or ``source_status``, or
     ``compatibility`` for a finding `crm inventory assess` wrote: that one also
     carries its *cls* (``blocker``, ``deprecated``, ``optional`` or ``unknown``),
-    *rule* id, *evidence* and the Microsoft Learn *sources* of its rule.
+    *rule* id, *evidence* and the *sources* of its rule.
     """
 
     type: str

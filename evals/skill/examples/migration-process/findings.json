@@ -174,7 +174,7 @@
       }
     }
   ],
-  "generated_at": "2026-11-13T16:46:50Z",
+  "generated_at": "2026-12-23T11:04:08Z",
   "incomplete": {
     "alternate_key": "unsupported",
     "app_module": "unsupported",
@@ -200,8 +200,8 @@
   },
   "rules": {
     "schema_version": 1,
-    "sha256": "2764e7c0a6227d8607ba45288185d608b444588789c0476baba1df854ce28bf1",
-    "version": 15
+    "sha256": "4f433f491d8cbbccfbdf9ca6e8cda489bc668055f4e676af28b2c6ff5b78cdd9",
+    "version": 16
   },
   "rules_hit": {
     "assembly-isolation-none": {
