@@ -222,12 +222,22 @@ def test_a_malformed_or_older_ledger_is_a_usage_error(org, monkeypatch, field, v
     assert says in _refused(monkeypatch, *args)
 
 
-@pytest.mark.parametrize("path", ["../findings.json", "a\x00b", "a\ud800b"])
+@pytest.mark.parametrize("path", ["../findings.json", "a\x00b"])
 def test_a_patched_path_that_is_not_in_the_convert_folder_is_a_usage_error(org, monkeypatch, path):
     org.entry(SCRIPT)["files"]["patched"] = path
     org.save()
     args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
     assert "ledger's folder" in _refused(monkeypatch, *args)
+
+
+@pytest.mark.parametrize("field", ["name", "patched", "web_resource"])
+def test_a_ledger_string_that_is_not_valid_unicode_is_a_usage_error(org, monkeypatch, field):
+    script = org.entry(SCRIPT)
+    owners = {"name": script, "patched": script["files"]}
+    owners.get(field, org.ledger["adapters"][org.package])[field] = "a\ud800b"
+    org.save()
+    args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
+    assert "not valid Unicode text" in _refused(monkeypatch, *args)
 
 
 def test_a_script_needing_an_adapter_the_ledger_does_not_list_is_a_usage_error(org, monkeypatch):
@@ -241,7 +251,7 @@ def test_a_form_with_no_key_is_a_usage_error(org, monkeypatch):
     del next(e for e in org.ledger["entries"] if e["kind"] == "form")["key"]
     org.save()
     args = ["--ledger", str(org.path), "--package", org.package, "--solution", "cwx_sol"]
-    assert "key" in _refused(monkeypatch, *args)
+    assert "key of a form entry" in _refused(monkeypatch, *args)
 
 
 def test_a_ledger_saved_with_a_byte_order_mark_is_read(org):

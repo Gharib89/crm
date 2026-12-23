@@ -56,6 +56,10 @@ def read_ledger_package(ledger_path: Path, package: str) -> LedgerPackage:
         value = owner.get(field)
         if not isinstance(value, str) or not value:
             raise malformed(f"{field} must be a non-empty string, got {value!r}")
+        try:
+            value.encode()
+        except UnicodeEncodeError as exc:
+            raise malformed(f"{field} {value!r} is not valid Unicode text: {exc}") from exc
         return value
 
     def locate(rel: str) -> Path:
