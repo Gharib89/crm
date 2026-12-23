@@ -432,6 +432,16 @@ class Inventory:
         return {k: tuple(v) for k, v in groups.items() if len(v) > 1}
 
 
+def require_new_folder(out: Path) -> None:
+    """Refuse an output folder that already holds something.
+
+    Raises:
+        InventoryError: *out* exists and is not empty.
+    """
+    if out.exists() and any(out.iterdir()):
+        raise InventoryError(f"--out {out} is not empty; name a new or empty folder")
+
+
 def _obj(value: object, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise InventoryError(f"{where} must be an object")

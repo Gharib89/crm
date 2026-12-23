@@ -45,6 +45,7 @@ from crm.core.inventory import (
     Record,
     normalize_text,
     read_inventory,
+    require_new_folder,
     text_form,
 )
 from crm.core.inventory_assess import (
@@ -876,8 +877,7 @@ def convert(
     inv_root, out_root = inventory_dir.resolve(), out.resolve()
     if out_root == inv_root or inv_root in out_root.parents:
         raise InventoryError(f"--out {out} is inside the inventory; name a folder outside it")
-    if out.exists() and any(out.iterdir()):
-        raise InventoryError(f"--out {out} is not empty; name a new or empty folder")
+    require_new_folder(out)
     inv = read_inventory(inventory_dir)
     target: Target | None = read_target(target_inventory) if target_inventory is not None else None
     manifest_sha = _hex((inventory_dir / MANIFEST_NAME).read_bytes())

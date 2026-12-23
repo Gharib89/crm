@@ -46,6 +46,7 @@ LOCAL_VERBS = frozenset(
         "inventory assess",
         "inventory convert",
         "inventory check-applied",
+        "inventory compare-behavior",
         "inventory readiness",
     }
 )
@@ -54,7 +55,8 @@ LOCAL_VERBS = frozenset(
 `inventory diff` compares two inventory folders on disk, `inventory map-source` reads
 one and a repo, `inventory packages` reads one and its source map, `inventory verify`
 reads a packages folder and a results file, `inventory assess` reads one and the
-packaged rules, `inventory check-applied` reads a convert output and a repo, and
+packaged rules, `inventory check-applied` reads a convert output and a repo,
+`inventory compare-behavior` runs a convert output's scripts in a local Node, and
 `inventory readiness` reads a findings file.
 """
 

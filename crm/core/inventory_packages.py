@@ -36,6 +36,7 @@ from crm.core.inventory import (
     InventoryError,
     Record,
     read_inventory,
+    require_new_folder,
 )
 from crm.core.inventory_assess import Finding as AssessFinding
 from crm.core.inventory_assess import FindingsFile, uncovered_entries
@@ -442,8 +443,7 @@ def write_packages(result: PackagesResult, out: Path) -> None:
     Raises:
         InventoryError: *out* exists and is not empty.
     """
-    if out.exists() and any(out.iterdir()):
-        raise InventoryError(f"--out {out} is not empty; name a new or empty folder")
+    require_new_folder(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / INDEX_NAME).write_text(_dump(result.index()), encoding="utf-8")
     for package in result.packages:
