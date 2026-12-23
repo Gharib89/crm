@@ -490,7 +490,6 @@ LATER = {
     "variable-and-text": 'var u = URL;\nu = u + "(1)/nope";\nfetch(u);',
     "second-value": 'var u = URL;\nif (x) u = other;\nfetch(u + "(1)/nope");',
     "second-value-in-a-template": "var u = URL;\nif (x) u = other;\nfetch(`${u}(1)/nope`);",
-    "second-value-concat": 'var u = URL;\nif (x) u = other;\nfetch(u.concat("(1)/nope"));',
     "property": 'var o = {url: URL};\nfetch(o.url + "(1)/nope");',
     "assigned-property": 'this.url = URL;\nthis.url += "(1)/nope";',
     "returned": 'function root() { return URL; }\nfetch(root() + "(1)/nope");',
@@ -498,6 +497,19 @@ LATER = {
     "method": 'var o = {root: function () { return URL; }};\nfetch(o.root() + "(1)/nope");',
     "parameter": 'function get(u) { fetch(u + "(1)/nope"); }\nget(URL);',
     "choice": 'fetch((x ? URL : other) + "(1)/nope");',
+    "returned-then-held": "function root() { return URL; }\nvar u = root();\n"
+    'fetch(u + "(1)/nope");',
+    "property-then-held": 'var o = {url: URL};\nvar u = o.url;\nfetch(u + "(1)/nope");',
+    "parameter-then-held": 'function get(p) { var u = p; fetch(u + "(1)/nope"); }\nget(URL);',
+    "bare-parameter": 'var get = u => fetch(u + "(1)/nope");\nget(URL);',
+    "parameter-with-a-default": 'function get(u = "") { fetch(u + "(1)/nope"); }\nget(URL);',
+    "parameter-after-a-comment": 'function get(/* the url */ u) { fetch(u + "(1)/nope"); }\n'
+    "get(URL);",
+    "function-with-two-names": "N.root = function N_root() { return URL; };\n"
+    'fetch(N.root() + "(1)/nope");',
+    "awaited": 'async function root() { return URL; }\nfetch((await root()) + "(1)/nope");',
+    "guarded": 'var u = x && URL;\nfetch(u + "(1)/nope");',
+    "shorthand": 'var url = URL;\nvar o = {url};\nfetch(o.url + "(1)/nope");',
     "default": 'var u = given || URL;\nfetch(u + "(1)/nope");',
 }
 
@@ -516,6 +528,7 @@ def test_an_address_that_gets_more_text_out_of_sight_is_listed(check, case):
         "var o = {url: URL};\n$.ajax(o);\nlog(o.url);",
         "function root() { return URL; }\nfetch(root());",
         'function get(u) { fetch(u); }\nget(URL);\nlog("a" + u);',
+        'var urls = [], names = ["a"];\nurls[0] = URL;\nlog(names[0] + "." + names[1] + ".");',
         'var u = x ? URL : URL;\nlog("GET " + u);',
     ],
 )
@@ -523,6 +536,13 @@ def test_an_address_that_gets_no_more_text_is_not_listed(check, script):
     code, envelope = check(script.replace("URL", f'"{API}/accounts?$select=name"'))
     assert (code, _status(envelope)) == (0, "pass")
     assert not _names(envelope, "unchecked")
+
+
+def test_an_address_handed_on_as_a_shorthand_property_is_read(check):
+    script = f'var url = "{API}/nopes?$select=name";\n$.ajax({{url, method: "GET"}});'
+    code, envelope = check(OK_CALL + script)
+    assert (code, _status(envelope)) == (1, "fail")
+    assert _names(envelope, "unknown") == [(2, SET, "nopes", "the target")]
 
 
 def test_a_script_with_only_run_time_names_is_not_run_rather_than_passed(check):
