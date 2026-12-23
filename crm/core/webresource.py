@@ -14,7 +14,10 @@ set, verified against MS Learn's webresource entity reference
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +175,22 @@ def _walk_files(directory: str) -> list[tuple[str, Path]]:
     return out
 
 
+@dataclass(frozen=True)
+class PushFile:
+    """One file to upsert as web resource *name*."""
+
+    label: str
+    """The path the result reports the file under."""
+    name: str
+    path: Path
+    webresourcetype: int | None = None
+    """The type to create it with; None infers it from the label's extension."""
+    sha256: str | None = None
+    """The SHA-256 its bytes must have, or None to push whatever the file holds."""
+    needs: str | None = None
+    """A web resource this one calls: when that one failed in the same push, so does this."""
+
+
 def push_webresources(
     backend: D365Backend,
     directory: str,
@@ -184,11 +203,30 @@ def push_webresources(
 
     Each file maps to web resource name ``<prefix>_<relpath>`` where ``relpath``
     is the file's path relative to ``directory`` with ``/`` separators; the type
-    is inferred from the extension. The file's bytes are base64-compared against
-    the live ``content``: a missing resource is created, a changed one updated, a
-    byte-identical one skipped (no PATCH). A per-file error is collected and the
-    walk continues — one bad file never aborts the run (unlike ``apply_spec``).
-    Once the whole walk completes, publishes once via ``PublishAllXml`` when any
+    is inferred from the extension. :func:`push_files` does the upserts and
+    describes the result.
+    """
+    from crm.core.solution import validate_customization_prefix
+
+    validate_customization_prefix(prefix)
+    files = [PushFile(rel, f"{prefix}_{rel}", path) for rel, path in _walk_files(directory)]
+    return push_files(backend, files, solution=solution, publish=publish)
+
+
+def push_files(
+    backend: D365Backend,
+    items: Iterable[PushFile],
+    *,
+    solution: str | None = None,
+    publish: bool = True,
+) -> dict[str, Any]:
+    """Upsert each of *items* in order, publishing once.
+
+    The file's bytes are base64-compared against the live ``content``: a missing
+    resource is created, a changed one updated, a byte-identical one skipped (no
+    PATCH). A per-file error, a hash that differs from ``sha256`` included, is
+    collected and the run continues: one bad file never aborts it (unlike
+    ``apply_spec``). At the end, publishes once via ``PublishAllXml`` when any
     content changed; the successful writes publish even if other files failed.
 
     Returns ``{pushed, updated, skipped, published, failed, files}`` on a real
@@ -198,20 +236,22 @@ def push_webresources(
     write is short-circuited, returning ``{_dry_run, would_create, would_update,
     skipped, published, failed, files}`` previewing the create/update sets.
     """
-    from crm.core.solution import publish_all, validate_customization_prefix
-
-    validate_customization_prefix(prefix)
+    from crm.core.solution import publish_all
 
     files: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     changed = 0
 
-    for relpath, abspath in _walk_files(directory):
-        name = f"{prefix}_{relpath}"
-        entry: dict[str, Any] = {"file": relpath, "name": name}
+    for item in items:
+        name = item.name
+        entry: dict[str, Any] = {"file": item.label, "name": name}
         try:
-            wtype = resolve_webresourcetype(relpath)
-            content = abspath.read_bytes()
+            wtype = resolve_webresourcetype(item.label, item.webresourcetype)
+            content = item.path.read_bytes()
+            if item.sha256 is not None and hashlib.sha256(content).hexdigest() != item.sha256:
+                raise D365Error("the file's SHA-256 hash differs from the recorded one")
+            if item.needs is not None and any(f["name"] == item.needs for f in failed):
+                raise D365Error(f"not pushed: {item.needs}, which it calls, failed")
             live = find_webresource(backend, name)
             if live is not None and live.get("content") == base64.b64encode(content).decode(
                 "ascii"
@@ -238,7 +278,7 @@ def push_webresources(
         except (D365Error, OSError) as exc:
             entry["action"] = "failed"
             entry["error"] = str(exc)
-            failed.append({"file": relpath, "name": name, "error": str(exc)})
+            failed.append({"file": item.label, "name": name, "error": str(exc)})
         files.append(entry)
 
     published = bool(changed) and publish and not backend.dry_run

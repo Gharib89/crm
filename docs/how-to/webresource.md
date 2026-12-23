@@ -166,6 +166,23 @@ find webresources -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) 
 watchexec -e js,css,html -- crm webresource push webresources --prefix cwx
 ```
 
+## Push a work package from the convert ledger
+
+`push --ledger` takes the files from a [`crm inventory convert`](inventory.md) output instead of a directory. Name the `ledger.json` and one work package:
+
+```bash
+crm --json --dry-run webresource push --ledger ./out/ledger.json --package pkg-0123456789ab --solution ContosoCore
+crm --json webresource push --ledger ./out/ledger.json --package pkg-0123456789ab --solution ContosoCore
+```
+
+Each patched web resource is pushed under the exact `name` and `web_resource_type` the ledger records, so a name with no file extension works. `DIRECTORY` and `--ledger` exclude each other, `--prefix` belongs to `DIRECTORY` and `--package` to `--ledger`; a wrong mix is a usage error (exit **2**). Upsert, skip-if-identical, `--dry-run`, staging and `--publish` work as for a directory.
+
+- **The generated OData adapter goes first**, under the name in the ledger's `adapters` entry (`convert --adapter-resource`). Where the ledger records no name, the adapter is not pushed and `not_deployed` says why; the scripts that call it are still pushed and would throw, so do not publish them: re-run convert with `--adapter-resource` and push again.
+- **A file that changed since convert is refused.** Its SHA-256 must equal the ledger's: a mismatch lands in `failed`, nothing is written for it, the rest is pushed and the exit code is **1**. When the adapter fails, the scripts that call it fail too.
+- **It pushes convert's own output, not your repository.** Push a script you finished by hand from its repository file with `webresource update` (or `create`), after this command.
+- **Forms and ribbon diffs are not deployed.** `not_deployed` lists each patched one in the package (`kind`, `key`, `file`, and `reason` for an adapter), and a warning names them. A patched handler expects the context its patched form passes, so deploy those before you publish: `push` stages by default.
+- **A ledger made by an older crm** records no web resource types and is refused (exit **2**): re-run convert.
+
 ## Delete a web resource
 
 ```bash

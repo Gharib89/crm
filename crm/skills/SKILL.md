@@ -222,7 +222,7 @@ For per-domain detail:
 | solution drift: `solution export-spec` (org-to-org drift recipe), component drift, cascade/whole-entity audit, layer conflicts | `reference/solutions-drift.md` |
 | model-driven apps + sitemap: create an app, add components, generate or live-edit the navigation tree (add-area / add-group / add-subarea / move-node / remove-node / set-title / set-description) | `reference/apps-sitemap.md` |
 | forms: add/remove/move fields, presentation props, JS event handlers, tab/section skeleton, manual FormXml splice | `reference/forms.md` |
-| web resources (upload, bulk push, continuous redeploy) and ribbon / command-bar buttons | `reference/webresource-ribbon.md` |
+| web resources (upload, bulk push, pushing a converted work package, continuous redeploy) and ribbon / command-bar buttons | `reference/webresource-ribbon.md` |
 | charts and dashboards: author headlessly, edit XML layers, splice/remove tiles | `reference/charts-dashboards.md` |
 | themes (org branding) and reports (SSRS RDL upload / link registration) | `reference/themes-reports.md` |
 | automation: plug-in assemblies, webhooks & service endpoints, steps, images, trace-log debugging; which plug-ins run (`--in-use`, `unknown` vs `unused`) | `reference/automation.md`, `reference/usage.md` |

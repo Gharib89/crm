@@ -229,6 +229,10 @@ class Entry:
     repo_path: str | None = None
     files: dict[str, str] = field(default_factory=lambda: {})
     manual_review: list[ManualReview] = field(default_factory=lambda: [])
+    web_resource: Mapping[str, Any] | None = None
+    """A web resource's exact ``name`` and ``web_resource_type``, written on its entries so
+    `crm webresource push --ledger` needs no file extension to tell them.
+    """
     graph: Counter[str] | None = None
     """The call-graph counts of a handler transform's JS entry, aggregated per package in the
     ledger, not written on the entry itself.
@@ -248,6 +252,7 @@ class Entry:
             "repo_path": self.repo_path,
             "files": self.files,
             "manual_review": [m.to_dict() for m in self.manual_review],
+            **(self.web_resource or {}),
         }
 
 
@@ -1052,6 +1057,10 @@ def convert(
             files: dict[str, str] = {}
             for (rule, plan, reason, applied), snips in zip(steps, snippets, strict=True):
                 entry = Entry(pkg, kind, key, rule.id, cast(str, rule.transform), "manual-review")
+                if kind == "web_resource" and record is not None:
+                    entry.web_resource = {
+                        k: record.fields.get(k) for k in ("name", "web_resource_type")
+                    }
                 entry.manual_review = [
                     ManualReview(
                         path,
