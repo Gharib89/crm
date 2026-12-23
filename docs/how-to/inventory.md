@@ -1444,9 +1444,8 @@ Under `--out`, per work package and component:
 
 `entries` lists what the transforms did and refused. `residual_sites` lists what is left. A
 **residual site** is a place where a compatibility rule still matches a file's text after the emit
-gate. The list has one row for each file and rule that has a content finding (one with `locations`)
-in the findings file, also when the rule has no transform (DOM access, ActiveX) and the file has no
-entry:
+gate. The list has one row for each file and rule where `assess` found the rule's pattern in the
+file's text, also when the rule has no transform (DOM access, ActiveX) and the file has no entry:
 
 ```json
 {"kind": "web_resource", "key": "new_/scripts/account.js",
@@ -1454,17 +1453,18 @@ entry:
  "packages": ["pkg-0123456789ab"], "sites": 2}
 ```
 
-- `sites` counts the rule's own detection, the one `assess` ran, on the patched text, or on the
+- `sites` counts the matches of the rule's pattern, as `assess` counts them, on the patched text, or on the
   extracted text of a file with no patch. A file the run fully converted has `sites` 0 for the
   rules it cleared. Most rules match a comment or a string too, as they do in `assess`.
 - `sites` is `null`, with a `reason`, when nothing could be counted: the file changed since
-  extraction, or convert has no pattern for the rule (a Solution Checker rule, or a rule
+  extraction, `assess` could not decide the rule because a script does not parse, or convert has no pattern for the rule (a Solution Checker rule, or a rule
   that reads plug-in source in the repository). Read it as unknown, not as zero.
 - A component in several work packages has one row, which lists them all in `packages`.
 - Two rules can match the same site (`web-resource-xrm-page` and `web-resource-context-settings`
   on `Xrm.Page.context.getUserId()`), so do not add the counts of different rules together.
-- The form, page and ribbon registration rules flag a registration, not a place in code. They have no row
-  here; their manual-review entries say what is left.
+- Only a match in a file's text is a site. A rule that reads something else has no row: a form, page
+  or ribbon registration, a plug-in project or assembly binary, or a recorded field (Silverlight,
+  a dialog, assembly storage). Read the findings file and the manual-review entries for those.
 
 The command's output sums the rows per rule under `residual_sites`: `sites`, the `files` that hold
 them and the files `uncounted`. Without `--json` it prints one `residual <rule>` line per rule.
@@ -1502,9 +1502,9 @@ repository, not the inventory, is what it detects on, and one detector decides b
 project: copy it over the original, or apply the diff, which keeps the project's CRLF line endings and BOM.
 Builds stay outside convert's gate, on any host with the .NET SDK (Linux is enough).
 
-A component with no transformable finding writes nothing. `--out` must be new or empty
+A component with no transformable finding gets no patch and no entry. `--out` must be new or empty
 and not inside the inventory. The repo diff keeps the repository file's CRLF line endings and BOM, read from the source map's `text_form`, so
-`git apply` takes it as written; a map written before that field existed gives an LF diff, so re-run `map-source`. `data` holds `patched`, `manual_review`, `entries` and
+`git apply` takes it as written; a map written before that field existed gives an LF diff, so re-run `map-source`. `data` holds `patched`, `manual_review`, `entries`, `residual_sites` and
 `out`; an unreadable or foreign input or a bad `--out` exits **1**.
 
 ## Check that a repository carries the patches

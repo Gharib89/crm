@@ -25,6 +25,7 @@ XRM_PAGE = "web-resource-xrm-page"
 DOM = "web-resource-dom-access"
 ACTIVEX = "web-resource-activex"
 HOST = "source-host-web-resource"
+XSLT = "web-resource-xslt-processor"
 CHECKER = "web-avoid-eval"
 """A Solution Checker rule id: no packaged rule holds a pattern for it."""
 
@@ -42,7 +43,11 @@ SCRIPTS = {
         "document.getElementById('b');\n"
         "var x = new ActiveXObject('Microsoft.XMLHTTP');\n"
     ),
-    "xslt": "// XSLTProcessor in a comment is no hit\nvar p = new XSLTProcessor();\n",
+    "xslt": (
+        "// XSLTProcessor in a comment is no hit\n"
+        "var p = new XSLTProcessor(document.getElementById('c'));\n"
+    ),
+    "unparsed": "function ( {\nvar s = 'XSLTProcessor';\n",
     "changed": "var c = Xrm.Page.context.getClientUrl();\n",
     "clean": "var ok = 1;\n",
 }
@@ -58,6 +63,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> dict:
     folder = root / "inv"
     folder.mkdir()
     records = [_record(_name(c), text, folder) for c, text in SCRIPTS.items()]
+    records.append(_record("new_/styles/a.css", "a { color: red }\n", folder, code=2, ext="css"))
     manifest = inv.Inventory(
         schema_version=inv.SCHEMA_VERSION,
         source=inv.Source("crm2011", ORG, None, "5.0.9690.4376"),
@@ -82,12 +88,20 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> dict:
     findings["findings"].append({**found, "rule": CHECKER})
     findings["rules_hit"][CHECKER] = findings["rules_hit"][found["rule"]]
     findings_path = root / "findings.json"
+    css = next(r for r in records if r.key.endswith(".css"))
+    evidence = {**found["evidence"], "path": css.artifacts[0].path}
+    findings["findings"].append({**found, "key": css.key, "rule": XSLT, "evidence": evidence})
     findings_path.write_text(json.dumps(findings), encoding="utf-8")
     packages = root / "packages"
     built = build_packages(
         folder, read_source_map(source_map), None, assess.read_findings(findings_path)
     )
     write_packages(built, packages)
+    shared = f"web_resource:{_name('converted')}"
+    for path in sorted(packages.glob("pkg-*.json"))[:2]:
+        package = json.loads(path.read_text(encoding="utf-8"))
+        package["members"] = sorted({*package["members"], shared})
+        path.write_text(json.dumps(package), encoding="utf-8")
     changed = next(r for r in records if r.key == _name("changed")).artifacts[0].path
     (folder / changed).write_text("var gone = 1;\n", encoding="utf-8")
     base = ["inventory", "convert", str(folder), "--findings", str(findings_path)]
@@ -130,7 +144,7 @@ def test_a_rule_with_no_transform_is_counted_where_no_entry_exists(run):
 
 
 def test_a_code_only_rule_does_not_count_a_comment(run):
-    assert _row(run, "xslt", "web-resource-xslt-processor")["sites"] == 1
+    assert _row(run, "xslt", XSLT)["sites"] == 1
 
 
 def test_a_source_host_is_counted_with_the_hosts_the_findings_name(run):
@@ -143,6 +157,21 @@ def test_what_cannot_be_counted_is_null_with_a_reason_never_zero(run):
     assert checker["sites"] is None and "pattern" in checker["reason"]
 
 
+def test_a_script_assess_could_not_parse_is_null_with_the_reason(run):
+    row = _row(run, "unparsed", XSLT)
+    assert row["sites"] is None and "does not parse" in row["reason"]
+
+
+def test_a_finding_on_a_file_its_rule_does_not_read_is_null_with_a_reason(run):
+    (row,) = [r for r in run["ledger"]["residual_sites"] if r["key"].endswith(".css")]
+    assert row["sites"] is None and "does not read" in row["reason"]
+
+
+def test_a_component_in_several_packages_has_one_row(run):
+    packages = _row(run, "converted", XRM_PAGE)["packages"]
+    assert len(packages) > 1 and len(packages) == len(set(packages))
+
+
 def test_a_component_with_no_finding_has_no_row(run):
     assert not [r for r in run["ledger"]["residual_sites"] if r["key"] == _name("clean")]
 
@@ -150,7 +179,7 @@ def test_a_component_with_no_finding_has_no_row(run):
 def test_the_summary_gives_sites_and_files_per_rule(run):
     summary = run["data"]["residual_sites"]
     assert summary[XRM_PAGE] == {"sites": 2, "files": 1, "uncounted": 1}
-    assert summary[DOM] == {"sites": 2, "files": 1, "uncounted": 0}
+    assert summary[DOM] == {"sites": 3, "files": 2, "uncounted": 0}
     assert summary[CHECKER] == {"sites": 0, "files": 0, "uncounted": 1}
 
 

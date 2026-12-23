@@ -1519,28 +1519,38 @@ def _residual_sites(
 ) -> tuple[Residual, ...]:
     """Count what each content finding's rule still finds in its file, one row per file and rule.
 
+    A content rule that `assess` could not decide has no location, so it takes every text file of
+    the component.
     A file in *converted* is counted on its patched text, any other on its extracted text.
     """
 
     def count(kind: str, key: str, path: str, rule_id: str) -> int | str:
         rule, record = rules.get(rule_id), records.get((kind, key))
         artifact = next((a for a in record.artifacts if a.path == path), None) if record else None
-        no_pattern = "this crm has no pattern of the rule to search an inventory file with"
-        if rule is None or record is None or artifact is None:
-            return no_pattern
+        if record is None or artifact is None:
+            return "the file is not in the inventory"
         data = converted.get((kind, key, path))
         if data is None:
             data = read_verified(artifact, inventory_dir)
         if isinstance(data, str):
             return data
         text = normalize_text(data).decode("utf-8", errors="replace")
-        sites = count_sites(rule, record, text, findings.source_hosts)
-        return no_pattern if sites is None else sites
+        return count_sites(rule, record, text, findings.source_hosts)
 
     sites = {
         (f.kind, f.key, f.evidence.path, f.rule)
         for f in findings.findings
         if f.rule is not None and f.cls != "clear" and isinstance(f.evidence, ContentEvidence)
+    } | {
+        (f.kind, f.key, a.path, f.rule)
+        for f in findings.findings
+        if f.rule is not None
+        and f.rule in rules
+        and f.cls == "unknown"
+        and (f.kind, f.key) in records
+        if isinstance(rules[f.rule].detection, ContentPattern)
+        for a in records[(f.kind, f.key)].artifacts
+        if a.content == "text"
     }
     rows: list[Residual] = []
     for kind, key, path, rule in sorted(sites):
