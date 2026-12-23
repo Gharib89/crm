@@ -30,6 +30,10 @@ SOURCES: dict[str, str | bytes] = {
 }
 COMPILE = '<Compile Include="AccountPlugin.cs" />'
 END = "\n</Project>"
+TASK = (
+    '<ReadLinesFromFile File="s.txt"><Output TaskParameter="Lines" ItemName="Compile" />'
+    "</ReadLinesFromFile>"
+)
 
 
 def _convert(root: Path, files: Mapping[str, str | bytes]) -> tuple[World, dict]:
@@ -163,6 +167,11 @@ def test_a_use_in_a_file_the_project_does_not_compile_is_not_a_use(tmp_path: Pat
         (_client('<Compile Include="..\\..\\..\\Out\\*.cs" />'), "..\\..\\..\\Out\\*.cs"),
         (_client('<Compile Include="C:\\gen\\*.cs" />'), "C:\\gen\\*.cs"),
         (_client('<Compile Include="\\gen\\*.cs" />'), "\\gen\\*.cs"),
+        (_client().replace(END, f'\n<Target Name="Add">{TASK}</Target>' + END), "@(Compile)"),
+        (
+            _client().replace(END, '\n<Import Project="..\\Tasks.targets" />' + END),
+            "..\\Tasks.targets",
+        ),
         (
             _client().replace(END, '\n<Import Project="..\\Shared.projitems" />' + END),
             "..\\Shared.projitems",
@@ -182,7 +191,7 @@ def test_a_use_in_a_file_the_project_does_not_compile_is_not_a_use(tmp_path: Pat
     ],
     ids=[
         *("missing", "property", "item-list", "outside-wildcard", "drive-wildcard"),
-        "rooted-wildcard",
+        *("rooted-wildcard", "task-output", "imported-task-output"),
         *("shared-items", "unknown-import", "build-event"),
     ],
 )
@@ -190,7 +199,12 @@ def test_a_project_whose_compiled_files_cannot_be_settled_keeps_the_reference(
     tmp_path: Path, text: str, want: str
 ) -> None:
     items = '<Project><ItemGroup><Compile Include="a.cs" /></ItemGroup></Project>'
-    reason = _kept(*_convert(tmp_path, {CLIENT: text, "src/Shared.projitems": items}))
+    files = {
+        CLIENT: text,
+        "src/Shared.projitems": items,
+        "src/Tasks.targets": f"<Project><Target Name='Add'>{TASK}</Target></Project>",
+    }
+    reason = _kept(*_convert(tmp_path, files))
     assert want in reason
 
 

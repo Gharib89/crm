@@ -3,9 +3,9 @@
 The project's own ``Compile`` items decide, not its folder: a file on disk the project does not
 list is no use, and a linked or generated file it does list is one. Paths are matched without
 regard to letter case, as MSBuild does on Windows. Whatever cannot be settled (an unresolved
-MSBuild property, a listed file that is absent, a wildcard that leaves the repository or meets a
-link or a folder that cannot be listed, an import that may add files, a file that does not parse)
-is reported as a use: a reference is dropped on proof only.
+MSBuild property, a listed file that is absent, a task that adds files, a wildcard that leaves the
+repository or meets a link or a folder that cannot be listed, an import that may add files, a file
+that does not parse) is reported as a use: a reference is dropped on proof only.
 """
 
 from __future__ import annotations
@@ -30,7 +30,9 @@ _TOOLSET = re.compile(
 _IMPLIED = ("directory.build.props", "directory.build.targets")
 """What MSBuild 15 and later imports by itself, the nearest at or above the project's folder. One
 above ``--repo`` is not looked for."""
-_ADDS_FILES = re.compile(r"<(?:\w+:)?(?:Compile|Import)\b", re.IGNORECASE)
+_ADDS_FILES = re.compile(
+    r"<(?:\w+:)?(?:Compile|Import)\b|\bItemName\s*=\s*[\"']\s*Compile\s*[\"']", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)

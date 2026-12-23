@@ -1636,8 +1636,8 @@ reflection is therefore not seen: the note says to restore the reference if the 
 
 These are **manual-review entries**. A `Microsoft.Xrm.Client` reference that a compiled file uses is
 kept as written, and the reason names the file. It is also kept when the compiled files cannot be
-settled: a listed file that is absent or does not parse, a path with an MSBuild property only a
-build resolves, a wildcard that starts outside `--repo` or meets a symbolic link or a folder that
+settled: a listed file that is absent or does not parse, a build task that adds compiled files, a
+path with an MSBuild property only a build resolves, a wildcard that starts outside `--repo` or meets a symbolic link or a folder that
 cannot be listed, an import that may add files (the nearest `Directory.Build.props` and
 `Directory.Build.targets` included), or the assembly named elsewhere in the project (a build event
 that copies it). Any ILMerge use is flagged with the merge step kept, and so is a

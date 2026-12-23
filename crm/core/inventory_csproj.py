@@ -238,7 +238,8 @@ def item_path(spec: str, folder: str) -> str | None:
 def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The paths a project's ``Compile`` items include and those it imports, as written.
 
-    Items under every condition count, and an ``Exclude`` is not applied.
+    Items under every condition count, and an ``Exclude`` is not applied. A task that outputs into
+    ``Compile`` adds the item list ``@(Compile)``, whose files only a build knows.
     """
     root = _read(text)
     if isinstance(root, str):
@@ -250,6 +251,8 @@ def compile_inputs(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         for path in el.get("Include", "").split(";")
         if path.strip()
     )
+    if any(el.get("ItemName", "").strip().lower() == "compile" for el in root.iter("Output")):
+        items += ("@(Compile)",)
     return items, tuple(el.get("Project", "") for el in root.iter("Import"))
 
 
