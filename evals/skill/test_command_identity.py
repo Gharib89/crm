@@ -253,12 +253,14 @@ def test_resume_on_the_same_model_and_effort_completes_the_run(resume):
 def test_resume_refuses_an_alias_that_moved(resume, flags):
     _, error, unchanged, _ = resume(observed="claude-sonnet-6", flags=flags)
     assert "claude-sonnet-5-6" in error and "claude-sonnet-6" in error
+    assert "start a new run" in error
     assert unchanged
 
 
 def test_resume_refuses_when_the_completed_model_is_unknown(resume):
     _, error, unchanged, _ = resume(prior={"actual_model": "unknown"})
     assert "unknown" in error and "claude-sonnet-5-6" in error
+    assert "start a new run" in error
     assert unchanged
 
 
