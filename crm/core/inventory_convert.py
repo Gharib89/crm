@@ -123,6 +123,7 @@ from crm.core.inventory_transforms import (
     ODATA_TRANSFORM,
     PAGE_ADAPTER_TRANSFORM,
     RIBBON_ADAPTER_TRANSFORM,
+    SCOPE_NAMES,
     TRANSFORMS,
     Edit,
     Page,
@@ -1260,31 +1261,35 @@ def convert(
             if r.kind == "web_resource" and r.fields.get("web_resource_type") == 3
         }
 
+    @cache
+    def library_sets(name: str) -> frozenset[bytes] | str:
+        return _library_sets(scripts()[name], inventory_dir)
+
     def page_facts(key: str, name: str, text: bytes) -> Page:
         """What the page *key*, web resource *name*, tells the context transforms. The dependency
         graph is read only when a page mentions the parent frame.
         """
-        bound = page_names(text, "javascript")
         no_xrm, no_parent = "", ""
         if not loads_client_context(text):
             no_xrm = "the page does not load ClientGlobalContext.js.aspx, so nothing proves its Xrm"
         if b"parent" in text:
             edges = graph()
             no_parent = edges if isinstance(edges, str) else _not_on_a_form(key, edges, records)
+        lost: dict[bytes, str] = {}
         for library in sorted(loaded_names(text, name) & scripts().keys()):
-            names = _library_sets(scripts()[library], inventory_dir)
+            names = library_sets(library)
             if isinstance(names, str):
                 problem = f"the page loads {library}, which is not proven: {names}"
-                no_xrm, no_parent = no_xrm or problem, no_parent or problem
-                continue
-            bound |= names & {b"GetGlobalContext"}
-            if b"Xrm" in names:
-                no_xrm = no_xrm or f"{library} may set Xrm, so it may not be the global"
-            if b"parent" in names:
-                no_parent = (
-                    no_parent or f"{library} may set parent, so it may not be the parent frame"
-                )
-        return Page(bound, no_xrm, no_parent)
+                lost = dict.fromkeys(SCOPE_NAMES, problem) | lost
+            else:
+                why = "which the page loads, so it may not be the platform's"
+                lost = {n: f"{n.decode()} may be set by {library}, {why}" for n in names} | lost
+        return Page(
+            page_names(text, "javascript"),
+            no_xrm or lost.get(b"Xrm", ""),
+            no_parent or lost.get(b"parent", ""),
+            lost.get(b"GetGlobalContext", ""),
+        )
 
     for (kind, key, path), group in sorted(
         groups.items(), key=lambda g: is_page(records.get((g[0][0], g[0][1])))

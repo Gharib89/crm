@@ -98,6 +98,11 @@ OTHER_PAGES = {
         for n in ("alias", "undeclared", "subscript", "empty")
     },
     "loads-getter": _html("var u = GetGlobalContext().getServerUrl();\n", head=_src("getter")),
+    "unread-getter": _html("var u = GetGlobalContext().getServerUrl();\n", head=_src("empty")),
+    "two-links-swapped": _html(
+        body='<body><a onclick="z(parent.Xrm.Page.getAttribute(1))">z</a>\n'
+        '<a onclick="x(GetGlobalContext().getServerUrl())">x</a></body>'
+    ),
     "two-links": _html(
         body='<body><a onclick="x(GetGlobalContext().getServerUrl())">x</a>\n'
         '<a onclick="z(parent.Xrm.Page.getAttribute(1))">z</a></body>'
@@ -257,11 +262,11 @@ def test_a_page_that_replaces_the_parent_or_its_xrm_is_not_rewritten(run, page):
 @pytest.mark.parametrize(
     ("page", "said"),
     [
-        ("loads", "frame.js may set parent"),
-        ("loads-opener", "opener.js may set parent"),
-        ("loads-alias", "alias.js may set Xrm"),
-        ("loads-undeclared", "undeclared.js may set Xrm"),
-        ("loads-subscript", "subscript.js may set Xrm"),
+        ("loads", "parent may be set by new_/scripts/frame.js"),
+        ("loads-opener", "parent may be set by new_/scripts/opener.js"),
+        ("loads-alias", "Xrm may be set by new_/scripts/alias.js"),
+        ("loads-undeclared", "Xrm may be set by new_/scripts/undeclared.js"),
+        ("loads-subscript", "Xrm may be set by new_/scripts/subscript.js"),
     ],
 )
 def test_a_library_that_sets_the_name_for_the_page_stops_the_rewrite(run, page, said):
@@ -271,7 +276,9 @@ def test_a_library_that_sets_the_name_for_the_page_stops_the_rewrite(run, page, 
 
 def test_a_library_that_replaces_get_global_context_stops_the_rename(run):
     ((_, reason),) = _reviews(run, "loads-getter", URL_RULE)
-    assert "GetGlobalContext is bound" in reason
+    assert "GetGlobalContext may be set by new_/scripts/getter.js" in reason
+    ((_, reason),) = _reviews(run, "unread-getter", URL_RULE)
+    assert "empty.js" in reason and "no content" in reason
 
 
 def test_a_library_that_only_binds_the_name_inside_a_function_does_not(run):
@@ -285,8 +292,9 @@ def test_a_note_names_only_what_the_entry_relies_on(run):
     assert "deprecated" in note
     (note,) = _entries(run, "attribute")[PAGE_RULE]["notes"]
     assert "deprecated" in note
-    entries = _entries(run, "two-links")
-    assert "notes" in entries[PAGE_RULE] and "notes" not in entries[URL_RULE]
+    for page in ("two-links", "two-links-swapped"):
+        entries = _entries(run, page)
+        assert "notes" in entries[PAGE_RULE] and "notes" not in entries[URL_RULE]
 
 
 def test_an_unqualified_xrm_needs_the_client_context_script(run):

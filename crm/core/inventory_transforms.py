@@ -100,14 +100,15 @@ class Plan:
 class Page:
     """What an HTML page tells a context transform about each of its inline scripts.
 
-    *bound* holds the `SCOPE_NAMES` any inline script of the page binds or a library it loads
-    sets, since they share one global scope. *no_xrm* and *no_parent* say why an unqualified
-    ``Xrm`` or a ``parent.Xrm`` is not provable in this page; empty when it is.
+    *bound* holds the `SCOPE_NAMES` any inline script of the page binds, since they share one
+    global scope. *no_xrm*, *no_parent* and *no_getter* say why an unqualified ``Xrm``, a
+    ``parent.Xrm`` or a ``GetGlobalContext()`` is not provable in this page; empty when it is.
     """
 
     bound: frozenset[bytes] = frozenset()
     no_xrm: str = ""
     no_parent: str = ""
+    no_getter: str = ""
 
 
 @dataclass(frozen=True)
@@ -276,7 +277,7 @@ def _set_members(node: Node) -> frozenset[bytes]:
     if left is None or owner is None:
         return frozenset()
     index = left.child_by_field_name("index")
-    name = _prop(left) if index is None else (index.text or b"").strip(b"\"'`")
+    name = _prop(left) if index is None else _static_name(index)
     if name == b"Xrm":
         framed = owner.text == b"parent" or _is_window_parent(owner)
         return frozenset((name, b"parent") if framed else (name,))
@@ -682,6 +683,8 @@ def _plan_server_url(root: Node, page: Page | None = None) -> Plan:
         elif _is_get_global_context(recv):
             if gc_bound:
                 reason = "GetGlobalContext is bound in this file, so it may not be the global"
+            elif page is not None:
+                reason = page.no_getter or None
         else:
             reason = "the file does not prove the receiver is the global context"
         chain = (*walk(recv), *m.children, *(call.children if call else ()))

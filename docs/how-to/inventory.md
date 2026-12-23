@@ -1348,7 +1348,7 @@ Context calls through `parent.Xrm`, and in a page, have
 |---|---|---|---|
 | `web-resource-xrm-page` | `global-context` | `Xrm.Page.context.<m>()` to `Xrm.Utility.getGlobalContext().<m>()` for `getClientUrl`, `getVersion`, `getQueryStringParameters`, `isOutlookClient`, `isOutlookOnline`, `prependOrgName` | an alias, any other use of `Xrm.Page.context`, an unknown method |
 | `web-resource-context-settings` | `context-settings` | a direct call on `Xrm.Page.context` or `Xrm.Utility.getGlobalContext()`: `getUserName`, `getUserId`, `getUserLcid` to `userSettings.userName`, `.userId`, `.languageId`; `getTimeZoneOffsetMinutes()` to `userSettings.getTimeZoneOffsetMinutes()`; `getOrgLcid`, `getOrgUniqueName`, `getIsAutoSaveEnabled` to `organizationSettings.languageId`, `.uniqueName`, `.isAutoSaveEnabled` | a call with arguments; every `getUserRoles()` call (manual review) |
-| `web-resource-get-server-url` | `server-url` | `<ctx>.getServerUrl()` to `<ctx>.getClientUrl()` (only the method name changes) when `<ctx>` is `Xrm.Page.context`, `Xrm.Utility.getGlobalContext()` or the standalone page form `GetGlobalContext()` | any other receiver (`foo.getServerUrl()`), a file that declares or binds its own `GetGlobalContext`, a call with arguments, a non-call read of `getServerUrl`. The equivalence of the two methods on a 2011 org is the rule's judgment (no Microsoft Learn page names `getServerUrl`): `inventory verify` proves the behaviour |
+| `web-resource-get-server-url` | `server-url` | `<ctx>.getServerUrl()` to `<ctx>.getClientUrl()` (only the method name changes) when `<ctx>` is `Xrm.Page.context`, `Xrm.Utility.getGlobalContext()` or the standalone page form `GetGlobalContext()` | any other receiver (`foo.getServerUrl()`), a file that declares or binds its own `GetGlobalContext` (`window.GetGlobalContext = ...` included), a call with arguments, a non-call read of `getServerUrl`. The equivalence of the two methods on a 2011 org is the rule's judgment (no Microsoft Learn page names `getServerUrl`): `inventory verify` proves the behaviour |
 | `web-resource-grid-row` | `grid-row` | `<row>.getData().getEntity()` to `<row>.data.entity` | `getData()` or `getEntity()` alone (the file does not prove the receiver) |
 | `web-resource-xrm-mobile-offline` | `mobile-offline` | `Xrm.Mobile.offline.<m>(...)` to `Xrm.WebApi.offline.<m>(...)` for `createRecord`, `retrieveRecord`, `retrieveMultipleRecords`, `updateRecord`, `deleteRecord` | `isOfflineEnabled` and any other use |
 | `web-resource-entity-save` | `entity-save` | `<x>.data.entity.save()` to `<x>.data.save()` | `save(saveOption)` with an argument |
@@ -1513,8 +1513,7 @@ Under `--out`, per work package and component:
 and keep the qualifier: `parent.Xrm.Page.context.getServerUrl()` becomes
 `parent.Xrm.Utility.getGlobalContext().getClientUrl()`. Any other qualifier (`top.Xrm`,
 `opener.Xrm`, `parent.parent.Xrm`) is a manual-review entry, and so is a call in a file, or a
-page, that binds its own `parent`, or sets `window.parent`, `parent.Xrm` or
-`window.GetGlobalContext`.
+page, that binds its own `parent`, or sets `window.parent` or `parent.Xrm`.
 
 In a script a qualified call is rewritten wherever the script loads. In a page four more rules hold:
 
@@ -1530,7 +1529,7 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
 - A script web resource the page loads that may set `Xrm`, `parent` or `GetGlobalContext` for the
   page (a top-level declaration, an assignment with no `var` around it, or `window.Xrm = ...`
   anywhere) sends the page's calls on that name to manual review. One the inventory holds no
-  content for, or whose file is missing or changed since extraction, does so for `Xrm` and `parent`.
+  content for, or whose file is missing or changed since extraction, does so for all three names.
   A script from outside the inventory is not checked.
 - Form access (`parent.Xrm.Page.getAttribute(...)`) is a manual-review entry at its own line, and so
   is a call in an event attribute such as `onclick`. The page's other calls are still patched.

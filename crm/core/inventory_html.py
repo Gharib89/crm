@@ -255,7 +255,7 @@ def account_page(text: bytes, plan: Plan, pattern: re.Pattern[str]) -> Plan | st
                 " type), which convert does not rewrite",
             )
         )
-        framed = framed or bool(_PARENT_XRM.search(code[max(0, m.end() - 200) : m.end()]))
+        framed = framed or bool(_PARENT_XRM.search(page[max(0, m.end() - 200) : m.end()]))
     noted = framed and PARENT_XRM_NOTE not in plan.notes
     notes = (PARENT_XRM_NOTE, *plan.notes) if noted else plan.notes
     sites = sorted((*plan.unproven, *outside), key=lambda u: u.line)
