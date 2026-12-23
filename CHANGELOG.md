@@ -9,6 +9,39 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.130.0 (2026-12-23)
+
+### Bug Fixes
+
+- **webresource**: Refuse a ledger name that is not valid Unicode text
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+- **webresource**: Refuse a malformed convert ledger and correct the push recovery advice
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+- **webresource**: Refuse a NUL in a ledger path on Windows too
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+### Documentation
+
+- **skills**: Settle the adapter before hand-finished scripts in the migration deploy step
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+- **webresource**: Document push from the convert ledger
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+### Features
+
+- **webresource**: Push a work package's patched web resources from the convert ledger
+  ([#1453](https://github.com/Gharib89/crm/pull/1453),
+  [`aeb64d3`](https://github.com/Gharib89/crm/commit/aeb64d349091274b86aedd7542ebadbdf0221e2c))
+
+
 ## v1.129.10 (2026-12-23)
 
 ### Bug Fixes
