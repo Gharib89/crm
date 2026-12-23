@@ -12,6 +12,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -446,6 +447,18 @@ def test_a_throw_alone_is_no_effect(tmp_path):
 
 
 @needs_node
+def test_an_output_folder_inside_an_es_module_project_works(tmp_path):
+    (tmp_path / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    assert _functions(_run(tmp_path, SAVE, SAVE))["f"]["state"] == "equal"
+
+
+def test_a_harness_that_does_not_start_is_refused_with_its_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("crm.core.inventory_behavior.shutil.which", lambda _name: sys.executable)
+    res = _run(tmp_path, SAVE, SAVE)
+    assert res.exit_code == 1 and "SyntaxError" in res.output
+
+
+@needs_node
 def test_a_timer_alone_is_no_effect(tmp_path):
     source = _f("setTimeout(function () {}, 5);")
     assert _functions(_run(tmp_path, source, source))["f"]["state"] == "not_exercised"
@@ -488,14 +501,14 @@ def test_without_node_the_harness_is_written_and_no_function_reads_equal(tmp_pat
     data = json.loads(res.stdout)["data"]
     assert data["ran"] is False and data["counts"]["equal"] == 0
     assert _script(res)["status"] == "not_run" and _script(res)["functions"] == []
-    assert str(tmp_path / "out" / "harness.js") in data["command"]
+    assert str(tmp_path / "out" / "harness.cjs") in data["command"]
     assert "nothing was compared" in res.stderr
-    assert (tmp_path / "out" / "harness.js").is_file()
+    assert (tmp_path / "out" / "harness.cjs").is_file()
     if NODE is None:
         return
     moved = tmp_path / "moved"
     shutil.copytree(tmp_path / "out", moved)
-    done = subprocess.run([NODE, str(moved / "harness.js")], check=False, capture_output=True)
+    done = subprocess.run([NODE, str(moved / "harness.cjs")], check=False, capture_output=True)
     assert done.returncode == 0, done.stderr
     report = json.loads((moved / "behavior.json").read_text(encoding="utf-8"))
     assert report["counts"] == {"equal": 1, "different": 0, "not_exercised": 1}

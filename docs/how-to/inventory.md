@@ -1581,7 +1581,7 @@ gets a state.
 | `share_run` | the share of each version's statements that ran, 0 to 1 |
 | `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file |
 
-`--out` must be new or empty. It gets `harness.js`, `cases.json`, both versions of each
+`--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
 script, `behavior.json` and one file per script under `evidence/`. A
 [verification result](#verify-work-packages) cites an evidence file by `path` and `sha256`:
 copy it into the results file's folder and give its path from there.
@@ -1590,7 +1590,7 @@ copy it into the results file's folder and give its path from there.
 0039](../adr/0039-node-is-an-optional-external-tool.md)); an older version fails the command
 with exit **1**. Without Node, the folder is still written, `ran` is `false`, `command` holds
 what to run, no function is reported, and a warning goes to stderr. Copy the folder to a
-machine with Node and run `node harness.js` in it: it writes the same `behavior.json` and
+machine with Node and run `node harness.cjs` in it: it writes the same `behavior.json` and
 evidence files.
 
 Exit **0** when no function reads `different`, also when nothing was compared; **1** when one

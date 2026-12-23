@@ -1093,7 +1093,7 @@ def inventory_compare_behavior_cmd(
     reads `equal`, and a value left in a script's own variables is not compared. A script with an
     OData edit is `not_covered` yet.
 
-    --out gets `harness.js`, `cases.json`, the scripts, `behavior.json` and one evidence file
+    --out gets `harness.cjs`, `cases.json`, the scripts, `behavior.json` and one evidence file
     per script, returned as `evidence` (path relative to --out, and sha256) in the form a
     verification result cites. `share_run` is the share of each version's statements that ran.
     Without Node.js the harness is written, `ran` is false, `command` is what to run on another

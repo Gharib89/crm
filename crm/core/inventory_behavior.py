@@ -313,7 +313,7 @@ def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) 
     cases = [_case(out, n, pair) for n, pair in enumerate(pairs, 1)]
     body = {"schema_version": SCHEMA_VERSION, "note": NOTE, "scripts": cases}
     (out / "cases.json").write_text(json.dumps(body, indent=1) + "\n", encoding="utf-8")
-    harness = out / "harness.js"
+    harness = out / "harness.cjs"
     harness.write_text(HARNESS, encoding="utf-8", newline="")
     argv = ["node", str(harness)]
     command = subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
@@ -328,9 +328,10 @@ def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) 
             encoding="utf-8",
             errors="replace",
         )
-        if done.returncode not in (0, 1):
+        written = out / "behavior.json"
+        if done.returncode not in (0, 1) or not written.is_file():
             raise InventoryError(f"the harness failed: {command}: {done.stderr.strip()[-500:]}")
-        report: Any = json.loads((out / "behavior.json").read_text(encoding="utf-8"))
+        report: Any = json.loads(written.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise InventoryError(f"the harness failed: {command}: {exc}") from exc
     return BehaviorReport(command, node, tuple(cast(dict[str, Any], report)["scripts"]))

@@ -133,7 +133,7 @@ out a script that was not compared, then each function's `state`:
 
 - `status` `not_covered` (an OData edit, an HTML page): it needs another test.
 - `status` `not_run`: `reason` says why. When `ran` is `false`, copy the `--out` folder to a
-  machine with Node.js 18 or later and run `node harness.js` in it, then read `behavior.json`
+  machine with Node.js 18 or later and run `node harness.cjs` in it, then read `behavior.json`
   there. An older Node.js on this machine fails the command (exit 1) instead.
 - `different`: explain its `first_difference` before the edit goes further.
 - `equal`: holds for the inputs tried, so read `share_run` for how much of the script they
