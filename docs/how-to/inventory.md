@@ -1458,11 +1458,12 @@ not one per call:
 | was extracted without the stock components (the default scope), so stock tables such as `contact`, and stock columns and relationships, can be missing | extract it again with `--include-system` |
 | has neither problem, but lacks tables that the source's OData v2 calls name | the warning lists them by logical name: check that the extract is of the right org, was made without `--solution`, and is newer than the import of the solutions that hold them |
 
-The table list covers each OData v2 URL whose table name convert can read, a call it does not rewrite
-(`$.ajax`) included. It cannot see a name built at run time, or one joined in another file.
+The table list covers each OData v2 URL whose table name convert can follow to literals in the same
+file, a call it does not rewrite (`$.ajax`) included. It cannot see a name built at run time, one joined in
+another file, or one behind a variable the follow stops at (assigned twice, a function parameter).
 
 The warnings are in `meta.warnings` with `--json`, on stderr without it, and in the ledger's
-`target_warnings`. A manual-review `reason` that a warning explains ends with
+`target_warnings`. A manual-review `reason` that a warning can explain says
 "see `target_warnings` in the ledger": fix the target inventory and run convert again before you work
 those entries by hand. A warning does not change the exit code, and the transforms that need no target
 run as usual.

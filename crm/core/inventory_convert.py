@@ -15,6 +15,8 @@ and writes, under *out* only, per work package:
   the transform cannot prove.
 - in the same ``ledger.json``, the **residual sites**: what each rule still finds in each file
   after the emit gate, whether or not a transform wrote an entry,
+- with a target inventory, also in ``ledger.json``, the **target warnings**: why that inventory
+  cannot support the OData v2 rewrite (`check_target`),
 - with a source map and the repository, ``<project>.diff`` and ``<project>.patched.csproj``
   for each plug-in assembly the map matches to one project: the SDK-style retarget
   (`inventory_csproj`), its ledger entry keyed by the assembly and held in its work packages.

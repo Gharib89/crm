@@ -40,7 +40,10 @@ SCRIPTS = {
     "variable": f'var base = "{SVC}";\nvar path = "/new_VarSet?$select=new_Name";\n'
     + _get("base + path"),
     "ajax": f'$.ajax({{ url: "{SVC}/new_AjaxSet?$select=new_Name" }});\n',
-    "ajax-split": f'var root = "{SVC}";\n$.ajax({{ url: "{SVC}" + "/new_JoinSet" }});\n',
+    "ajax-split": f'var root = "{SVC}";\n$.ajax({{ url: root + "/new_JoinSet" }});\n',
+    "ajax-variable": f'var root = "{SVC}", url = root + "/new_HeldSet";\n$.ajax({{ url: url }});\n',
+    "ajax-either": f'var url = given || "{SVC}/new_EitherSet";\n$.ajax({{ url: url }});\n',
+    "ajax-or": f'var b = "{SVC}";\n$.ajax({{ url: given || b + "/new_OrSet" }});\n',
     "template": f"$.ajax({{ url: `{SVC}/new_TickSet(guid'${{id}}')` }});\n",
     "comment": f"// {SVC}/new_CommentSet\n" + _get(f'"{SVC}/AccountSet?$select=Name"'),
     "context": "var u = Xrm.Page.context.getClientUrl();\n",
@@ -51,7 +54,10 @@ PAGE = (
     + "</script></head></html>\n"
 )
 
-MISSING = "contact, new_ajax, new_join, new_page, new_split, new_tick, new_var"
+MISSING = (
+    "contact, new_ajax, new_either, new_held, new_join, new_or, new_page, new_split, new_tick,"
+    " new_var"
+)
 """Every table the scripts name that `COMPLETE` lacks, as the warning lists them."""
 
 ATTRS = {"name": "String", "accountid": "Uniqueidentifier"}

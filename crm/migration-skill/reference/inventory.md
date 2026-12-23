@@ -20,17 +20,18 @@ stage, and record the org's version beside the folder
   an interruption re-run the identical command into the same folder: it resumes
   from the checkpoint.
 - **Extract every stage with the same scope, and write the scope into the stage
-  notes**, because a diff across two scopes compares different things. The
-  exception is a migrated solution imported managed: extract it with
-  `--solution` and diff it against the default-scope source (below). The default
+  notes**, because a diff across two scopes compares different things. Two
+  extracts differ: the target inventory for convert (below), which no stage diff
+  reads, and a migrated solution imported managed, which you extract with
+  `--solution` and diff against the default-scope source (below). The default
   scope leaves stock components out, so audit a managed component customized in
   place that stayed under its managed owner (CRM 2011 moves a customized one to the
   `Active` solution, which the default keeps), or a step registered on a managed assembly, with a full-scope extract.
-- **Extract the conversion target with the stock components included**, in a folder of its
-  own. It is the inventory `crm inventory convert` reads Web API names from, and legacy
-  calls name stock tables such as `contact`, which the default scope leaves out. Extract
-  the v9 or online target after its solutions are imported, and keep this extract out of
-  the stage diffs, whose scope differs.
+- **Extract the target inventory for convert from the whole org, stock components
+  included**, in a folder of its own. `crm inventory convert` reads Web API names from it,
+  and legacy calls name stock tables such as `contact`, which a stage or one-solution
+  extract can lack. Take it from the org the patched code will run on, after its solutions
+  are imported.
 - **Extract a Dataverse online ribbon with custom rules or labels with
   `--solution`, or treat it as unread.** A whole-org online run records a partial
   `ribbon_diff`.

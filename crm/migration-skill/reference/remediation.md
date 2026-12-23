@@ -62,10 +62,11 @@ A task missing a field names it as an unknown.
 
 Run `crm inventory convert` after `assess` and `packages`. The `crm` skill's
 convert page (`inventory-convert.md`) owns which calls it rewrites and how
-`ledger.json` reads. Its conversion target is the full-scope extract
-`reference/inventory.md` describes. Clear `target_warnings` before you work the ledger:
-fix the target inventory and convert again, or, where no better extract can be had,
-record each warning as an unknown. Then work from the ledger:
+`ledger.json` reads. Give it the target inventory `reference/inventory.md`
+describes. Clear `target_warnings` before you work the ledger: fix the target inventory
+and run convert again; `assess` and `packages` stand, since they do not read it. Where a
+warning stays after a correct extract, or no better extract can be had, record it as an
+unknown and keep its `manual-review` entries as tasks. Then work from the ledger:
 
 - **A `patched` entry is a proposal** until the package's verification
   requirements pass. Review it, apply it and prove the tree carries it (below),
@@ -79,7 +80,7 @@ record each warning as an unknown. Then work from the ledger:
   also when no entry explains it.
 - A component with no ledger entry still needs its remediation task.
 
-Done when every package task, every `unplaced` finding and every unknown edge in
+Done when `target_warnings` is empty or each warning is a recorded unknown, every package task, every `unplaced` finding and every unknown edge in
 `index.json` has its six fields or a named unknown, and every `manual-review`
 ledger entry and every `residual_sites` row whose `sites` is not 0 has a task.
 
@@ -104,7 +105,7 @@ stop at the first gate that fails.
    is `true` when the ledger held a patch): re-run `map-source` against the
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
-   re-run convert from a fresh extract; `not_checkable` rows stay tasks.
+   re-run convert from a fresh extract of the deployed code; `not_checkable` rows stay tasks.
 5. Build and check in the repository's own toolchain. Gate: green.
 6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.

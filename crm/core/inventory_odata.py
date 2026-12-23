@@ -141,7 +141,7 @@ _REEXTRACT = (
     " with `crm inventory extract`"
 )
 _SEE = "; see `target_warnings` in the ledger"
-"""Ends a refusal that a `check_target` warning explains."""
+"""Added to a refusal that a `check_target` warning can explain."""
 _OWNERS = ("systemuser", "team")
 """The entities an owner lookup points at, all through its one relationship to ``owner``."""
 
@@ -180,6 +180,7 @@ def read_target(folder: Path) -> Target:
                 for each in _OWNERS if to == "owner" else (to,):
                     lookup[each] = str(f["navigation_property"])
     entities: dict[str, TargetEntity] = {}
+    stock_left_out = inv.scope.system == "excluded"
     for r in inv.records:
         if r.kind == "entity":
             name = str(r.fields["logical_name"])
@@ -194,12 +195,12 @@ def read_target(folder: Path) -> Target:
                 date_only=frozenset(dates.get(name, ())),
                 navigation=navs.get(name, {}),
                 unwritable=_REEXTRACT.format(what=stale) if stale else None,
-                partial=inv.scope.system == "excluded",
+                partial=stock_left_out,
             )
     return Target(
         entities,
         clears_lookups=inv.source.platform == "cloud",
-        stock_left_out=inv.scope.system == "excluded",
+        stock_left_out=stock_left_out,
     )
 
 
@@ -459,6 +460,13 @@ def _flatten(node: Node) -> list[Node]:
     if node.type == "binary_expression" and op is not None and op.text == b"+" and left and right:
         return _flatten(left) + _flatten(right)
     return [node]
+
+
+def _is_plus(node: Node | None) -> bool:
+    """Whether *node* is one ``<a> + <b>``."""
+    if node is None or node.type != "binary_expression":
+        return False
+    return any(c.type == "+" for c in node.children)
 
 
 def _literal(node: Node) -> str | None:
@@ -1115,17 +1123,6 @@ def _shared(
     return next((b for b in via if {r.id for r in scopes.reads.get(b, [])} - reached[b]), None)
 
 
-def _whole(s: Node) -> Node:
-    """The largest ``+`` or parenthesized expression around the literal *s*."""
-    top = s
-    while top.parent is not None and top.parent.type in (
-        "binary_expression",
-        "parenthesized_expression",
-    ):
-        top = top.parent
-    return top
-
-
 def _tables(leaves: list[_Leaf]) -> set[str]:
     """The logical name of each table the v2 URL made of *leaves* names in its literals."""
     text = "".join(
@@ -1137,7 +1134,12 @@ def _tables(leaves: list[_Leaf]) -> set[str]:
 
 def _unreached(s: Node, scopes: _Scopes) -> str:
     """Why the v2 literal *s*, which no ``open`` call's URL reaches, is not rewritten."""
-    top = _whole(s)
+    top = s
+    while top.parent is not None and top.parent.type in (
+        "binary_expression",
+        "parenthesized_expression",
+    ):
+        top = top.parent
     p = top.parent
     if p is None:
         return _OUTSIDE
@@ -1176,15 +1178,21 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
     written, a non-literal piece, as it would be had the follow not taken it. Rewrites are all
     or nothing per variable: a followed variable is rewritten only when every read of it sits
     in a call that converts, and every such call wants the same text from it.
+
+    The plan's tables come from every string and ``+`` chain of the file, so a URL that no
+    ``open`` call takes (``$.ajax``) names its table too.
     """
     stack = [root]
     strings: list[Node] = []
+    chains: list[Node] = []
     calls: list[tuple[Node, Node]] = []
     while stack:
         node = stack.pop()
         stack.extend(node.children)
         if node.type in ("string", "template_string") and _V2.search(node.text or b""):
             strings.append(node)
+        if _is_plus(node) and not _is_plus(node.parent):
+            chains.append(node)
         args = node.child_by_field_name("arguments")
         if _opens(node) and args and len(args.named_children) >= 2:
             calls.append((node, args.named_children[1]))
@@ -1236,9 +1244,8 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
                 reason += f"; `{shared[1]}` is shared, so the calls that read it stay unchanged too"
         unproven.append(Unproven.at(x.call, reason))
     seen = {h.id for x in sites for h in x.hits}
-    unreached = [s for s in strings if s.id not in seen]
-    unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in unreached)
-    urls = [x.leaves for x in sites] + [_expand(_whole(s), scopes) for s in unreached]
+    unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in strings if s.id not in seen)
+    urls = [*strings, *chains] if strings else []
     done = [x for x in sites if x.reason is None]
     edits = sorted(
         {(e.start, e.end, e.text): e for x in done for e in x.edits}.values(), key=lambda e: e.start
@@ -1249,7 +1256,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
         tuple(unproven),
         cleared=len({h.id for x in done for h in x.hits}),
         adapter=tuple(u for x in done for u in x.selected),
-        tables=frozenset[str]().union(*map(_tables, urls)),
+        tables=frozenset[str]().union(*(_tables(_expand(u, scopes)) for u in urls)),
     )
 
 
