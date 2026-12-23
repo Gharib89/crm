@@ -1552,10 +1552,13 @@ records calls, and the function's `stubbed` lists it.
 reads or a configuration object that loading sets. Each function is called on a fresh load, so
 check an edit to such a value by reading it.
 
-Read `stopped` on an `equal` function: it says in how many input sets the call threw, did not
-return within a second, left more than 100 delayed calls or returned a function, which the run
-does not call. What came after that point was not compared, and after two calls that do not
-return the remaining input sets are not tried.
+Read `stopped` on an `equal` function: it names what was not compared, and in how many input
+sets. That is the rest of a call that threw, did not return within a second or left more than
+100 delayed calls, and a returned function, which the run does not call. After two calls that
+do not return, the remaining input sets are not tried.
+
+Timer code given as a string is compared as text and not run, so an edit from
+`setTimeout("go()", 5)` to `setTimeout(go, 5)` reads `different`.
 
 A context parameter the edit adds (`executionContext`, `formContext`, `primaryControl`) gets the
 context wherever it stands, and the other parameters get the original's values by position. The
@@ -1594,4 +1597,4 @@ does, or when the run is refused (an input that cannot be read or no longer matc
 a convert output that patched no web resource, a used `--out` folder or one inside an input, a
 harness that failed); **2** for a wrong mix of inputs or a path that does not exist. Read each
 script's `status` and the `counts` with the exit code: a warning on stderr says when no
-function had an effect to compare.
+function had an effect to compare, or when some scripts did not run.

@@ -537,35 +537,47 @@ function standIn(set, limits) {
   for (const name of Object.keys(known)) define(name, known[name]);
   Object.defineProperty(global, "location", { get: () => place, set(v) { place.href = v; }, configurable: true, enumerable: false });
   const own = (value, k) => { const d = Object.getOwnPropertyDescriptor(value, k); return d && "value" in d ? d.value : undefined; };
-  let result;
-  Object.defineProperty(global, "returnValue", { get: () => result, set(v) { result = v; record("page", "returnValue", [v]); }, configurable: true, enumerable: false });
-  const before = new Map(Object.getOwnPropertyNames(global).map((name) => [name, own(global, name)]));
+  const written = { returnValue: undefined, name: "", status: "" };
+  for (const name of Object.keys(written)) {
+    Object.defineProperty(global, name, { get: () => written[name], set(v) { written[name] = v; record("page", name, [v]); }, configurable: true, enumerable: false });
+  }
+  const current = (name) => {
+    const d = Object.getOwnPropertyDescriptor(global, name);
+    return d && !("value" in d) && Object.prototype.hasOwnProperty.call(written, name) ? written[name] : own(global, name);
+  };
+  const before = new Map(Object.getOwnPropertyNames(global).map((name) => [name, current(name)]));
   const native = new Set();
   for (const v of before.values()) if (typeof v === "function" && !labels.has(v) && v.prototype) native.add(v.prototype);
-  native.add(FixedDate.prototype).add(Object.getPrototypeOf(function* () {}).prototype);
-  /* What the engine's own classes and the Xrm stand-in hold, to find what a script adds to them. */
+  native.add(FixedDate.prototype);
+  for (const f of [function* () {}, async function* () {}]) native.add(Object.getPrototypeOf(f).prototype);
+  /* What the engine's own objects and the stand-ins hold, to find what a script adds to them. */
   const stock = [];
   const hold = (keys, value) => stock.push({ keys, value, held: new Map(Object.getOwnPropertyNames(value).map((k) => [k, own(value, k)])) });
   for (const [name, value] of before) {
-    if (typeof value !== "function" || labels.has(value) || name === "XMLHttpRequest") continue;
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) continue;
+    if (value === Xrm || (labels.has(value) && value !== FixedDate)) continue;
     hold([name], value);
-    if (value.prototype) hold([name, "prototype"], value.prototype);
+    if (typeof value === "function" && value.prototype) hold([name, "prototype"], value.prototype);
   }
-  hold(["Xrm"], Xrm);
-  for (const name of Object.keys(Xrm)) if (typeof Xrm[name] === "object") hold(["Xrm", name], Xrm[name]);
+  const holdAll = (keys, value) => {
+    if (value === null || typeof value !== "object" || stock.some((s) => s.value === value)) return;
+    hold(keys, value);
+    for (const k of Object.keys(value)) holdAll(keys.concat([k]), own(value, k));
+  };
+  holdAll(["Xrm"], Xrm);
   /* The globals the script made or replaced, and its top-level lexical names. */
   function made(lexical) {
-    const found = Object.keys(lexical).map((name) => [name, lexical[name]]);
+    const found = Object.keys(lexical).map((name) => [[name], lexical[name]]);
     for (const name of Object.getOwnPropertyNames(global)) {
-      const value = own(global, name);
-      if (name !== "__crm_step" && (!before.has(name) || before.get(name) !== value)) found.push([name, value]);
+      const value = current(name);
+      if (name !== "__crm_step" && (!before.has(name) || before.get(name) !== value)) found.push([[name], value]);
     }
-    return found.map(([name, value]) => [[name], value]);
+    return found;
   }
   function extended() {
     const found = [];
     for (const { keys, value, held } of stock) {
-      if (own(global, keys[0]) !== before.get(keys[0])) continue;
+      if (current(keys[0]) !== before.get(keys[0])) continue;
       for (const k of Object.getOwnPropertyNames(value)) {
         const now = own(value, k);
         if (!held.has(k) || held.get(k) !== now) found.push([keys.concat([k]), now]);
