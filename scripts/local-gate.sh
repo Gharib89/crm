@@ -92,7 +92,7 @@ fi
 # The checks left to CI, one per line: <check>|<CI leg>, the check named as
 # check.sh reports it, the leg as the ship profile's `## CI` names it. `full`
 # runs every other check. A check stays here unless its leg runs on every PR.
-# Empty until scripts/check.sh takes `full --skip <check>`.
+# Empty, so every check runs here: which ones to leave to CI is the owner's choice.
 DEFERRED=''
 
 if [ -z "$venv" ]; then                  # every lane: a fresh worktree has no dependencies yet
