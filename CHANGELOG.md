@@ -9,6 +9,51 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.131.0 (2026-12-23)
+
+### Bug Fixes
+
+- **inventory**: Compare-behavior finds destructured and aliased functions and keeps error-like text
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior finds functions added to Date, Math and the form
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior keeps the start of a harness error, where Node names the cause
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior leaves script variables out and finds functions added to built-ins
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior records state, prototypes and rejections instead of reading equal
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior records timers, shared variables, window moves and removed
+  listeners ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+- **inventory**: Compare-behavior runs inside an ES module project and shows why a harness did not
+  start ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+### Documentation
+
+- **inventory**: Compare-behavior how-to, ADR 0039, glossary and shipped skills
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+### Features
+
+- **inventory**: Compare-behavior runs the original and the edited script side by side
+  ([#1455](https://github.com/Gharib89/crm/pull/1455),
+  [`779352e`](https://github.com/Gharib89/crm/commit/779352e7c906cd3a71a5310c2b3ac1082316652e))
+
+
 ## v1.130.0 (2026-12-23)
 
 ### Bug Fixes
