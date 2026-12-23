@@ -323,7 +323,7 @@ def test_an_object_literal_helper_is_threaded_through_its_dotted_name(tmp_path):
     ("call", "reason"),
     [
         ("this.leaf()", "other than as a direct call"),
-        ("ns['leaf']()", "line 6 reads it by its key"),
+        ("ns['leaf']()", "line 6 names it by a string key"),
         ("wire(ns)", "ns at line 6 may replace or change its object"),
     ],
 )

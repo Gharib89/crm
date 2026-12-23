@@ -889,7 +889,8 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
     The proof is an allowlist: past the literal's own assignment, the file may only reach the
     object to read or set a member it names. A write, an alias, an argument (``Object.assign``)
     or a computed key could each put another function under a method's name. An object further
-    left in a dotted name (``Org`` in ``Org.Acct``) may be set up in any way before the literal.
+    left in a dotted name (``Org`` in ``Org.Acct``) may be set up in any way before a literal at the
+    top level; inside a function that name may be a local or a parameter, so it gets no such leave.
     """
     keys: list[bytes | None] = []
     for member in literal.named_children:
@@ -910,7 +911,8 @@ def _literal_problem(literal: Node, held: bytes, uses: Mapping[bytes, list[Node]
         for use in uses.get(part, []):
             if _reads_known_member(use) or (use.parent == up and use.end_byte < literal.start_byte):
                 continue
-            if part == last or use.start_byte > literal.start_byte or _function_around(use) != home:
+            setup = use.start_byte < literal.start_byte and _function_around(use) is None
+            if part == last or home is not None or not setup:
                 line = use.start_point.row + 1
                 return f"{part.decode()} at line {line} may replace or change its object"
     return None
@@ -934,7 +936,9 @@ def _literal_problems(nodes: list[Node]) -> dict[int, str]:
             if problem is not None:
                 problems[value.id] = problem
             elif indexed:
-                problems[value.id] = f"line {indexed[0].start_point.row + 1} reads it by its key"
+                problems[value.id] = (
+                    f"line {indexed[0].start_point.row + 1} names it by a string key"
+                )
     return problems
 
 

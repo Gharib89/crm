@@ -495,11 +495,13 @@ METHOD = "function () { return Xrm.Page.data; }"
         f"var Ns = {{ onChange: {METHOD} }};\nObject.assign(Ns, other);",
         f"var Ns = {{ onChange: {METHOD} }};\nNs[name](1);",
         f"var Ns;\nif (old) {{ Ns = other; }} else {{ Ns = {{ onChange: {METHOD} }}; }}",
+        f"function swap() {{ Org = other; }}\nOrg.Ns = {{ onChange: {METHOD} }};",
+        f"function init(Org) {{ Org.Ns = {{ onChange: {METHOD} }}; }}",
         f"function init() {{ var Ns = {{ onChange: {METHOD} }}; }}",
     ],
 )
 def test_a_literal_whose_method_may_be_replaced_is_manual_review(tmp_path, js):
-    name = "Org.Ns.onChange" if js.startswith("Org") else "Ns.onChange"
+    name = "Org.Ns.onChange" if "Org" in js else "Ns.onChange"
     xml = _xml(_event("onchange", _handler(name)))
     run = _pipeline(tmp_path, {LIB: js + "\n"}, {"Main": xml})
     assert not list(run["out"].rglob("*.patched*"))
