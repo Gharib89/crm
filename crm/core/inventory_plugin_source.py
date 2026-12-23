@@ -111,6 +111,9 @@ _DIRECTIVE_OR_TEXT = re.compile(
     """,
     re.VERBOSE | re.MULTILINE | re.DOTALL,
 )
+_PATTERN_PARTS = frozenset(
+    ("argument_list", "argument", "tuple_expression", "identifier", "discard", "comment")
+)
 _CONDITIONALS = frozenset(("preproc_if", "preproc_elif", "preproc_else"))
 _ERROR_ONLY = re.compile(rb"\s*#[^\S\r\n]*error\b[^\r\n]*\s*")
 
@@ -186,7 +189,8 @@ def _is_var_pattern(node: Node) -> bool:
     """Whether the call *node* is really a ``var (a, b)`` pattern the grammar read as a call.
 
     Every version reads ``o is var (a, b)`` as a call of ``o is var``, and 0.25 reads
-    ``case var (a, b)`` as a call of ``var``.
+    ``case var (a, b)`` as a call of ``var``. A pattern holds only names, so any other argument
+    makes it a call of a method named ``var``.
     """
     function = node.child_by_field_name("function")
     if node.type != "invocation_expression" or function is None:
@@ -195,7 +199,15 @@ def _is_var_pattern(node: Node) -> bool:
         if function.type == "member_access_expression":
             return False
         function = function.children[-1]
-    return function.text == b"var"
+    if function.text != b"var":
+        return False
+    stack = [node.child_by_field_name("arguments")]
+    while stack:
+        part = stack.pop()
+        if part is None or part.type not in _PATTERN_PARTS:
+            return False
+        stack.extend(part.named_children)
+    return True
 
 
 def _is_positional_pattern(node: Node) -> bool:

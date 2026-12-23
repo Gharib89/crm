@@ -571,8 +571,14 @@ def test_a_local_in_a_switch_section_hides_the_type_in_the_other_sections() -> N
     assert _uses(body, "using System.IO;") == {}
 
 
-def test_the_arguments_of_a_method_named_var_are_read() -> None:
-    assert _uses("x.var(File.Open(p));", "using System.IO;") == {"System.IO.File": [(3, 7)]}
+@pytest.mark.parametrize(
+    "body",
+    ["x.var(\nFile.Open(p));", "var(\nFile.Open(p));", "var a = var(1,\nFile.Open(p));"],
+    ids=["member", "bare", "value"],
+)
+def test_the_arguments_of_a_method_named_var_are_read_and_bind_nothing(body: str) -> None:
+    found = _uses(f"{body}\nFile.Delete(p);", "using System.IO;")
+    assert found == {"System.IO.File": [(4, 1), (5, 1)]}
 
 
 @pytest.mark.parametrize(
