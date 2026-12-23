@@ -65,7 +65,7 @@ separate files.
   `unattached_gaps` counts extraction gaps that name no component.
 - **Quote the evidence**: a script hit carries the artifact `path`, `sha256` and match
   `locations` (line, column); a registration hit carries the `field` and `value`; a form
-  or ribbon hit carries the flagged `registrations`. The fix and the Microsoft Learn
+  or ribbon hit carries the flagged `registrations`. The fix and the
   sources of each rule hit are under `rules_hit`.
 - **Read `counts.by_class`, not the exit code**: a blocker exits 0. With `--in-use` or
   `--exclude-unknown`, the counts and each `uncovered_kinds` count cover only the rows

@@ -448,7 +448,7 @@ def inventory_packages_cmd(
     holds (an entity, a system web resource) is listed in index.json instead.
     --findings (the file `crm inventory assess --out` wrote) adds each blocker,
     deprecated, optional and unknown finding to the package holding its
-    component, keeping its class, rule id, evidence and Microsoft Learn sources,
+    component, keeping its class, rule id, evidence and its rule's sources,
     and counts them per package; a clear finding is not merged, a finding whose
     component is in no package is listed as unplaced, and a findings file made
     from another inventory exits 1. A blocker or deprecated finding on a process

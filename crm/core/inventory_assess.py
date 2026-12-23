@@ -2,10 +2,10 @@
 
 A **compatibility rule** classifies one kind of component for one migration
 step: the source versions and targets it applies to, a class (``blocker``,
-``deprecated``, ``optional``), a detection, the fix and the Microsoft Learn
-pages that justify it. The rules ship as data, ``crm/rules/compatibility-rules.json``
-(format: ``crm/schemas/compatibility-rules-v1.schema.json``). `assess` gives every
-component of a covered kind at least one **compatibility finding**, keyed by
+``deprecated``, ``optional``), a detection, the fix and the sources
+that justify it, at least one a Microsoft Learn page. The rules ship as data,
+``crm/rules/compatibility-rules.json`` (format: ``crm/schemas/compatibility-rules-v1.schema.json``).
+`assess` gives every component of a covered kind at least one **compatibility finding**, keyed by
 component key: a rule's class with its evidence, ``unknown`` with a reason (no
 rule selects it, an extraction gap, a kind not read complete, a field or artifact
 the rule needs is missing) or ``clear`` (the rules that apply found nothing). A kind
@@ -878,7 +878,7 @@ def dump_findings(result: AssessResult, *, generated_at: str | None = None) -> s
 class FindingsFile:
     """A findings file read back: the inventory it was made from, its findings, each rule's sources.
 
-    *sources* maps a rule id to the Microsoft Learn URLs that justify it, so a
+    *sources* maps a rule id to the URLs that justify it, so a
     reader can keep a finding's provenance without the rules file. *version* is the inventory's
     ``source.version`` text, *rules_sha256* the rules file the run used, *source_hosts* the hosts
     it searched for, *usage_filtered* the findings and uncovered-kind records `--in-use` or

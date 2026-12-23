@@ -751,7 +751,8 @@ crm --json inventory packages ./inv-v9 --source-map ./source-map.json \
 `--findings FILE` (optional) reads the file `crm inventory assess --out` wrote. Each
 blocker, deprecated, optional and unknown finding whose component is in a package joins
 that package's `findings` list as a `compatibility` finding, keeping its `class`, `rule`
-id, `evidence` and `sources` (the Microsoft Learn pages of its rule). A shared library's
+id, `evidence` and `sources` (the pages its rule cites, at least one on
+Microsoft Learn). A shared library's
 finding appears once, in the package holding the library. `clear` findings are not
 merged. A `blocker` or `deprecated` finding on a process creates a package for the
 process's group when no package holds it: an isolated dialog or workflow becomes a package
