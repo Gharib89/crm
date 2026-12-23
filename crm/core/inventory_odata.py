@@ -776,6 +776,11 @@ class Scopes:
         """The variable each assigned value is held in, by the id of the value's node."""
         return {v.id: b for b, values in self.values.items() for v in values}
 
+    @staticmethod
+    def follows(node: Node, call: Node) -> bool:
+        """Whether *node* runs after *call*: below it, in its function or a callback there."""
+        return node.start_byte >= call.end_byte and _encloses(_scope(call), node)
+
     def why_not_at(self, b: _Binding, read: Node) -> str | None:
         """Why the follow cannot take *b* to its value at *read*, or None when it can."""
         why = self.why_not(b)

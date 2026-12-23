@@ -186,7 +186,11 @@ GOOD = {
     'Xrm.WebApi["createRecord"]("account", d);',
     "run-time-version": 'fetch("/api/data/v" + v + "/accounts?$select=name");\n'
     'fetch("/api/data/v9." + minor + "/accounts?$select=name");\n'
-    'fetch("/api/data/" + v + "/accounts?$select=name");',
+    'fetch("/api/data/" + v + "/accounts?$select=name");\n'
+    'fetch("/api/data/v" + p[0] + "." + p[1] + "/accounts?$select=name");\n'
+    'fetch(`/api/data/v${p[0]}.0/accounts?$select=name`);',
+    "feature-test": 'if (Xrm.WebApi && Xrm.WebApi.createRecord) {\n'
+    'Xrm.WebApi.deleteRecord("account", id); }',
     "logged-record": 'var d = {name: "x"};\nconsole.log(JSON.stringify(d));\n'
     'Xrm.WebApi.createRecord("account", d);',
     "comment": f'// fetch("{API}/nopes")\nXrm.WebApi.deleteRecord("account", id);',
@@ -284,6 +288,26 @@ BAD = {
         f"send(`GET {API}/accounts?$select=nope HTTP/1.1\n\nGET {API}/nopes HTTP/1.1\n`);",
         [(1, PROP, "nope", A), (3, SET, "nopes", "the target")],
     ),
+    "split-version": (
+        'fetch(u + "/api/data/v" + p[0] + "." + p[1] + "/nopes?$select=nope");',
+        [(1, SET, "nopes", "the target")],
+    ),
+    "beside-a-deleted-key": (
+        'var d = {name: "x", nope: 1};\ndelete d["@odata.etag"];\n'
+        'd["primarycontactid@odata.bind"] = "/contactz(1)";\n'
+        'Xrm.WebApi.updateRecord("account", id, d);',
+        [(1, PROP, "nope", A), (3, SET, "contactz", "the target")],
+    ),
+    "nested-key-set-before-the-call": (
+        "var c = {};\nvar d = {primarycontactid: c};\nc.nope = 1;\n"
+        'Xrm.WebApi.createRecord("account", d);',
+        [(3, PROP, "nope", C)],
+    ),
+    "key-set-in-a-helper-below": (
+        'var d = {};\nfunction save() { fill(); Xrm.WebApi.createRecord("account", d); }\n'
+        "function fill() { d.nope = 1; }",
+        [(3, PROP, "nope", A)],
+    ),
     "webapi-nested-body": (
         'Xrm.WebApi.createRecord("account", {primarycontactid: {nope: 1}});',
         [(1, PROP, "nope", C)],
@@ -376,6 +400,15 @@ RUN_TIME = {
     "record-in-another": "var d = {};\nvar r = {data: d};\nr.data.nope = 1;\n"
     'Xrm.WebApi.createRecord("account", d);',
     "option-as-a-key": f'$.ajax({{url: "{API}/accounts", data: {{$select: "nope"}}}});',
+    "version-and-path": 'fetch(u + "/api/data/v" + v + path + "?$select=nope");',
+    "version-returned": 'function base() { return u + "/api/data/v" + v; }',
+    "replaced-in-place": f'var u = "{API}/accounts?$select=COLS";\n'
+    'u = u.replace("COLS", c);\nfetch(u);',
+    "method-off-an-alias": 'var api = Xrm.WebApi;\nvar del = api.deleteRecord;\ndel("nope", id);',
+    "key-set-in-a-callback": 'var d = {name: "x"};\nXrm.WebApi.createRecord("account", d)'
+    ".then(function (r) { d.result = r.id; });",
+    "deleted-run-time-key": 'var d = {name: "x", tmp: 1};\nfor (var k in d) delete d[k];\n'
+    'Xrm.WebApi.createRecord("account", d);',
     "deleted-key": 'var d = {name: "x", tmp: 1};\ndelete d.tmp;\n'
     'Xrm.WebApi.createRecord("account", d);',
     "key-set-after-the-call": 'var d = {name: "x"};\nXrm.WebApi.createRecord("account", d);\n'
@@ -470,6 +503,12 @@ def test_a_name_in_another_case_on_no_known_table_can_be_one_outside_the_scope(c
     code, envelope = check(script, scope=SOLUTION)
     assert (code, _status(envelope)) == (0, "not_run")
     assert _names(envelope, "not_answered") == [(1, NAV, "PrimaryContactId", "any table")]
+
+
+def test_a_name_the_target_cannot_answer_stays_so_where_the_script_changes_it(check):
+    script = f'fetch("{API}/incidents(1)?$select=COLS".replace("COLS", c));'
+    code, envelope = check(OK_CALL + script, scope=SOLUTION)
+    assert (code, _status(envelope)) == (0, "not_run")
 
 
 def test_a_surrogate_escape_does_not_break_the_terminal_output(check):

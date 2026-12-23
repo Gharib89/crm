@@ -1847,7 +1847,7 @@ follows it (after a name with a capital, a record id the script spells out).
 |---|---|
 | `unknown` | the target does not have this name; `reason` gives the right spelling where only the case differs |
 | `not_answered` | the target inventory cannot tell: the table is outside its scope, or the extract did not record that kind of name |
-| `unchecked` | the check could not look the name up, and `reason` says why: the script builds it at run time, no inventory records it (a function, an action, a name in FetchXML), or the check cannot tell which table it belongs to |
+| `unchecked` | the check could not look the name up, and `reason` says why: the script builds it at run time, no inventory records it (a function, an action, a name in FetchXML), the check cannot tell which table it belongs to, or the script can still change the name or the record (a text method such as `.replace`, a `delete`, a key set after the call) |
 
 **A pass does not cover the names listed as `unchecked`,** and it does not make a work package
 `complete`: that needs [`crm inventory verify`](#verify-work-packages). The keys of a body sent with

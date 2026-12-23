@@ -48,9 +48,9 @@ _HOLE = "\x00"
 
 _API_PATH = "api/data/"
 _API = re.compile(
-    rf"(?<!\w){_API_PATH}(?:v(?:\d*\.)?\x00(?=/)|v[\d.]+|\x00(?=[/?]|$))", re.IGNORECASE
+    rf"(?<!\w){_API_PATH}(?:v\d+\.\d+|v[\d.\x00]*(?=/|$)|v[\d.]+|v?\x00)", re.IGNORECASE
 )
-"""The address up to its version, which can be built at run time where a path follows it."""
+"""The address up to its version, any part of which can be built at run time."""
 _URL_END = re.compile(r"\s+HTTP/\d|#")
 """What ends a URL in a longer text: the protocol of a ``$batch`` request line, or a fragment."""
 _NAME = re.compile(r"[A-Za-z_]\w*")
@@ -73,10 +73,13 @@ _KEEPS_RECORD = re.compile(
     r"|(?:\.|\[['\"])(?:createRecord|updateRecord)(?:['\"]\])?$"
 )
 """The calls that take a record and leave its keys alone."""
+_ADDS = re.compile(r"(?:\.|\[['\"])(?:push|unshift|splice)(?:['\"]\])?$")
 _LITERALS = frozenset(("string", "template_string", "number", "true", "false", "null", "undefined"))
 _EXECUTES = frozenset(("execute", "executeMultiple"))
 _MEMBERS = ("member_expression", "subscript_expression")
 _TEXTS = ("string", "template_string", "property_identifier")
+_TESTS = ("binary_expression", "unary_expression", "parenthesized_expression")
+"""What a method stands in where the script only tests that it is there."""
 _ASSIGNS = ("assignment_expression", "augmented_assignment_expression")
 _METADATA_SETS = frozenset(
     (
@@ -242,7 +245,9 @@ class _Reader:
     records: set[tuple[int, str]] = field(default_factory=set[tuple[int, str]])
     """The variables whose record is being read, so one that holds itself ends."""
     unsettled: str = ""
-    """Why a name being read may not be the one that is sent; a miss is then unchecked."""
+    """Why a name being read may not be the one that is sent; an unknown one is then unchecked."""
+    deleted: frozenset[str] = frozenset()
+    """The keys the script deletes from the record being read."""
 
     def __post_init__(self) -> None:
         self.nodes = walk(self.root)
@@ -268,7 +273,7 @@ class _Reader:
         name = name or text.name
         if answer.state == FOUND:
             self.found.add((text.line, kind, name, on))
-        elif self.unsettled:
+        elif self.unsettled and answer.state == UNKNOWN:
             self._unchecked(text.line, kind, name, on, self.unsettled)
         else:
             self.rows[NameRow(answer.state, text.line, kind, name, on, answer.reason)] = None
@@ -310,12 +315,8 @@ class _Reader:
         method = _raw(prop).strip("'\"") if prop is not None else ""
         if receiver is None or (method not in _METHODS and method not in _EXECUTES):
             return
-        if receiver.type == "identifier":
-            binding = self.scopes.resolve(receiver)
-            if binding is not None and self.scopes.why_not_at(binding, receiver) is None:
-                receiver = self.scopes.values[binding][0]
         args = [a for a in given.named_children if a.type != "comment"]
-        if not _WEBAPI.search(re.sub(r"\s+", "", _raw(receiver))):
+        if not self._is_webapi(receiver):
             if method in _METHODS and args:
                 why = f"this check cannot tell that `{_short(receiver)}` is Xrm.WebApi"
                 self._unchecked(_line(args[0]), TABLE, _short(args[0]), _TARGET, why)
@@ -332,25 +333,34 @@ class _Reader:
             if args[options].type not in ("null", "undefined"):
                 self._options(self._text_of(args[options]), table)
         if record is not None and len(args) > record:
-            self._body(args[record], table)
+            self._body(args[record], table, call)
+
+    def _is_webapi(self, node: Node) -> bool:
+        """Whether *node* is ``Xrm.WebApi``, directly or through a variable."""
+        if node.type == "identifier":
+            binding = self.scopes.resolve(node)
+            if binding is not None and self.scopes.why_not_at(binding, node) is None:
+                node = self.scopes.values[binding][0]
+        return _WEBAPI.search(re.sub(r"\s+", "", _raw(node))) is not None
 
     def _renamed(self, node: Node) -> None:
         """List an ``Xrm.WebApi`` method that is taken off it and not called there."""
         if node.type in _MEMBERS:
             source, key = _member_of(node)
             home = node.parent
-            called = home is not None and home.type == "call_expression"
-            if key is None or _raw(key).strip("'\"") not in _METHODS:
+            if key is None or home is None or _raw(key).strip("'\"") not in _METHODS:
                 return
-            if called and home is not None and home.child_by_field_name("function") == node:
+            if home.child_by_field_name("function") == node or home.type in _TESTS:
                 return
         elif node.type == "variable_declarator":
             pattern, source = (node.child_by_field_name(f) for f in ("name", "value"))
             if pattern is None or pattern.type != "object_pattern":
                 return
+            if _METHODS.keys().isdisjoint(re.findall(r"\w+", _raw(pattern))):
+                return
         else:
             return
-        if source is not None and _WEBAPI.search(re.sub(r"\s+", "", _raw(source))):
+        if source is not None and self._is_webapi(source):
             why = "the script calls this under another name, which this check does not follow"
             self._unchecked(_line(node), OPERATION, _short(node), None, why)
 
@@ -388,6 +398,10 @@ class _Reader:
                 reads = self.scopes.reads.get(binding, [])
                 if reads and all(self.scopes.why_not_at(binding, r) is None for r in reads):
                     continue
+                for read in reads:
+                    again = _passed_through(read)
+                    if again and any(_holds(v, read) for v in self.scopes.values[binding]):
+                        self.unsettled = f"`.{again}(...)` can change this name"
             method = _passed_through(chain)
             if method is not None:
                 why = f"the address goes through `.{method}(...)`, which this check does not follow"
@@ -619,8 +633,8 @@ class _Reader:
             return start
         return self._column(path[slice(len(head) + 1, None)], start, use)
 
-    def _body(self, node: Node, table: str | None) -> None:
-        """Read the keys of the record a create or an update sends, and those set on it later."""
+    def _body(self, node: Node, table: str | None, call: Node) -> None:
+        """Read the keys of the record that *call* sends, and those set on it elsewhere."""
         if node.type == "identifier":
             binding = self.scopes.resolve(node)
             why = "it is not declared in this file"
@@ -633,22 +647,24 @@ class _Reader:
             if binding in self.records:
                 return
             self.records.add(binding)
-            outer = self.unsettled
+            outer, keys = self.unsettled, self.deleted
             reads = [r for r in self.scopes.reads.get(binding, []) if r != node]
-            if any(_deleted(r) for r in reads):
-                self.unsettled = "the script deletes a key of this record"
-            self._body(self.scopes.values[binding][0], table)
+            deleted = [self._key_text(k) for r in reads if (k := _deleted(r)) is not None]
+            self.deleted = frozenset(k.name for k in deleted)
+            if any(_HOLE in k.text for k in deleted):
+                self.unsettled = "the script deletes keys of this record that it builds at run time"
+            self._body(self.scopes.values[binding][0], table, call)
             whole = self.unsettled
             for read in reads:
-                late = read.start_byte > node.start_byte
+                late = self.scopes.follows(read, call)
                 self.unsettled = "the script sets this after the call" if late else whole
-                self._assigned(read, table)
-            self.unsettled = outer
+                self._assigned(read, table, call)
+            self.unsettled, self.deleted = outer, keys
             self.records.discard(binding)
             return
         if node.type == "array":
             for item in node.named_children:
-                self._nested(item, table)
+                self._nested(item, table, call)
             return
         if node.type != "object":
             why = f"the record is {_RUN_TIME}"
@@ -658,14 +674,14 @@ class _Reader:
             if entry.type == "pair":
                 key, value = (entry.child_by_field_name(f) for f in ("key", "value"))
                 if key is not None:
-                    self._member(self._key_text(key), value, table)
+                    self._member(self._key_text(key), value, table, call)
             elif entry.type == "shorthand_property_identifier":
-                self._member(self._key_text(entry), None, table)
+                self._member(self._key_text(entry), None, table, call)
             elif entry.type == "spread_element":
                 self._unchecked(_line(entry), COLUMN, _raw(entry), _on(table),
                                 f"the record is {_RUN_TIME}")  # fmt: skip
 
-    def _assigned(self, read: Node, table: str | None) -> None:
+    def _assigned(self, read: Node, table: str | None, call: Node) -> None:
         """Read the key of ``<record>.<key> = ...`` or ``<record>["<key>"] = ...``.
 
         A read that hands the record on, to a call or to another name, can add keys out of sight.
@@ -678,7 +694,8 @@ class _Reader:
             if home.type in _ASSIGNS and home.child_by_field_name("left") == member:
                 key = _member_of(member)[1]
                 if key is not None:
-                    self._member(self._key_text(key), home.child_by_field_name("right"), table)
+                    value = home.child_by_field_name("right")
+                    self._member(self._key_text(key), value, table, call)
             elif _changed_inside(member):
                 why = "the script adds to a record inside this one"
                 self._unchecked(_line(read), COLUMN, _short(home), None, why)
@@ -701,8 +718,16 @@ class _Reader:
             return _Text(name, (_line(key),) * len(name))
         return self._text_of(key)
 
-    def _member(self, key: _Text, value: Node | None, table: str | None) -> None:
+    def _member(self, key: _Text, value: Node | None, table: str | None, call: Node) -> None:
         """Read one key of a record: a column, a nested record or an ``@odata.bind``."""
+        outer, keys = self.unsettled, self.deleted
+        if key.name in keys:
+            self.unsettled = "the script deletes this key"
+        self.deleted = frozenset()
+        self._entry(key, value, table, call)
+        self.unsettled, self.deleted = outer, keys
+
+    def _entry(self, key: _Text, value: Node | None, table: str | None, call: Node) -> None:
         if key.text.endswith(_BIND):
             self._bind(key, value, table)
         elif "@" in key.text or not key.text:
@@ -713,12 +738,12 @@ class _Reader:
         else:
             to = self._column(key, table, "body")
             if to is not None and value is not None:
-                self._nested(value, to)
+                self._nested(value, to, call)
 
-    def _nested(self, value: Node, table: str | None) -> None:
+    def _nested(self, value: Node, table: str | None, call: Node) -> None:
         """Read a record, or a list of them, that another record holds."""
         if value.type not in _LITERALS and value.type != "comment":
-            self._body(value, table)
+            self._body(value, table, call)
 
     def _bind(self, key: _Text, value: Node | None, table: str | None) -> None:
         """Look up the navigation property of a bind key and the entity set of its value."""
@@ -813,10 +838,19 @@ def _passed_through(chain: Node) -> str | None:
     return method if chain.type != "array" or method == "join" else None
 
 
-def _deleted(read: Node) -> bool:
-    """Whether a key of the record *read* is deleted: ``delete <read>.<key>``."""
-    over = read.parent.parent if read.parent is not None else None
-    return over is not None and over.type == "unary_expression" and _raw(over).startswith("delete")
+def _deleted(read: Node) -> Node | None:
+    """The key of the record *read* that ``delete <read>.<key>`` takes away, if it is one."""
+    member = read.parent
+    over = member.parent if member is not None else None
+    if member is None or over is None or member.type not in _MEMBERS:
+        return None
+    if over.type != "unary_expression" or not _raw(over).startswith("delete"):
+        return None
+    return _member_of(member)[1]
+
+
+def _holds(node: Node, inner: Node) -> bool:
+    return node.start_byte <= inner.start_byte and inner.end_byte <= node.end_byte
 
 
 def _changed_inside(member: Node) -> bool:
@@ -831,7 +865,7 @@ def _changed_inside(member: Node) -> bool:
         return False
     if over.type in _ASSIGNS:
         return over.child_by_field_name("left") == top
-    return over.type == "call_expression" and _raw(top).endswith(".push")
+    return over.type == "call_expression" and _ADDS.search(_raw(top)) is not None
 
 
 def _aliased(read: Node, over: Node) -> bool:
@@ -841,6 +875,8 @@ def _aliased(read: Node, over: Node) -> bool:
     if over.type == "binary_expression":
         operator = over.child_by_field_name("operator")
         return operator is not None and _raw(operator) in ("||", "??")
+    if over.type == "ternary_expression":
+        return over.child_by_field_name("condition") != read
     held = over.child_by_field_name("value") or over.child_by_field_name("right")
     return over.type in ("variable_declarator", "assignment_expression", "pair") and held == read
 
