@@ -290,6 +290,9 @@ def test_two_briefs_of_one_file_are_judged_together(judge):
         '  console.log("name");\n',
         "  if (true) {\n  }\n",
         "  formContext;\n",
+        "  if (!formContext) { return; }\n",
+        "  var context = formContext;\n",
+        "  var later = (e) => {};\n",
     ],
 )
 def test_a_removed_call_with_nothing_real_in_its_place_fails(judge, body):
@@ -556,3 +559,160 @@ def test_an_unmodified_file_never_passes_for_any_site_that_briefs_wrote(org, tmp
             assert res.exit_code in (0, 1), res.output
             read[site["id"]] = _statuses(res)["finding_gone"]
     assert set(read.values()) == {"fail", "not_run"}
+
+
+P_ALIAS = "  var p = Xrm.Page;\n  p.getAttribute("
+
+FALSE_FIXES = [
+    pytest.param(
+        ONE.replace("{\n", "{\n  // Xrm.Page is old\n", 1),
+        ONE.replace("  Xrm.Page.getAttribute(", P_ALIAS),
+        NAME_CALL,
+        "go",
+        id="a comment went and the call was reworded",
+    ),
+    pytest.param(
+        ORIGINAL,
+        ORIGINAL.replace(CITY_CALL, 'formContext.getAttribute("city").setValue("Cairo");').replace(
+            "  Xrm.Page.getAttribute(", P_ALIAS
+        ),
+        NAME_CALL,
+        "onLoad",
+        id="another site was fixed and this one reworded",
+    ),
+]
+
+
+@pytest.mark.parametrize(("original", "edited", "call", "name"), FALSE_FIXES)
+def test_a_reworded_legacy_call_is_still_found(judge, original, edited, call, name):
+    site = _made_site(original, original[: original.index("\n}") + 2], name, call)
+    res = judge.run(original, edited, [site], "--no-run")
+    assert _statuses(res)["finding_gone"] == "fail", res.output
+
+
+def test_a_new_match_that_another_one_pays_for_is_named(judge):
+    original = f"function go() {{\n  {NAME_CALL}\n  Xrm.Utility.alertDialog('a');\n}}\n"
+    edited = original.replace("alertDialog", "openEntityForm").replace("Xrm.Page", "form")
+    res = judge.run(*_one(original, edited), "--no-run")
+    found = _checks(res)["no_new_finding"]
+    assert found["status"] == "pass" and found["reasons"][0].startswith("line 3: ")
+
+
+BROKEN = f"function go() {{\n  {NAME_CALL}\n}}\nfunction bad() {{\n  foo(\n"
+
+
+@pytest.mark.parametrize(
+    ("edited", "status"),
+    [
+        (BROKEN.replace("Xrm.Page", "form"), "pass"),
+        (BROKEN.replace("Xrm.Page", "form").replace("}\n", "", 1), "not_run"),
+    ],
+)
+def test_a_syntax_error_of_the_original_never_hides_a_new_one(judge, edited, status):
+    site = _made_site(BROKEN, BROKEN[: BROKEN.index("}") + 1], "go", NAME_CALL)
+    assert _statuses(judge.run(BROKEN, edited, [site], "--no-run"))["parses"] == status
+
+
+def test_legacy_code_dropped_from_markup_is_not_run(judge):
+    head = "<html><head><script>\n"
+    button = '<button onclick="Xrm.Page.ui.close();">x</button>'
+    original = f"{head}{ORIGINAL}</script></head><body>\n{button}\n</body></html>\n"
+    edited = original.replace(button, "<button>x</button>")
+    site = _made_site(original, button, "x", button) | {"function": None}
+    site["range"]["web_resource_type"] = 1
+    found = _checks(judge.run(original, edited, [site], "--no-run"))["no_dropped_code"]
+    assert found["status"] == "not_run" and "line 10" in found["reasons"][0]
+
+
+def test_a_page_whose_scripts_cannot_be_placed_is_not_run(judge):
+    page = f"<html><script>\n{ORIGINAL}"
+    site = _made_site(page, ON_LOAD, "onLoad", NAME_CALL)
+    site["range"]["web_resource_type"] = 1
+    found = _statuses(judge.run(page, page + " ", [site]))
+    assert found == {**dict.fromkeys(CHECKS, "not_run"), "in_range": "fail"}
+
+
+def test_a_named_site_of_another_file_is_refused(judge):
+    here, there = _on_load_sites()
+    there["range"] = {**there["range"], "sha256": "0" * 64}
+    res = judge.run(ORIGINAL, EDITED, [here, there], "--site", here["id"], "--site", there["id"])
+    assert res.exit_code == 1
+    assert there["id"] in json.loads(res.stdout)["error"]
+
+
+@pytest.mark.parametrize(
+    ("change", "word"),
+    [
+        ({"intended_change": 5}, "intended_change"),
+        ({"line": 0}, "line"),
+        ({"range": {**_location(ORIGINAL), "start_line": 1e999, "end_line": 4}}, "start_line"),
+        ({"function": {"name": "onLoad", "text": "\ud800"}}, "surrogate"),
+    ],
+)
+def test_a_malformed_field_is_named(judge, change, word):
+    res = judge.run(ORIGINAL, EDITED, [_on_load_sites()[0] | change], "--no-run")
+    assert res.exit_code == 1 and isinstance(res.exception, SystemExit)
+    assert word in json.loads(res.stdout)["error"]
+
+
+EVIL = 'nope.nope.getAttribute("name").setValue("Evil");'
+EARLY = "if (!window.never || window.never.length !== 7319) { return; }"
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("before", "after", "name"),
+    [
+        (f'function go(c) {{\n  alert("x");\n  {EARLY}\n  ', "\n}", "go"),
+        ('(function () {\n  alert("x");\n  var all = [];\n  all.push(function () {\n    ',
+         "\n  });\n}());", None),
+        ("var hidden = function () {\n  var x = 1;\n  if (window.no === 7319.5 && window.never) ",
+         '\n};\nalert("x");', None),
+    ],
+)  # fmt: skip
+def test_changed_code_that_never_ran_is_not_run(judge, before, after, name):
+    original = f"{before}{NAME_CALL}{after}\n"
+    site = _made_site(original, original[:-1], name, NAME_CALL)
+    if name is None:
+        site["function"] = None
+    found = _checks(judge.run(original, original.replace(NAME_CALL, EVIL), [site]))
+    assert found["same_behavior"]["status"] == "not_run", found
+
+
+@needs_node
+def test_a_partly_converted_odata_script_is_not_run(judge):
+    original = """function go() {
+  var base = "/XRMServices/2011/OrganizationData.svc";
+  var r = new XMLHttpRequest();
+  r.open("GET", base + "/AccountSet", true);
+  r.send();
+}
+"""
+    edited = original.replace('base + "/AccountSet"', '"/api/data/v9.2/accounts"')
+    res = judge.run(*_one(original, edited))
+    found = _checks(res)["same_behavior"]
+    assert found["status"] == "not_run" and "OData v2 request" in found["reasons"][0]
+
+
+@needs_node
+def test_a_callback_of_the_adapter_is_not_run(judge):
+    original = """function go() {
+  alert("x");
+  CrmODataV2.retrieveRecord("1", "Account", null, null, function (d) {
+    Xrm.Page.getAttribute("name").setValue(d.Name);
+  });
+}
+"""
+    call = 'Xrm.Page.getAttribute("name").setValue(d.Name);'
+    site = _made_site(original, original[:-1], "go", call)
+    edited = original.replace(call, 'Xrm.Page.getAttribute("WRONG").setValue(d.Other);')
+    found = _checks(judge.run(original, edited, [site]))["same_behavior"]
+    assert found["status"] == "not_run" and "adapter" in found["reasons"][0]
+
+
+@needs_node
+def test_a_guard_and_a_function_only_the_edit_has_do_not_block_a_pass(judge):
+    body = "  if (!formContext) {\n    return;\n  }\n"
+    body += '  formContext.getAttribute("name").setValue("Contoso");\n'
+    found = _checks(judge.run(*_go(body)))["same_behavior"]
+    assert found["status"] == "pass", found

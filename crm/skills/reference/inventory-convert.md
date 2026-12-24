@@ -70,7 +70,7 @@ Read `ledger.json`:
   list is read: `assigned`, `returned` and `argument` need the value's later reads
   traced; `member` needs each read checked against the `{id, name}` lookups (a GUID
   comparison from `.indexOf(id)` or `[0]` changes to `.id`; a `.length` count does
-  not); `discarded` can be deleted; `other` needs the site read by hand and each use
+  not); `discarded` has no reader, so the user can approve deleting it (`check-edit` fails a deletion); `other` needs the site read by hand and each use
   traced as for `assigned`.
 - **`notes`** on an entry says its calls rely on an API Microsoft lists as deprecated
   (`parent.Xrm`) or does not support (an unqualified `Xrm` in a page). Report the
@@ -179,7 +179,8 @@ held a patch (a warning on stderr names the reason counts).
 
 ## Comparing behaviour before and after an edit (`crm inventory compare-behavior`)
 
-Run it on a convert output before applying the patches, and on each script finished by hand.
+Run it on a convert output before applying the patches, and on a script you finished by hand without a
+review brief: `check-edit --brief` runs the same comparison for the others.
 **It runs the scripts' code with the user's rights:** get the user's agreement first.
 
 Exit 0 can mean nothing was compared. Read each script's `status` first, since `counts` leaves

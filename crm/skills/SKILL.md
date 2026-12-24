@@ -204,7 +204,7 @@ For per-domain detail:
 | compatibility findings for a migration target (`crm inventory assess`) and their online readiness checklist (`crm inventory readiness`) | `reference/inventory-assess.md` |
 | rewriting the code a compatibility rule can prove (`crm inventory convert`), checking a repository carries the patches (`crm inventory check-applied`), and comparing what a script does before and after an edit (`crm inventory compare-behavior`) | `reference/inventory-convert.md` |
 | finishing by hand the code convert left for review, from one brief per code shape (`crm inventory briefs`) | `reference/inventory-briefs.md` |
-| judging a finished edit, pass or fail, against its review brief, or finding the Web API names in a script that the target lacks (`crm inventory check-edit`) | `reference/inventory-check-edit.md` |
+| judging a finished edit against its review brief, or finding the Web API names in a script that the target lacks (`crm inventory check-edit`) | `reference/inventory-check-edit.md` |
 | migrating an org (CRM 2011 or on-premises) to the cloud: the staged workflow and its evidence rules (if absent, suggest `crm skill install --skill crm-migration`) | the `crm-migration` skill |
 | end-to-end customization: where to start, the order components go in, stage→publish→promote a change across dev/test/prod | `reference/customization-lifecycle.md` |
 | repo-driven customizations-as-code: spec repo layout, plan → approve → `--from-plan` promote, seeding from a live org | `reference/customizations-as-code.md` |

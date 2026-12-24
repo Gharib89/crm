@@ -18,7 +18,7 @@ import re
 import tempfile
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import pairwise
@@ -29,16 +29,18 @@ from crm.core.code_parse import error_count, parse
 from crm.core.code_text import HTML, SCRIPT, live_code
 from crm.core.inventory import InventoryError, normalize_text, sha256_hex
 from crm.core.inventory_assess import ContentPattern, Rule, content_rule, load_rules
-from crm.core.inventory_behavior import compare_behavior, effect_text, read_file_pair
+from crm.core.inventory_behavior import V2_ENDPOINT, compare_behavior, effect_text, read_file_pair
 from crm.core.inventory_briefs import SCHEMA_VERSION
 from crm.core.inventory_edit_check import (
     Check,
     EditReport,
     Failure,
     error_lines,
+    raw_text,
     web_api_names,
 )
 from crm.core.inventory_html import inline_code, inline_errors
+from crm.core.inventory_odata import ADAPTER_GLOBAL
 from crm.core.inventory_review import is_statement
 from crm.core.inventory_transforms import definitions, walk
 
@@ -53,20 +55,18 @@ NOTE = (
 _NO_PARSE = "the edited file does not parse"
 _CALLS = ("call_expression", "new_expression")
 _COMMENTS = ("comment", "html_comment")
+_SIDES = ("original", "edited")
 _FUNCTIONS = (
     "function_declaration",
     "generator_function_declaration",
     "method_definition",
     "function_expression",
     "generator_function",
+    "arrow_function",
 )
 _READS = ("identifier", "member_expression", "subscript_expression", "template_string")
 _NO_REPLACEMENT = re.compile(r"(?:^|\.)getFormContext$|^(?:window\.)?console\.")
 """The calls that never stand for a removed one: reading the form context, and logging."""
-
-
-def _raw(node: Node | None) -> str:
-    return (node.text or b"").decode("utf-8") if node is not None else ""
 
 
 def _squash(text: str) -> str:
@@ -114,6 +114,30 @@ class _Text:
     def errors(self) -> int | None:
         """The syntax error nodes, or None for a page whose script tags cannot be placed."""
         return inline_errors(self.data, "javascript") if self.page else error_count(self.root)
+
+    def broken(self) -> Counter[tuple[str, ...]]:
+        """What tells one syntax error from another: its text and the nodes it is in."""
+        found: list[tuple[str, ...]] = []
+        for node in self.nodes:
+            if node.type == "ERROR" or node.is_missing:
+                path, up = [raw_text(node), node.type], node.parent
+                while up is not None:
+                    path.append(up.type)
+                    up = up.parent
+                found.append(tuple(path))
+        return Counter(found)
+
+    def utf16(self, at: int) -> int:
+        """Byte offset *at* as the UTF-16 offset the side-by-side run counts statements in."""
+        return len(self.data[:at].decode("utf-8").encode("utf-16-le")) // 2
+
+    def enclosing(self, node: Node) -> list[str]:
+        """The names of the functions *node* is in, as the side-by-side run lists them."""
+        return [
+            name.decode("utf-8").removeprefix("window.")
+            for name, defs in definitions(self.nodes).items()
+            if any(d.start_byte <= node.start_byte < d.end_byte for d, _ in defs)
+        ]
 
     def line(self, at: int) -> int:
         return self.data.count(b"\n", 0, at) + 1
@@ -171,7 +195,11 @@ class _Text:
             n
             for n in self.statements
             if n.start_point.row < target.line <= n.end_point.row + 1
-            and (_raw(n) == target.statement if target.statement else _raw(n).startswith(start))
+            and (
+                raw_text(n) == target.statement
+                if target.statement
+                else raw_text(n).startswith(start)
+            )
         ]
         return min(found, key=lambda n: n.end_byte - n.start_byte, default=None)
 
@@ -198,7 +226,7 @@ def _own(statement: Node) -> Iterator[Node]:
 
 
 def _own_text(statement: Node) -> str:
-    return " ".join(_raw(n) for n in _own(statement) if not n.children and n.type != ";")
+    return " ".join(raw_text(n) for n in _own(statement) if not n.children and n.type != ";")
 
 
 def _calls(statement: Node) -> int:
@@ -207,28 +235,44 @@ def _calls(statement: Node) -> int:
     names = (
         n.child_by_field_name("function") or n.child_by_field_name("constructor") for n in found
     )
-    return sum(not _NO_REPLACEMENT.search(_squash(_raw(n))) for n in names)
+    return sum(not _NO_REPLACEMENT.search(_squash(raw_text(n))) for n in names)
+
+
+def _is_effect(statement: Node) -> bool:
+    """Whether *statement* only calls: its value goes nowhere, so the call is all it does."""
+    return statement.type == "expression_statement" and not any(
+        n.type in ("assignment_expression", "augmented_assignment_expression")
+        for n in statement.named_children
+    )
+
+
+def _has_effect(statement: Node) -> bool:
+    """Whether *statement* can stand for a removed call: it calls, or sets a member."""
+    return bool(_calls(statement)) or any(
+        (left := n.child_by_field_name("left")) is not None and left.type != "identifier"
+        for n in _own(statement)
+        if n.type == "assignment_expression"
+    )
 
 
 def _acts(statement: Node) -> bool:
     """Whether *statement* does something that can stand for a removed one: a call, or a value
-    that is read or set. A function's header, an empty value and a bare name do not.
+    that is read or set. A function's header, an empty value, a bare name and a guard on a bare
+    name do not.
     """
     if _calls(statement):
         return True
     if statement.type in _FUNCTIONS:
         return False
-    if statement.type == "expression_statement" and not any(
-        n.type in ("assignment_expression", "augmented_assignment_expression")
-        for n in statement.named_children
-    ):
+    if _is_effect(statement):
         return False
+    reads = [t for t in _READS if t != "identifier" or statement.type != "if_statement"]
     stack = list(statement.children)
     while stack:
         node = stack.pop()
         if node.type in (*_COMMENTS, *_CALLS, *_FUNCTIONS) or is_statement(node):
             continue
-        if node.type in _READS or (node.type == "string" and len(_raw(node)) > 2):
+        if node.type in reads or (node.type == "string" and len(raw_text(node)) > 2):
             return True
         named = {
             n.id for n in map(node.child_by_field_name, ("left", "name", "key", "parameter")) if n
@@ -237,32 +281,51 @@ def _acts(statement: Node) -> bool:
     return False
 
 
-def _strings(value: Any) -> str | None:
+def _pick(nodes: Sequence[Node], wanted: Counter[str] | Sequence[Node]) -> list[Node]:
+    """The *nodes* whose own text *wanted* holds, each text as often as it is there."""
+    left = Counter(wanted if isinstance(wanted, Counter) else map(_own_text, wanted))
+    out: list[Node] = []
+    for node in nodes:
+        text = _own_text(node)
+        if left[text]:
+            left[text] -= 1
+            out.append(node)
+    return out
+
+
+def _optional_text(row: dict[str, Any], field: str) -> str | None:
+    value = row.get(field)
     if value is None or isinstance(value, str):
         return value
-    raise TypeError
+    raise TypeError(f"{field}: it must be text or null")
+
+
+def _line_number(row: dict[str, Any], field: str) -> int:
+    value = row[field]
+    if type(value) is int and value > 0:
+        return value
+    raise TypeError(f"{field}: it must be a line number")
 
 
 def _target(row: dict[str, Any], site: bool) -> _Target:
     given, fn = row["range"], row.get("function")
     lines = None
     if given is not None:
-        text = _strings(fn["text"]) if fn is not None else _strings(row.get("statement"))
-        lines = (int(given["start_line"]), int(given["end_line"]), text)
-    line = row["line"]
-    if line is not None and type(line) is not int:
-        raise TypeError
-    name = fn["name"] if fn is not None else row.get("function_name")
-    intended = (_strings(row.get("intended_change")) or "").strip() if site else ""
+        text = _optional_text(row, "statement") if fn is None else _optional_text(fn, "text")
+        (text or "").encode("utf-8")
+        lines = (_line_number(given, "start_line"), _line_number(given, "end_line"), text)
+    line = _line_number(row, "line") if row["line"] is not None else None
+    name = _optional_text(row, "function_name") if fn is None else _optional_text(fn, "name")
+    intended = (_optional_text(row, "intended_change") or "").strip() if site else ""
     return _Target(
         id=str(row["id"]),
         kind=str(row["kind"]),
         name=str(row["name"]),
         rule=str(row["rule"]),
         line=line,
-        snippet=_strings(row.get("snippet")),
-        statement=_strings(row.get("statement")),
-        function=_strings(name),
+        snippet=_optional_text(row, "snippet"),
+        statement=_optional_text(row, "statement"),
+        function=name,
         range=lines,
         site=site,
         intended=intended or None,
@@ -270,15 +333,16 @@ def _target(row: dict[str, Any], site: bool) -> _Target:
 
 
 def _read_brief(
-    path: Path, sha: str, wanted: Sequence[str]
+    path: Path, hashes: Sequence[str], wanted: Sequence[str]
 ) -> tuple[list[_Target], bool | None, set[str]]:
-    """The entries of the brief at *path* that are in the file of hash *sha*, whether that file is
+    """The entries of the brief at *path* that are in the file of *hashes*, whether that file is
     an HTML page (None when the brief does not say) and the ids of the brief's sites. *wanted*
-    keeps the sites it names, all of them when empty.
+    keeps the sites it names, all of them when empty. *hashes* are the file's, as it stands and
+    normalized: convert wrote its patched file normalized, and doing it twice can change it.
 
     Raises:
-        InventoryError: the file is not a review brief this crm reads, or none of its sites
-            starts from the original.
+        InventoryError: the file is not a review brief this crm reads, or none of its sites, or
+            not each wanted one, starts from the original.
     """
     try:
         brief: Any = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -287,6 +351,7 @@ def _read_brief(
     out: list[_Target] = []
     page: bool | None = None
     ids: set[str] = set()
+    elsewhere: list[str] = []
     xml = False
     try:
         if brief["schema_version"] != SCHEMA_VERSION:
@@ -298,8 +363,10 @@ def _read_brief(
             ids.add(str(row["id"]))
             edit, scope = row["edit_file"], row["range"]
             where = scope if scope is not None else edit
-            if where["sha256"] != sha or (scope is None and row["kind"] != "web_resource"):
-                xml = xml or (edit["sha256"] == sha and row["kind"] != "web_resource")
+            if where["sha256"] not in hashes or (scope is None and row["kind"] != "web_resource"):
+                xml = xml or (edit["sha256"] in hashes and row["kind"] != "web_resource")
+                if row["id"] in wanted:
+                    elsewhere.append(str(row["id"]))
                 continue
             if wanted and row["id"] not in wanted:
                 continue
@@ -309,16 +376,17 @@ def _read_brief(
             for c in row["caused"]:
                 at = c["range"]
                 same = (c["kind"], c["key"]) == (row["kind"], row["key"])
-                if (at is None and same) or (at is not None and at["sha256"] == sha):
+                if (at is None and same) or (at is not None and at["sha256"] in hashes):
                     out.append(_target(c, False))
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise InventoryError(f"{path} is not a review brief: malformed {exc}") from exc
-    if not out and not (wanted and ids.isdisjoint(wanted)):
+    if elsewhere or (not out and not (wanted and ids.isdisjoint(wanted))):
         why = (
             "is the XML that registers the function: this check reads the script or page, so"
             " give the file of the function"
             if xml
-            else "is not the file any chosen site starts from (its sha256 differs)"
+            else f"is not the file {', '.join(elsewhere) or 'any site'} starts from (its sha256"
+            " differs)"
         )
         raise InventoryError(f"{path}: the --original file {why}")
     return out, page, ids
@@ -346,22 +414,36 @@ class _Judge:
         old, new = self.before.errors(), self.after.errors()
         if new is None:
             why = "the page's <script> tags cannot be placed in its text"
+            if old is None:
+                return Check("parses", "not_run", (f"{why}, nor in the original's",))
             return Check("parses", "fail", failures=(Failure(None, why),))
+        if not new:
+            return Check("parses", "pass")
+        fresh = self.after.broken() - self.before.broken()
         if new <= (old or 0):
-            left = f"{new} syntax error node(s) were in the original too" if new else None
-            return Check("parses", "pass", (left,) if left else ())
+            left = f"{new} syntax error node(s) were in the original too"
+            if not fresh:
+                return Check("parses", "pass", (left,))
+            why = "the original has syntax errors too, and the edited file's are not the same ones"
+            return Check("parses", "not_run", (why,))
         known = {self.before.lines[n - 1].strip() for n in error_lines(self.before.root)}
         lines = sorted(set(error_lines(self.after.root)))
-        fresh = [n for n in lines if self.after.lines[n - 1].strip() not in known] or lines
-        found = tuple(Failure(n, "syntax error") for n in fresh)
-        return Check("parses", "fail", failures=found or (Failure(None, "syntax error"),))
+        found = [n for n in lines if self.after.lines[n - 1].strip() not in known] or lines
+        failures = tuple(Failure(n, "syntax error") for n in found)
+        return Check("parses", "fail", failures=failures or (Failure(None, "syntax error"),))
 
     def _at(self, text: _Text, at: int) -> str:
+        """What identifies a match besides its place: its statement or comment, else its line."""
+        node = text.owner(at)
+        if node is not None:
+            return _own_text(node)
+        if text.comment(at):
+            return raw_text(text.root.descendant_for_byte_range(at, at))
         return text.lines[text.line(at) - 1].strip()
 
     def _fresh(self, rule: str, kept: Sequence[int]) -> list[int]:
-        """The matches of *rule* in the edited file on a line that holds none of *kept*, matches in
-        the original.
+        """The matches of *rule* in the edited file that are none of *kept*, matches in the
+        original.
         """
         known = Counter(self._at(self.before, at) for at in kept)
         out: list[int] = []
@@ -421,22 +503,26 @@ class _Judge:
         failures: list[Failure] = []
         for rule, places in chosen.items():
             kept = [at for at in self.old[rule] if at not in places]
-            left = self._fresh(rule, kept)
-            texts = {self._at(self.before, at) for at in places}
-            same = [at for at in left if self._at(self.after, at) in texts]
-            if len(self.new[rule]) > len(kept):
-                same = left
-            failures += self._still(rule, same, "still matches")
+            failures += self._still(rule, self._fresh(rule, kept), "still matches")
         if failures:
             return Check("finding_gone", "fail", tuple(unseen + notes), failures=tuple(failures))
         return Check("finding_gone", "not_run" if unseen else "pass", tuple(unseen + notes))
 
     def no_new_finding(self) -> Check:
         failures: list[Failure] = []
+        notes: list[str] = []
         for rule, old in self.old.items():
+            found = self._still(rule, self._fresh(rule, old), "matches here now")
             if len(self.new[rule]) > len(old):
-                failures += self._still(rule, self._fresh(rule, old), "matches here now")
-        return Check("no_new_finding", "fail" if failures else "pass", failures=tuple(failures))
+                failures += found
+            else:
+                notes += [
+                    f"line {f.line}: {f.reason}, in code the edit changed, but the file has no more"
+                    " matches of it than before"
+                    for f in found
+                ]
+        status = "fail" if failures else "pass"
+        return Check("no_new_finding", status, tuple(notes), failures=tuple(failures))
 
     def in_range(self) -> Check:
         """Every byte outside the ranges must still be there, in order, and a function's range must
@@ -503,6 +589,13 @@ class _Judge:
             found = self.after.data.find(text, found + 1, end)
         return first
 
+    @cached_property
+    def changed(self) -> tuple[list[Node], list[Node]]:
+        """The statements only the original has, and those only the edited file has."""
+        old = Counter(map(_own_text, self.before.statements))
+        new = Counter(map(_own_text, self.after.statements))
+        return _pick(self.before.statements, old - new), _pick(self.after.statements, new - old)
+
     def no_dropped_code(self) -> Check:
         """Each legacy statement that is gone needs a new one that acts in its place, or new ones
         with as many calls when they were joined. A new comment may not hold the old code.
@@ -510,51 +603,61 @@ class _Judge:
         homes = {n.id: n for n in self.places.values() if n is not None}
         for found in self.old.values():
             homes |= {n.id: n for at in found if (n := self.before.owner(at)) is not None}
-        old = Counter(_own_text(n) for n in self.before.statements)
-        new = Counter(_own_text(n) for n in self.after.statements)
-        gone = old - new
-        removed: list[Node] = []
-        for node in sorted(homes.values(), key=lambda n: n.start_byte):
-            text = _own_text(node)
-            if gone[text]:
-                gone[text] -= 1
-                removed.append(node)
-        fresh = new - old
-        added: list[Node] = []
-        for node in self.after.statements:
-            text = _own_text(node)
-            if fresh[text]:
-                fresh[text] -= 1
-                added.append(node)
-        acting = [n for n in added if _acts(n)]
+        gone, added = self.changed
+        removed = _pick(sorted(homes.values(), key=lambda n: n.start_byte), gone)
+        acting = [n for n in added if _has_effect(n) or _acts(n)]
         failures = self._commented(removed)
         joined = acting and sum(map(_calls, acting)) >= sum(max(1, _calls(n)) for n in removed)
-        if len(removed) > len(acting) and not joined:
+        effects = [n for n in removed if _is_effect(n)]
+        short = len(effects) - sum(map(_has_effect, acting))
+        if (len(removed) > len(acting) or short > 0) and not joined:
             words = [set(re.findall(r"\w+", _own_text(n))) for n in acting]
 
             def kept(node: Node) -> float:
                 own = set(re.findall(r"\w+", _own_text(node)))
                 return max((len(own & w) / len(own) for w in words), default=0.0) if own else 0.0
 
-            lost = sorted(removed, key=kept)[: len(removed) - len(acting)]
+            lost = sorted(effects, key=kept)[: max(0, short)]
+            rest = sorted((n for n in removed if n not in lost), key=kept)
+            lost += rest[: max(0, len(removed) - len(acting) - len(lost))]
             for node in sorted(lost, key=lambda n: n.start_byte):
-                text = " ".join(_raw(node).split())[:80]
+                text = " ".join(raw_text(node).split())[:80]
                 why = f"the legacy statement is gone and nothing took its place: {text}"
                 failures.append(Failure(node.start_point.row + 1, why, "original"))
-        return Check("no_dropped_code", "fail" if failures else "pass", failures=tuple(failures))
+        if failures:
+            return Check("no_dropped_code", "fail", failures=tuple(failures))
+        markup = self._markup_gone()
+        why = f"legacy code in the page's markup changed (line {', '.join(map(str, markup))} of the"
+        why += " original), and this check reads only script"
+        return Check("no_dropped_code", "not_run" if markup else "pass", (why,) if markup else ())
+
+    def _markup_gone(self) -> list[int]:
+        """The lines of a page's markup that a rule matched and that are not in the edit."""
+        left = Counter(line.strip() for line in self.after.lines)
+        return sorted(
+            {
+                self.before.line(at)
+                for found in self.old.values()
+                for at in found
+                if self.before.page
+                and self.before.owner(at) is None
+                and not self.before.comment(at)
+                and not left[self._at(self.before, at)]
+            }
+        )
 
     def _commented(self, removed: Sequence[Node]) -> list[Failure]:
         """Each new comment that holds a removed statement, or a line of one that is code."""
-        code = {_squash(_raw(n)) for n in removed}
+        code = {_squash(raw_text(n)) for n in removed}
         for found in self.old.values():
             for at in found:
-                line = _squash(self._at(self.before, at))
+                line = _squash(self.before.lines[self.before.line(at) - 1])
                 if self.before.owner(at) in removed and re.search(r"[(=]", line):
                     code.add(line)
-        old = Counter(_raw(n) for n in self.before.nodes if n.type in _COMMENTS)
+        old = Counter(raw_text(n) for n in self.before.nodes if n.type in _COMMENTS)
         failures: list[Failure] = []
         for node in self.after.nodes:
-            text = _raw(node)
+            text = raw_text(node)
             if node.type not in _COMMENTS:
                 continue
             if old[text]:
@@ -569,8 +672,13 @@ class _Judge:
         with tempfile.TemporaryDirectory(prefix="crm-check-edit-") as folder:
             try:
                 pairs = read_file_pair(original, edited)
-                (script,) = compare_behavior(pairs, Path(folder) / "run", ()).scripts
-            except (InventoryError, OSError) as exc:
+                out = Path(folder) / "run"
+                (script,) = compare_behavior(pairs, out, ()).scripts
+                seen = script["evidence"]
+                trace: dict[str, Any] = (
+                    json.loads((out / seen["path"]).read_text("utf-8")) if seen else {}
+                )
+            except (InventoryError, OSError, ValueError) as exc:
                 return Check(name, "not_run", (str(exc),))
         if script["status"] != "compared":
             return Check(name, "not_run", (str(script["reason"]),))
@@ -590,30 +698,67 @@ class _Judge:
         }
         rows = {str(f["name"]): f for f in script["functions"]}
         failures: list[Failure] = []
+        unproven: list[str] = []
         for fn, row in rows.items():
             if row["state"] != "different":
                 continue
             diff = row["first_difference"]
-            what = "; ".join(
-                f"{side}: {effect_text(diff[side])}" for side in ("original", "edited")
-            )
-            if fn in declared:
+            what = "; ".join(f"{side}: {effect_text(diff[side])}" for side in _SIDES)
+            v2 = [V2_ENDPOINT.search(effect_text(diff[side]).encode()) for side in _SIDES]
+            if v2[0] and not v2[1]:
+                unproven.append(
+                    f"{fn} sends an OData v2 request in the original and another one now, which the"
+                    f" run cannot judge: {what}"
+                )
+            elif fn in declared:
                 notes.append(f"{fn} reads different, as its brief intends ({declared[fn]}): {what}")
             else:
                 failures.append(Failure(lines.get(fn), f"{fn} reads different: {what}"))
         if failures:
             return Check(name, "fail", tuple(notes), failures=tuple(failures))
-        unproven: list[str] = []
-        watched = [(t.function or "(load)").removeprefix("window.") for t in self.targets]
-        for fn in dict.fromkeys(watched):
-            row = rows.get(fn)
-            if row is None:
-                unproven.append(f"the run cannot reach {fn}, so its behaviour was not compared")
-            elif row["state"] == "not_exercised":
-                unproven.append(f"{fn} was not exercised: {row['reason']}")
-            elif row.get("stopped"):
+        unproven += self._unwatched(rows, trace)
+        named = {(t.function or "").removeprefix("window.") for t in self.targets}
+        for fn, row in rows.items():
+            if row.get("stopped") and fn in named:
                 notes.append(f"{fn} was compared in part: {row['stopped']}")
+        if added := script["only_in_edited"]:
+            notes.append(f"only the edited file has {', '.join(added)}, so nothing was compared")
         return Check(name, "not_run" if unproven else "pass", tuple(unproven + notes))
+
+    def _unwatched(self, rows: dict[str, dict[str, Any]], trace: dict[str, Any]) -> list[str]:
+        """Why the run says nothing about a site's function or a changed statement."""
+        out: list[str] = []
+        runs = {t["name"]: t["runs"] for t in trace.get("traces", ())}
+        named = [t for t in self.targets if t.function]
+        for fn, t in {(t.function or "").removeprefix("window."): t for t in named}.items():
+            row = rows.get(fn)
+            low, high = self.before.span(t.range) if t.range is not None else (0, 0)
+            if row is None:
+                out.append(f"the run cannot reach {fn}, so its behaviour was not compared")
+            elif row["state"] == "not_exercised":
+                out.append(f"{fn} was not exercised: {row['reason']}")
+            elif ADAPTER_GLOBAL.encode() in self.before.data[low:high]:
+                out.append(f"{fn} calls the OData adapter, whose answer the run does not give")
+            elif row.get("stopped") and all(
+                any(e["kind"] == "throw" for e in r["original"]) for r in runs.get(fn, ())
+            ):
+                out.append(f"{fn} stopped early for every input: {row['stopped']}")
+        never: dict[str, list[int] | None] = trace.get("unreached") or {}
+        for side, text, nodes in zip(_SIDES, (self.before, self.after), self.changed, strict=True):
+            missed, blind = set(never.get(side) or ()), cast(set[int], set())
+            for node in nodes:
+                if raw_text(node).strip(";") == "return" or any(
+                    n.type in _FUNCTIONS for n in (node, *_own(node))
+                ):
+                    continue
+                homes = [n for n in text.enclosing(node) if n in rows] or ["(load)"]
+                states = {rows[n]["state"] for n in homes if n in rows}
+                if text.utf16(node.start_byte) in missed or not states - {"not_exercised"}:
+                    blind.add(text.line(node.start_byte))
+            if blind and not out:
+                lines = ", ".join(map(str, sorted(blind)))
+                out.append(f"the edit changed code the run did not compare: line {lines} ({side})")
+        return out
 
 
 def _names(after: _Text, target_inventory: Path | None) -> Check:
@@ -643,13 +788,14 @@ def judge_edit(
             names one no brief has, a file is not UTF-8, or the target inventory cannot be read.
         OSError: *script* or *original* cannot be read.
     """
-    old, new = normalize_text(original.read_bytes()), normalize_text(script.read_bytes())
-    sha = sha256_hex(old)
+    data = original.read_bytes()
+    old, new = normalize_text(data), normalize_text(script.read_bytes())
+    hashes = (sha256_hex(old), sha256_hex(data))
     targets: dict[str, _Target] = {}
     known: set[str] = set()
     page: bool | None = None
     for path in briefs:
-        found, kind, ids = _read_brief(path, sha, sites)
+        found, kind, ids = _read_brief(path, hashes, sites)
         targets |= {t.id: t for t in found if t.site or t.id not in targets}
         page = kind if kind is not None else page
         known |= ids
@@ -662,21 +808,24 @@ def judge_edit(
     except UnicodeDecodeError as exc:
         raise InventoryError(f"{original} or {script} is not UTF-8 text") from exc
     judge = _Judge(before, after, list(targets.values()))
-    parsed = judge.parses()
-    if parsed.status == "fail":
-        rest = ("finding_gone", "no_new_finding", "no_dropped_code", "web_api_names")
-        stopped = {n: Check(n, "not_run", (_NO_PARSE,)) for n in (*rest, "same_behavior")}
-        in_range = judge.in_range()
-        checks = [parsed, *(stopped[n] for n in rest[:2]), in_range]
-        checks += [*(stopped[n] for n in rest[2:]), stopped["same_behavior"]]
-    else:
-        checks = [parsed, judge.finding_gone(), judge.no_new_finding(), judge.in_range()]
-        checks += [judge.no_dropped_code(), _names(after, target_inventory)]
-        why = "--no-run was given"
-        checks.append(
+    steps: dict[str, Callable[[], Check]] = {
+        "finding_gone": judge.finding_gone,
+        "no_new_finding": judge.no_new_finding,
+        "in_range": judge.in_range,
+        "no_dropped_code": judge.no_dropped_code,
+        "web_api_names": lambda: _names(after, target_inventory),
+        "same_behavior": lambda: (
             judge.same_behavior(original, script)
             if run
-            else Check("same_behavior", "not_run", (why,))
+            else Check("same_behavior", "not_run", ("--no-run was given",))
+        ),
+    }
+    checks = [judge.parses()]
+    unread = checks[0].status == "fail" or after.errors() is None
+    for name, step in steps.items():
+        stopped = unread and name != "in_range"
+        checks.append(
+            Check(name, "not_run", checks[0].reasons or (_NO_PARSE,)) if stopped else step()
         )
     target = str(target_inventory) if target_inventory is not None else None
     return EditReport(str(script), target, tuple(checks), NOTE)

@@ -55,7 +55,7 @@ NOTE = (
     " A value left in a script's own variables is not compared."
 )
 _SIDES = ("original", "edited")
-_V2 = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
+V2_ENDPOINT = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,7 @@ def _odata_edit(original: bytes, edited: bytes) -> str | None:
     adapter = ADAPTER_GLOBAL.encode()
     if edited.count(adapter) != original.count(adapter):
         return "an OData edit: a call goes through the generated adapter"
-    if len(_V2.findall(edited)) != len(_V2.findall(original)):
+    if len(V2_ENDPOINT.findall(edited)) != len(V2_ENDPOINT.findall(original)):
         return "an OData edit: the number of OData v2 endpoint uses changed"
     return None
 

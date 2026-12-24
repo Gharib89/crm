@@ -1838,7 +1838,7 @@ gets a state.
 | `functions` | one row per function: `name`, `state`, `effects`, `first_difference` or `reason`, and `stopped` and `stubbed` when they apply |
 | `only_in_edited` | functions the original does not have, so there is nothing to compare |
 | `share_run` | the share of each version's statements that ran, 0 to 1 |
-| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file |
+| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file, which holds the recorded effects and, under `unreached`, the offset of each statement that never ran |
 
 `--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
 script, `behavior.json` and one file per script under `evidence/`. A
@@ -1884,11 +1884,11 @@ org and needs no profile. It writes no code, suggests no fix and gives no score.
 
 | Check | Fails when |
 |---|---|
-| `parses` | the edit adds a syntax error; the checks that read code are then `not_run` |
-| `finding_gone` | the compatibility rule of a site still matches there |
-| `no_new_finding` | a rule for web resource text, of either target, matches more often than in the original |
+| `parses` | the edit adds a syntax error; the checks that read code are then `not_run` too |
+| `finding_gone` | the compatibility rule of a site still matches the site's code, or code that took its place |
+| `no_new_finding` | a rule for web resource text, of either target, matches more often than in the original. A new match that a removed one makes up for is a `reasons` line |
 | `in_range` | text outside the `range` of the sites changed, or a statement was added beside the function |
-| `no_dropped_code` | a legacy statement is gone with nothing that acts in its place, or is now in a comment |
+| `no_dropped_code` | a legacy statement is gone with nothing that acts in its place (for a call: another call, or a member set), or is now in a comment |
 | `web_api_names` | the target lacks a name the file uses ([details](#check-the-names-in-an-edited-script)) |
 | `same_behavior` | the side-by-side run reads a function `different` and no site declares it |
 
@@ -1899,13 +1899,15 @@ failed.
 
 **A check that lacks what it needs reads `not_run`, never `pass`:**
 
-- `same_behavior` without Node.js, on an HTML page, on an OData edit the side-by-side run does not
-  cover, or where the run did not reach or exercise a site's function;
-- `web_api_names` without `--target-inventory`, on an HTML page, or where the target inventory cannot
-  answer;
+- `same_behavior` without Node.js, on an HTML page, on an OData edit or a function that calls the OData
+  adapter, and where the run did not reach or exercise a site's function or a statement the edit changed;
+- `web_api_names` without `--target-inventory`, on an HTML page, where the file spells out no name, or where
+  the target inventory cannot answer;
 - `finding_gone` on a form or ribbon site, since its finding is in XML this command does not read, and
   on a site whose rule does not match the original's text;
-- `in_range` where a changed site has no `range`.
+- `in_range` where a site has no `range` and the change is not inside the other sites' ranges;
+- `no_dropped_code` where legacy code in a page's markup, such as an event attribute, changed;
+- `parses` where the original has syntax errors too and the edited file's are not the same ones.
 
 **Declare an intended behaviour change in the brief.** Each site has an `intended_change`, `null` as
 written. Put the reason there as text, and the function of that site alone may read `different`. The
@@ -1918,7 +1920,8 @@ What to expect of the fixed rules:
 - A caller changed outside the range fails `in_range`, also when the fix needs it. A person decides
   that edit.
 - `web_api_names` reads the whole file, so a wrong name the edit did not touch fails too.
-- `no_dropped_code` counts statements and calls. It does not judge whether the new code does the same
+- `no_dropped_code` counts the statements a rule matches, and the calls that replace them. It fails a
+  deletion that is the whole fix, which a person accepts. It does not judge whether the new code does the same
   work: `same_behavior` does, for the inputs it tries.
 
 Exit **0** when no check fails, `not_run` ones included (each warns on stderr); **1** when one fails or

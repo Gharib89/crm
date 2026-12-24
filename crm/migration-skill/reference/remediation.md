@@ -80,8 +80,8 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
   Its briefs cover every `manual-review` entry and every `manual_review` item of a `patched` entry,
   by code shape or, with no statement, by component. Work them in `index.json` order, dropping
   none and patching none by guessing, as the `crm` skill's briefs page (`inventory-briefs.md`) says.
-  Make the hand edits in the repository after step 4 of the loop below: `check-applied` reads an
-  edited file as `diverged`.
+  Make the hand edits in the repository after step 4 of "The loop after convert":
+  `check-applied` reads an edited file as `diverged`.
 - **Each entry's `notes`** go in the report as a later step: the calls rely on an API
   Microsoft lists as deprecated or does not support.
 - **Each package under `adapters`** needs the adapter uploaded and published
@@ -92,25 +92,7 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
 
 Done when `target_warnings` is empty or each warning is a recorded unknown, every package task, every `unplaced` finding and every unknown edge in
 `index.json` has its six fields or a named unknown, every brief in the briefs' `index.json` has
-each site and each of its `caused` entries decided or named as an unknown, and every `residual_sites` row whose `sites` is not 0 has a task.
-
-## The loop for one brief: at most three tries
-
-Get the user's agreement to run the scripts' code on this machine once, before the first try; when they
-decline, add `--no-run` and `same_behavior` stays a recorded unknown.
-
-1. **Take** the first open brief in `index.json`, and one file of it.
-2. **Edit** that file inside each site's `range`, from the site's own facts.
-3. **Check** with `crm inventory check-edit <edited file> --brief <brief> --original <file>
-   --target-inventory <target>`. The `crm` skill's edit check page (`inventory-check-edit.md`) says how
-   to read each check.
-4. On `fail`, fix what the `failures` name and check again. **Each run of step 3 is one try, and the
-   third `fail` ends the loop:** restore the file and hand the site to a person, with the brief, the
-   three attempts and the last output. Hand over at once a fix that needs a change outside `range` or
-   a behaviour change: only the user writes a site's `intended_change`.
-
-Done when `result` is `pass` and each `not_run` check is a recorded unknown, or a person has the site.
-A pass is not `complete`: that comes from `reference/verification.md`.
+each site and each of its `caused` entries decided, named as an unknown or handed to a person, and every `residual_sites` row whose `sites` is not 0 has a task.
 
 ## The loop after convert
 
@@ -133,13 +115,37 @@ stop at the first gate that fails.
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
    re-run convert from a fresh extract of the deployed code; `not_checkable` rows stay tasks.
-5. Work each review brief through the loop for one brief (above). Run `crm inventory check-edit`
-   with only the target inventory on each other script you wrote: that runs no code. Then build
-   and check in the repository's own toolchain. Gate: the build is green, no script reads
-   `fail` or a person has it, and each `unchecked` name, `not_answered` name and `not_run` script is resolved
-   as the `crm` skill's edit check page (`inventory-check-edit.md`) says or is a recorded unknown.
+5. Work each review brief through "The loop for one brief" (below). Run `crm inventory check-edit` with
+   only the target inventory on each other script you wrote. Where such a script replaces an older one,
+   also run `crm inventory compare-behavior` on the two, under step 2's agreement and gate. Then build
+   and check in the repository's own toolchain. Gate: the build is green; each script passes or is with a
+   person; and each `unchecked` name, `not_answered` name and `not_run` check is resolved as the `crm`
+   skill's edit check page (`inventory-check-edit.md`) says or is a recorded unknown.
 6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.
+
+## The loop for one brief: at most three tries
+
+Ask once, before the first try, for the user's agreement to run the scripts' code on this machine. When
+they decline, add `--no-run` and record `same_behavior` as an unknown.
+
+1. **Take** the first brief, in the order of the briefs' `index.json`, that has a site not yet settled, and
+   one script or page its sites' `range` names. The check reads neither XML nor a project file: edit those
+   from the entry's `reason`, and record them as unproven until `reference/verification.md` proves them.
+2. **Edit** that file inside each site's `range`, from the site's own facts.
+3. **Check** with `crm inventory check-edit <edited file> --brief <brief> --original <file>
+   --target-inventory <target>`, with one more `--brief` for each brief the file was edited for before. The
+   `crm` skill's edit check page (`inventory-check-edit.md`) says how to read each check.
+4. **On `fail`**, save a copy of the attempt and its output outside the repository, fix what the `failures`
+   name and check again. A run whose `result` is `fail` is one try for that file; a run that stops on an
+   input it cannot read is not. **The third `fail` ends the loop:** put the failing site's function back as
+   the `--original` file has it, hand the site to a person with the brief and the three saved attempts, and
+   check the file's other sites once more with `--site`. Hand a site over at once when its fix needs a script
+   change outside `range`.
+
+Repeat for each file of the brief, then for the next brief. Done when each site has a `result` of `pass`,
+is with a person, or is a recorded unknown, and each `not_run` check is a recorded unknown. A pass is not
+`complete`: that comes from `reference/verification.md`.
 
 ## Plug-in projects: retarget, then build outside convert
 

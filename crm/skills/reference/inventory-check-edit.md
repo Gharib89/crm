@@ -1,8 +1,7 @@
 # Migration inventory: judging a finished edit (`crm inventory check-edit`)
 
-It reads files only, needs no profile and writes no code. Exit 0 covers `not_run` too, so read the
-status of each check. It takes the same target inventory as convert (`reference/inventory.md` says how
-to extract it).
+Exit 0 covers `not_run` too, so read the status of each check. It takes the same target inventory as
+convert (`reference/inventory.md` says how to extract it).
 
 ## An edit made from a review brief
 
@@ -12,17 +11,25 @@ report `same_behavior` as unproven.
 
 - `--original` is the untouched file the site's `range` names, under the folder its `in` says (the
   convert output or the inventory). On a form or ribbon site that is the script, not the XML.
-- Fixed one site of several: name it with `--site`, else the open ones fail `finding_gone`.
+- Give every brief the file was edited for, by repeating `--brief`: an edit made for a brief you leave
+  out fails `in_range`.
+- Where some sites in the file are still open or are with a person, name each fixed one with `--site`,
+  else the open ones fail `finding_gone`.
 
-Read `not_run` before `result`: a `pass` covers none of the checks listed there. Then by check:
+Read `not_run` before `result`: a `pass` covers none of the checks listed there. A failure's `line` is in
+the file its `in` names, the edited one or the original. These checks need more than their `reason`:
 
-- `finding_gone`: the patterns read comments too, so reword a comment that names the legacy call.
-- `in_range`: undo the change at that `line`. Where the fix needs it, hand the site to the user.
-- `no_dropped_code`: put the working replacement in; `line` is in the `original` where `in` says so.
+- `finding_gone`: the patterns read comments too, so reword a comment that names the legacy call. On a form
+  or ribbon site it reads `not_run`, since the finding is in the XML: `assess` on a new extract proves it gone.
+- `in_range`: it reports the first change outside the range, so undo that one and compare the rest of the
+  file with the original yourself. Where the fix needs the change, hand the site to the user.
+- `web_api_names`: it reads the whole file, so it can fail on a name outside the range. Report that name
+  to the user as its own task: correcting it here fails `in_range`.
+- `no_dropped_code`: put the working replacement in, and delete legacy code you left in a comment. Where
+  the statement has no use and deleting it is the whole fix, no edit passes this check: hand the site to
+  the user with that reason.
 - `same_behavior`: fix the code until the function reads the same. Where the difference is right, the
   user decides, through `intended_change` in the brief (`reference/inventory-briefs.md`).
-- `finding_gone` `not_run` on a form or ribbon site: its finding is in the XML, so `assess` on a new
-  extract is what proves it gone.
 
 Done when `result` is `pass`, the names are resolved as below, and each other `not_run` check is
 reported as unproven.
@@ -33,8 +40,8 @@ For any other script you wrote, give it only the target inventory: it then check
 code. For a script inside an HTML page, copy the script to a `.js` file first, since `web_api_names`
 does not read a page.
 
-On `not_run`, `reasons` says whether to fix the target inventory and run the check again, or that the script spells out no
-name to look up. Then read every row of `names` by `state`:
+On `not_run`, `reasons` says whether to fix the target inventory and run the check again, or that the
+script spells out no name to look up. Then read every row of `names` by `state`:
 
 - `unknown`: the name at that `line` is wrong for the target. Correct it from `reason` or from the
   target's metadata, and run the check again.

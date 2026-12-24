@@ -867,11 +867,16 @@ async function compare(original, edited, keys, known) {
   return { row, runs, names, stubs, added: added.filter((n) => !names.some((m) => same(m, n))) };
 }
 
-function share(statements, coverage) {
-  if (!statements.length || !coverage) return null;
+/* The statements that never ran, by their start; null without coverage. */
+function unreached(statements, coverage) {
+  if (!coverage) return null;
   const ranges = coverage.functions.flatMap((f) => f.ranges).sort((a, b) => (a.endOffset - a.startOffset) - (b.endOffset - b.startOffset));
-  const ran = statements.filter((at) => { const r = ranges.find((x) => x.startOffset <= at && at < x.endOffset); return r && r.count > 0; });
-  return Math.round((ran.length / statements.length) * 1000) / 1000;
+  return statements.filter((at) => { const r = ranges.find((x) => x.startOffset <= at && at < x.endOffset); return !r || !r.count; });
+}
+
+function share(statements, missed) {
+  if (!statements.length || !missed) return null;
+  return Math.round(((statements.length - missed.length) / statements.length) * 1000) / 1000;
 }
 
 async function one(item) {
@@ -894,13 +899,15 @@ async function one(item) {
   const rows = [load].filter((r) => r.row.reason !== "no effect recorded");
   for (const keys of load.names) rows.push(await compare(original, edited, keys, load.stubs));
   const taken = post("Profiler.takePreciseCoverage").result;
-  const covered = (side) => taken.find((s) => s.url === side.file);
+  const missed = (side, item) => unreached(item.statements, taken.find((s) => s.url === side.file));
+  const never = { original: missed(original, item.original), edited: missed(edited, item.edited) };
   return {
     ...base,
     status: "compared",
-    share_run: { original: share(item.original.statements, covered(original)), edited: share(item.edited.statements, covered(edited)) },
+    share_run: { original: share(item.original.statements, never.original), edited: share(item.edited.statements, never.edited) },
     functions: rows.map((r) => r.row),
     only_in_edited: load.added.map(shown),
+    unreached: never,
     traces: rows.map((r) => ({ name: r.row.name, runs: r.runs })),
   };
 }
@@ -943,7 +950,7 @@ async function main() {
     if (item.not_covered) return { ...base, status: "not_covered", reason: item.not_covered };
     if (stopped[i]) return { ...base, status: "not_run", reason: stopped[i] };
     const bytes = fs.readFileSync(path.join(__dirname, file(i)));
-    const { traces, schema_version, node, note, ...rest } = JSON.parse(bytes);
+    const { traces, unreached, schema_version, node, note, ...rest } = JSON.parse(bytes);
     return { ...base, ...rest, evidence: { path: file(i), sha256: crypto.createHash("sha256").update(bytes).digest("hex") } };
   });
   const counts = { equal: 0, different: 0, not_exercised: 0 };

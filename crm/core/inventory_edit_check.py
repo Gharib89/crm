@@ -287,8 +287,9 @@ class _Text:
         yield self[start:]
 
 
-def _raw(node: Node) -> str:
-    return (node.text or b"").decode("utf-8", "replace")
+def raw_text(node: Node | None) -> str:
+    """The text of *node*, empty for none."""
+    return (node.text or b"").decode("utf-8", "replace") if node is not None else ""
 
 
 def _line(node: Node) -> int:
@@ -334,7 +335,7 @@ class _Reader:
                 if (binding := self.scopes.resolve(n)) is not None:
                     self.bound.setdefault(binding, []).append(n)
                 else:
-                    self.named.setdefault(("undeclared", _raw(n)), []).append(n)
+                    self.named.setdefault(("undeclared", raw_text(n)), []).append(n)
             elif n.type in _MEMBERS:
                 self.named.setdefault(("member", _last_name(n)), []).append(n)
             elif n.type == "call_expression":
@@ -392,13 +393,13 @@ class _Reader:
             self.used.add(leaf.node.id)
             for part in leaf.node.named_children:
                 if part.type == "escape_sequence":
-                    add(_escape(_raw(part)), _line(part))
+                    add(_escape(raw_text(part)), _line(part))
                 elif part.type == "template_substitution" and part.named_child_count == 1:
                     inner = self._text_of(part.named_children[0], leaf.via)
                     chars += inner.text
                     lines += inner.lines
                 else:
-                    add(_raw(part), _line(part))
+                    add(raw_text(part), _line(part))
         return _Text("".join(chars), tuple(lines))
 
     def _call(self, call: Node) -> None:
@@ -407,7 +408,7 @@ class _Reader:
         if function is None or given is None or function.type not in _MEMBERS:
             return
         receiver, prop = _member_of(function)
-        method = _raw(prop).strip("'\"") if prop is not None else ""
+        method = raw_text(prop).strip("'\"") if prop is not None else ""
         if receiver is None or (method not in _METHODS and method not in _EXECUTES):
             return
         args = [a for a in given.named_children if a.type != "comment"]
@@ -436,14 +437,14 @@ class _Reader:
             binding = self.scopes.resolve(node)
             if binding is not None and self.scopes.why_not_at(binding, node) is None:
                 node = self.scopes.values[binding][0]
-        return _WEBAPI.search(re.sub(r"\s+", "", _raw(node))) is not None
+        return _WEBAPI.search(re.sub(r"\s+", "", raw_text(node))) is not None
 
     def _renamed(self, node: Node) -> None:
         """List an ``Xrm.WebApi`` method that is taken off it and not called there."""
         if node.type in _MEMBERS:
             source, key = _member_of(node)
             home = node.parent
-            if key is None or home is None or _raw(key).strip("'\"") not in _METHODS:
+            if key is None or home is None or raw_text(key).strip("'\"") not in _METHODS:
                 return
             if home.child_by_field_name("function") == node or home.type in _TESTS:
                 return
@@ -451,7 +452,7 @@ class _Reader:
             pattern, source = (node.child_by_field_name(f) for f in ("name", "value"))
             if pattern is None or pattern.type != "object_pattern":
                 return
-            if _METHODS.keys().isdisjoint(re.findall(r"\w+", _raw(pattern))):
+            if _METHODS.keys().isdisjoint(re.findall(r"\w+", raw_text(pattern))):
                 return
         else:
             return
@@ -483,7 +484,7 @@ class _Reader:
         literals = [
             n
             for n in self.nodes
-            if n.type in ("string", "template_string") and _API_PATH in _raw(n).lower()
+            if n.type in ("string", "template_string") and _API_PATH in raw_text(n).lower()
         ]
         held = self.scopes.held()
         for chain in url_chains(literals, self.scopes, templates=True):
@@ -549,7 +550,7 @@ class _Reader:
         if home is None:
             return []
         if node.type == "shorthand_property_identifier":
-            return self._known("member", _raw(node), seen)
+            return self._known("member", raw_text(node), seen)
         if home.type == "return_statement" or (
             home.type == "arrow_function" and home.child_by_field_name("body") == node
         ):
@@ -579,7 +580,7 @@ class _Reader:
             return self._known("member", _last_name(into), seen)
         binding = self.scopes.resolve(into)
         if binding is None:
-            return self._known("undeclared", _raw(into), seen)
+            return self._known("undeclared", raw_text(into), seen)
         if binding in seen:
             return []
         places = self.bound.get(binding, [])
@@ -832,7 +833,7 @@ class _Reader:
             if binding is not None:
                 why = self.scopes.why_not_at(binding, node)
             if binding is None or why is not None:
-                self._unchecked(_line(node), COLUMN, _raw(node), _on(table),
+                self._unchecked(_line(node), COLUMN, raw_text(node), _on(table),
                                 f"the record is {_RUN_TIME}: {why}")  # fmt: skip
                 return
             if binding in self.records:
@@ -869,7 +870,7 @@ class _Reader:
             elif entry.type == "shorthand_property_identifier":
                 self._member(self._key_text(entry), None, table, call)
             elif entry.type == "spread_element":
-                self._unchecked(_line(entry), COLUMN, _raw(entry), _on(table),
+                self._unchecked(_line(entry), COLUMN, raw_text(entry), _on(table),
                                 f"the record is {_RUN_TIME}")  # fmt: skip
 
     def _assigned(self, read: Node, table: str | None, call: Node) -> None:
@@ -896,16 +897,16 @@ class _Reader:
             only_read = to == "Object.assign" and member.named_children[0] != read
             if not only_read and not _KEEPS_RECORD.search(to):
                 why = f"the record is passed to `{to}`, which can add names to it"
-                self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
+                self._unchecked(_line(read), COLUMN, raw_text(read), _on(table), why)
         elif _aliased(read, member):
             why = "the record gets a second name, and names can be added through it"
-            self._unchecked(_line(read), COLUMN, _raw(read), _on(table), why)
+            self._unchecked(_line(read), COLUMN, raw_text(read), _on(table), why)
 
     def _key_text(self, key: Node) -> _Text:
         if key.type == "computed_property_name" and key.named_child_count == 1:
             key = key.named_children[0]
         if key.type in ("property_identifier", "shorthand_property_identifier"):
-            name = _raw(key)
+            name = raw_text(key)
             return _Text(name, (_line(key),) * len(name))
         return self._text_of(key)
 
@@ -974,7 +975,7 @@ class _Reader:
         for node in self.nodes:
             if node.type not in ("string", "template_string") or node.id in self.used:
                 continue
-            if _BIND not in _raw(node):
+            if _BIND not in raw_text(node):
                 continue
             key, home = node, node.parent
             while home is not None and home.type in (
@@ -998,7 +999,7 @@ class _Reader:
     def _left_over(self) -> None:
         """List each literal with query options that no URL or call was read from."""
         for node in self.nodes:
-            raw = _raw(node) if node.type in _TEXTS else ""
+            raw = raw_text(node) if node.type in _TEXTS else ""
             if not raw or node.id in self.used:
                 continue
             if node.type == "property_identifier" and raw.lower() in _OPTION_NAMES:
@@ -1026,7 +1027,7 @@ def _passed_through(chain: Node) -> str | None:
     if over.parent is None or over.parent.type != "call_expression":
         return None
     key = _member_of(over)[1]
-    method = _raw(key) if key is not None else ""
+    method = raw_text(key) if key is not None else ""
     return method if chain.type != "array" or method == "join" else None
 
 
@@ -1038,7 +1039,7 @@ def _whole(node: Node) -> tuple[Node, bool, bool]:
     while (over := node.parent) is not None:
         if over.type == "binary_expression":
             operator = over.child_by_field_name("operator")
-            sign = _raw(operator) if operator is not None else ""
+            sign = raw_text(operator) if operator is not None else ""
             left = over.child_by_field_name("left") == node
             if sign not in ("+", "||", "&&", "??") or (sign == "&&" and left):
                 break
@@ -1065,7 +1066,7 @@ def _last_name(node: Node) -> str:
         if key is None or (node.type == "subscript_expression" and key.type != "string"):
             return ""
         node = key
-    return _raw(node).strip("'\"")
+    return raw_text(node).strip("'\"")
 
 
 def _called(call: Node) -> str:
@@ -1099,7 +1100,7 @@ def _deleted(read: Node) -> Node | None:
     over = member.parent if member is not None else None
     if member is None or over is None or member.type not in _MEMBERS:
         return None
-    if over.type != "unary_expression" or not _raw(over).startswith("delete"):
+    if over.type != "unary_expression" or not raw_text(over).startswith("delete"):
         return None
     return _member_of(member)[1]
 
@@ -1120,7 +1121,7 @@ def _changed_inside(member: Node) -> bool:
         return False
     if over.type in _ASSIGNS:
         return over.child_by_field_name("left") == top
-    return over.type == "call_expression" and _ADDS.search(_raw(top)) is not None
+    return over.type == "call_expression" and _ADDS.search(raw_text(top)) is not None
 
 
 def _aliased(read: Node, over: Node) -> bool:
@@ -1129,7 +1130,7 @@ def _aliased(read: Node, over: Node) -> bool:
         return True
     if over.type == "binary_expression":
         operator = over.child_by_field_name("operator")
-        return operator is not None and _raw(operator) in ("||", "??")
+        return operator is not None and raw_text(operator) in ("||", "??")
     if over.type == "ternary_expression":
         return over.child_by_field_name("condition") != read
     held = over.child_by_field_name("value") or over.child_by_field_name("right")
@@ -1137,7 +1138,7 @@ def _aliased(read: Node, over: Node) -> bool:
 
 
 def _short(node: Node) -> str:
-    return " ".join(_raw(node).split())[:80]
+    return " ".join(raw_text(node).split())[:80]
 
 
 def _on(table: str | None) -> str | None:
