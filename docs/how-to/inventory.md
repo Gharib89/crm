@@ -1730,9 +1730,9 @@ defines a function of the same name itself.
 that hold an entry of that rule. Each brief kept is still whole. `data` is `index.json` plus `out`.
 
 A ledger from a crm that wrote no shapes still reads: each entry goes into its component's
-brief, and a warning says to re-run convert. Exit **1** when an input cannot be read or was made
-from another inventory, a patched file does not match the ledger's hash, `--out` is not empty or
-is inside an input, or no brief matches `--shape` or `--rule`.
+brief with no `converted_example`, and a warning says to re-run convert. Exit **1** when an input
+cannot be read or was made from another inventory, a patched file does not match the ledger's hash,
+`--out` is not empty or is inside an input, or no brief matches `--shape` or `--rule`.
 
 ## Check that a repository carries the patches
 

@@ -44,6 +44,7 @@ from crm.core.inventory_transforms import (
     Unproven,
     Used,
     register,
+    variable_tag,
 )
 
 if TYPE_CHECKING:
@@ -1145,6 +1146,11 @@ def _sends_nothing(statement: Node, binding: _Binding | None, scopes: Scopes) ->
     return ok and obj is not None and obj.type == "identifier" and scopes.resolve(obj) == binding
 
 
+def _tag(b: _Binding, scopes: Scopes) -> str:
+    """The tag of a followed variable, which is assigned once."""
+    return variable_tag(b[1], scopes.values[b][0].start_byte)
+
+
 def _not_enclosing(b: _Binding) -> str:
     """The stop for a variable written in a function the reading call is not inside."""
     return f"`{b[1]}` is assigned in a function that does not enclose the call"
@@ -1306,9 +1312,9 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
                 reason += f"; `{shared[1]}` is shared, so the calls that read it stay unchanged too"
         site = Unproven.at(x.call, reason)
         if x.own:
-            site = replace(site, gives=tuple(f"variable {b}" for b in x.via))
+            site = replace(site, gives=tuple(_tag(b, scopes) for b in x.via))
         elif x.shared is not None:
-            site = replace(site, waits=(f"variable {x.shared}",))
+            site = replace(site, waits=(_tag(x.shared, scopes),))
         unproven.append(site)
     seen = {h.id for x in sites for h in x.hits}
     unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in strings if s.id not in seen)

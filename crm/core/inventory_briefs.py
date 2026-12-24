@@ -657,15 +657,14 @@ class _Place:
 
 class _Builder:
     def __init__(
-        self, context: _Context, reviews: list[_Review], target: _TargetNames | None
+        self, context: _Context, reviews: list[_Review], old: bool, target: _TargetNames | None
     ) -> None:
         self.ctx = context
         self.target = target
         self.reviews = {r.id: r for r in reviews}
-        self.open: set[tuple[str, str | None]] = {
-            (self._library(r), r.data.get("function")) for r in reviews
-        }
-        """The functions that still carry an entry: none is an example of a finished one."""
+        self.old = old
+        """An entry does not say which function it is about."""
+        self._places: dict[str, _Place] = {}
 
     def _own(self, r: _Review) -> str:
         record = self.ctx.records.get((r.kind, r.key))
@@ -680,6 +679,11 @@ class _Builder:
         return self._own(r).lower() if r.kind == "web_resource" else ""
 
     def _place(self, r: _Review) -> _Place:
+        if r.id not in self._places:
+            self._places[r.id] = self._find(r)
+        return self._places[r.id]
+
+    def _find(self, r: _Review) -> _Place:
         library = self._library(r)
         script = self.ctx.scripts.get(library)
         line = r.data.get("line") if r.kind == "web_resource" else None
@@ -749,14 +753,29 @@ class _Builder:
 
     @cached_property
     def _converted(self) -> list[tuple[_Script, str, list[Row]]]:
-        """Each registered function that convert changed and left no entry in."""
+        """Each registered function that convert changed and left no entry in or about."""
         out: list[tuple[_Script, str, list[Row]]] = []
+        if self.old:
+            return out
+        named: set[tuple[str, str | None]] = set()
+        sites: dict[str, list[Node]] = {}
+        unplaced: set[str] = set()
+        for r in self.reviews.values():
+            library, at = self._library(r), self._place(r)
+            named.add((library, at.name))
+            if at.node is not None:
+                sites.setdefault(library, []).append(at.node)
+            elif r.kind == "web_resource":
+                unplaced.add(library)
         for library, script in self.ctx.scripts.items():
-            if script.text == script.original:
+            if script.text == script.original or library in unplaced:
                 continue
             for name, found in script.code.functions.items():
                 before = script.before.functions.get(name, [])
-                if len(found) != 1 or len(before) != 1 or (library, name) in self.open:
+                if len(found) != 1 or len(before) != 1 or (library, name) in named:
+                    continue
+                low, high = found[0].start_byte, found[0].end_byte
+                if any(low <= n.start_byte and n.end_byte <= high for n in sites.get(library, ())):
                     continue
                 if script.code.source(found[0]) == script.before.source(before[0]):
                     continue
@@ -869,7 +888,7 @@ def build_briefs(
     target = read_inventory(target_inventory) if target_inventory is not None else None
     context = _Context(inventory, inv, ledger_path, entries, packages)
     names = _TargetNames(target) if target is not None else None
-    briefs = _Builder(context, reviews, names).build(wanted_shape, wanted_rule)
+    briefs = _Builder(context, reviews, old, names).build(wanted_shape, wanted_rule)
     index: Row = {
         "schema_version": SCHEMA_VERSION,
         "inventory": {"manifest_sha256": manifest},

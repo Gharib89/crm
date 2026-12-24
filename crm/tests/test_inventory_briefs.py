@@ -284,6 +284,73 @@ def test_a_brief_shows_a_converted_function_with_the_same_registration(result):
     assert unregistered and all(b["converted_example"] is None for b in unregistered)
 
 
+def test_a_function_with_an_entry_inside_it_is_no_converted_example(tmp_path):
+    """The entry is in a function of another name, which the registered one holds."""
+    ask = f"ask(root + '{SVC}/LeadSet?$filter=' + byLead)"
+    js = (
+        "function onLoad() {\n"
+        '  Xrm.Page.getAttribute("name").setValue("a");\n'
+        f"  function inner() {{ return {ask}; }}\n"
+        "  inner();\n}\n"
+        f"function onSave() {{\n  return {ask};\n}}\n"
+    )
+    form = _xml(_event("onload", _handler("onLoad")), _event("onsave", _handler("onSave")))
+    run = _pipeline(tmp_path, js, {}, forms={"Main": form})
+    (patched,) = run["out"].glob("*/*.patched.js")
+    assert "formContext" in patched.read_text(encoding="utf-8").split("function inner")[0]
+    found = _briefs(tmp_path, tmp_path / "b")
+    assert _site(found, "onSave", ODATA_RULE)["registrations"]
+    assert all(b["converted_example"] is None for b in found["briefs"])
+
+
+def test_a_script_with_a_whole_file_entry_gives_no_converted_example(org, tmp_path):
+    path = _copy(org, tmp_path)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    (entry,) = [
+        e
+        for e in ledger["entries"]
+        if any(m.get("function") == "loadAccounts" and m["line"] for m in e["manual_review"])
+        and e["kind"] == "web_resource"
+        and any(m.get("function") == "run" for m in e["manual_review"])
+    ]
+    whole = {k: v for k, v in entry["manual_review"][0].items() if k in ("file", "rule", "reason")}
+    entry["manual_review"].append({**whole, "id": "mr-ffffffffffff", "line": None})
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    found = _briefs(tmp_path, tmp_path / "b")
+    assert all(b["converted_example"] is None for b in found["briefs"])
+
+
+def test_the_scripts_of_a_page_do_not_share_a_cause(tmp_path):
+    """Two scripts that each hold a shared variable of one name: a call of the second repeats the
+    second's refused call, not the first's.
+    """
+    script = f"""<script>
+var base = Xrm.Page.context.getClientUrl() + "{SVC}";
+var a = new XMLHttpRequest(), b = new XMLHttpRequest();
+a.open("GET", base + "/AccountSet?$select=Name", false);
+b.open("GET", base + "/AccountSet?$select=Name&$expand=Account_Contacts", false);
+</script>
+"""
+    run = _pipeline(tmp_path, "", {}, pages={PAGE: f"<html><body>\n{script * 2}</body></html>"})
+    kinds = ("entity", "attribute", "relationship")
+    _write(tmp_path / "target", "onprem", _target_records(), kinds)
+    args = ["--json", "inventory", "convert", str(run["folder"])]
+    args += [
+        "--findings",
+        str(tmp_path / "findings.json"),
+        "--packages",
+        str(tmp_path / "packages"),
+    ]
+    args += ["--target-inventory", str(tmp_path / "target"), "--out", str(tmp_path / "again")]
+    res = CliRunner().invoke(cli, args)
+    assert res.exit_code == 0, res.output
+    entries = json.loads((tmp_path / "again/ledger.json").read_text(encoding="utf-8"))["entries"]
+    found = {m["line"]: m for m in _reviews({"entries": entries}) if m["rule"] == ODATA_RULE}
+    assert sorted(found) == [5, 6, 11, 12]
+    assert found[5]["caused_by"] == found[6]["id"]
+    assert found[11]["caused_by"] == found[12]["id"]
+
+
 def test_an_entry_outside_any_function_shows_its_statement(result):
     (site,) = [s for s in _sites(result) if (s["statement"] or "").startswith("var top_level")]
     assert site["function"] is None and site["callers"] == []
@@ -370,6 +437,7 @@ def test_an_old_ledger_without_the_new_fields_reads_with_a_warning(org, tmp_path
     assert found["index"]["entries"] == sum(len(e["manual_review"]) for e in ledger["entries"])
     assert any("re-run `crm inventory convert`" in w for w in found["meta"]["warnings"])
     assert _site(found, "loadAccounts", ODATA_RULE)["callers"]
+    assert all(b["converted_example"] is None for b in found["briefs"])
 
 
 def test_a_patched_file_changed_by_hand_is_refused(org, tmp_path):

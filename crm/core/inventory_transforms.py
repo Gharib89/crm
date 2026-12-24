@@ -1350,6 +1350,9 @@ def named_owner(node: Node, defined: Mapping[int, bytes]) -> tuple[bytes | None,
     return None, nested
 
 
+VARIABLE_TAG = "variable "
+
+
 def function_tag(name: str) -> str:
     """The `Unproven.gives` of a function that keeps its signature."""
     return f"function {name}"
@@ -1358,6 +1361,11 @@ def function_tag(name: str) -> str:
 def outside_tag(name: str) -> str:
     """The `Unproven.waits` of a function that code or a registration outside the file names."""
     return f"outside {name}"
+
+
+def variable_tag(name: str, at: int) -> str:
+    """The tag of the variable *name* whose value starts at byte *at* of its script."""
+    return f"{VARIABLE_TAG}{name} {at}"
 
 
 def _in_function(sites: list[Unproven], name: str) -> list[Unproven]:
