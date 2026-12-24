@@ -699,26 +699,27 @@ def _js_expression(text: str, start: int) -> str:
 
     A page holds script too: ``</script``, or a quote right after a whole literal (the one
     that closes an event attribute), ends the expression. A bracket left open (a regex literal
-    can look like one) keeps the first line only, not the rest of the file.
+    can look like one) ends the expression at its
+    own line, not at the end of the file.
     """
     parts: list[str] = []
-    depth = 0
+    opened: list[int] = []
     for match in _JS_TOKEN.finditer(text, start):
         kind = match.lastgroup
         if kind == "comment":
             parts.append(" ")
             continue
         if kind == "open":
-            depth += 1
+            opened.append(len(parts))
         elif kind == "close":
-            if not depth:
+            if not opened:
                 break
-            depth -= 1
-        elif not depth and kind == "end":
+            opened.pop()
+        elif not opened and kind == "end":
             break
-        elif not depth and kind == "quoted" and _LITERAL.fullmatch("".join(parts).strip()):
+        elif not opened and kind == "quoted" and _LITERAL.fullmatch("".join(parts).strip()):
             break
-        elif not depth and kind == "newline":
+        elif not opened and kind == "newline":
             so_far = "".join(parts).rstrip()
             if (
                 so_far
@@ -728,8 +729,8 @@ def _js_expression(text: str, start: int) -> str:
                 break
         parts.append(match.group())
     else:
-        if depth:
-            return "".join(parts).strip().split("\n", 1)[0]
+        if opened and "\n" in parts[opened[0] :]:
+            del parts[parts.index("\n", opened[0]) :]
     return "".join(parts).strip()
 
 

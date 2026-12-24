@@ -1374,6 +1374,10 @@ def test_a_literal_webresource_name_opens_the_page(tmp_path, script):
         ('p.webresourceName = "new_/html/" +\n  n;', '"new_/html/" +\n  n'),
         (f'p.webresourceName = "{_PAGE}"\n// suffix\n+ n;', f'"{_PAGE}"\n \n+ n'),
         ("p.webresourceName = pick(a;\nrun();\n", "pick(a;"),
+        (
+            f'p.webresourceName = "{_PAGE}"\n+ s.replace(/\'/g, "");\r\nrun();\n',
+            f'"{_PAGE}"\n+ s.replace(/\'/g, "");',
+        ),
         ("p.webresourceName = `new_/html/${n}`;", "`new_/html/${n}`"),
     ],
 )
