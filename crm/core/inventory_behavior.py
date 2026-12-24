@@ -55,7 +55,7 @@ NOTE = (
     " A value left in a script's own variables is not compared."
 )
 _SIDES = ("original", "edited")
-_V2 = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
+V2_ENDPOINT = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,7 @@ class Pair:
     not_covered: str | None = None
 
 
-def _effect_text(effect: object) -> str:
+def effect_text(effect: object) -> str:
     """One side of a first difference on one line: a recorded effect, a word, or nothing."""
     if isinstance(effect, dict):
         found = cast(dict[str, Any], effect)
@@ -122,7 +122,7 @@ class BehaviorReport:
             for f in script["functions"]:
                 notes = [f.get("reason") or f.get("stopped") or ""]
                 if diff := f.get("first_difference"):
-                    sides = (f"{side}: {_effect_text(diff[side])}" for side in _SIDES)
+                    sides = (f"{side}: {effect_text(diff[side])}" for side in _SIDES)
                     differences[f"{name} {f['name']}"] = "; ".join(sides)
                     notes = ["see the first difference below"]
                 if stubbed := f.get("stubbed"):
@@ -158,7 +158,7 @@ def _odata_edit(original: bytes, edited: bytes) -> str | None:
     adapter = ADAPTER_GLOBAL.encode()
     if edited.count(adapter) != original.count(adapter):
         return "an OData edit: a call goes through the generated adapter"
-    if len(_V2.findall(edited)) != len(_V2.findall(original)):
+    if len(V2_ENDPOINT.findall(edited)) != len(V2_ENDPOINT.findall(original)):
         return "an OData edit: the number of OData v2 endpoint uses changed"
     return None
 

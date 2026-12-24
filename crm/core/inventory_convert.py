@@ -64,10 +64,9 @@ from crm.core.inventory_assess import (
     ContentPattern,
     Finding,
     FindingsFile,
-    FormHandlerContext,
     RegistrationEvidence,
-    RibbonActionParameter,
     Rule,
+    content_rule,
     count_sites,
     load_rules,
     read_findings,
@@ -436,9 +435,8 @@ def _ribbon_gate(original: bytes, patched: bytes, n: int) -> str | None:
 
 def _pattern(rule: Rule, rules: dict[str, Rule]) -> re.Pattern[str] | None:
     """The content pattern a rule's rewrite is gated on: its own, or its library rule's."""
-    d = rule.detection
-    if isinstance(d, FormHandlerContext | RibbonActionParameter):
-        d = rules[d.library_rule].detection
+    found = content_rule(rule, rules)
+    d = found.detection if found is not None else None
     return d.pattern if isinstance(d, ContentPattern) else None
 
 

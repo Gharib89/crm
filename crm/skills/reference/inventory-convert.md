@@ -1,4 +1,4 @@
-# Migration inventory: convert code, check it applied, compare its behaviour, check its names
+# Migration inventory: convert code, check it applied, compare its behaviour
 
 These verbs need no profile and never write to the repository or an org. Assess, whose
 findings convert reads, is in `reference/inventory-assess.md`; the `crm-migration` skill,
@@ -70,7 +70,7 @@ Read `ledger.json`:
   list is read: `assigned`, `returned` and `argument` need the value's later reads
   traced; `member` needs each read checked against the `{id, name}` lookups (a GUID
   comparison from `.indexOf(id)` or `[0]` changes to `.id`; a `.length` count does
-  not); `discarded` can be deleted; `other` needs the site read by hand and each use
+  not); `discarded` has no reader, so the user can approve deleting it (`check-edit` fails a deletion); `other` needs the site read by hand and each use
   traced as for `assigned`.
 - **`notes`** on an entry says its calls rely on an API Microsoft lists as deprecated
   (`parent.Xrm`) or does not support (an unqualified `Xrm` in a page). Report the
@@ -179,7 +179,8 @@ held a patch (a warning on stderr names the reason counts).
 
 ## Comparing behaviour before and after an edit (`crm inventory compare-behavior`)
 
-Run it on a convert output before applying the patches, and on each script finished by hand.
+Run it on a convert output before applying the patches, and on a script you finished by hand without a
+review brief: `check-edit --brief` runs the same comparison for the others.
 **It runs the scripts' code with the user's rights:** get the user's agreement first.
 
 Exit 0 can mean nothing was compared. Read each script's `status` first, since `counts` leaves
@@ -201,22 +202,3 @@ out a script that was not compared, then each function's `state`:
 
 To cite a script's `evidence` in a verification result, pass the file to
 `crm inventory results record --evidence` (`reference/inventory-packages.md`).
-
-## Checking the names in an edited script (`crm inventory check-edit`)
-
-Run it on each script you wrote or finished by hand, before deploying it. For a script inside
-an HTML page, copy the script to a `.js` file first. It takes the same target inventory as
-convert (`reference/inventory.md` says how to extract it).
-
-Exit 0 covers `not_run` too. In `checks`, read `status` first: on `not_run`, `reasons` says
-whether to fix the target inventory and run the check again, or that the script spells out no
-name to look up. Then read every row of `names` by `state`:
-
-- `unknown`: the name at that `line` is wrong for the target. Correct it from `reason` or from the
-  target's metadata, and run the check again.
-- `not_answered`: the target inventory cannot tell, so the name is unproven. Fix the inventory as
-  `reason` says and run the check again.
-- `unchecked`: the check could not look the name up, and `reason` says why. Check it by hand.
-
-Done when no row reads `unknown` and every `not_answered` and `unchecked` row is resolved or
-reported as unproven. That proves names only: it does not show that the script works.

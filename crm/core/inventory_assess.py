@@ -1050,6 +1050,16 @@ def read_findings(path: Path) -> FindingsFile:
     )
 
 
+def content_rule(rule: Rule, rules: Mapping[str, Rule]) -> Rule | None:
+    """The rule whose content pattern finds what *rule* reports in a script: itself, or the library
+    rule of one that reads how a form or ribbon passes its context; None for any other.
+    """
+    d = rule.detection
+    if isinstance(d, FormHandlerContext | RibbonActionParameter):
+        rule = rules[d.library_rule]
+    return rule if isinstance(rule.detection, ContentPattern) else None
+
+
 def _locations(pattern: re.Pattern[str], text: str) -> tuple[tuple[tuple[int, int], ...], int]:
     found: list[tuple[int, int]] = []
     count = 0

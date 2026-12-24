@@ -663,8 +663,22 @@ def test_a_surrogate_escape_does_not_break_the_terminal_output(check):
 
 def test_the_output_gives_no_score_and_nothing_is_written(check, tmp_path):
     _, envelope = check(BAD["select"][0])
-    assert set(envelope["data"]) == {"script", "target_inventory", "checks", "note"}
-    assert set(envelope["data"]["checks"][0]) == {"check", "status", "reasons", "checked", "names"}
+    assert set(envelope["data"]) == {
+        "script",
+        "target_inventory",
+        "result",
+        "not_run",
+        "checks",
+        "note",
+    }
+    assert set(envelope["data"]["checks"][0]) == {
+        "check",
+        "status",
+        "reasons",
+        "checked",
+        "names",
+        "failures",
+    }
     assert sorted(p.name for p in tmp_path.rglob("*")) == ["manifest.json", "script.js", "target"]
     assert (tmp_path / "script.js").read_text(encoding="utf-8") == BAD["select"][0]
 

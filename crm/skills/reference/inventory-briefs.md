@@ -12,9 +12,13 @@ inventory convert had, so each site lists the target's names. Start with the fir
   function in the script, and `edit_file` is the XML that registers it: the fix can need both.
 - **Edit a copy, or the repository's file once convert's patch is applied there.** Later verbs check
   the inventory and the convert output by hash, so leave both folders as written.
-- **A change that reaches outside `range`** (a new parameter, a function that becomes asynchronous)
-  goes to every row of `callers` and `registrations` too. `reference` and `text` rows pass the
-  function on or name it in a string: read how each one ends up calling it.
+- **A change that reaches outside `range`** (a new parameter, a function that becomes asynchronous) is the
+  user's to approve, since `check-edit` fails it on `in_range`. Hand them the list: every row of `callers`
+  and `registrations`, with how each `reference` and `text` row (which pass the function on, or name it in
+  a string) ends up calling it.
+- **`intended_change`** records the user's decision. Where the right fix changes what the function
+  does, ask the user, and on a yes write their reason there: `check-edit` then accepts `different` for
+  that function alone.
 - **`callers` is found by name.** Empty `callers` and `registrations` do not prove a function dead:
   check for a name built at run time. Both are always empty on a site with no named function, and a
   script that defines its own function of the same name is left out.
@@ -22,15 +26,16 @@ inventory convert had, so each site lists the target's names. Start with the fir
   `function` of its own can need the same change, and a form, ribbon or page entry can still need its
   registration or its adapter.
 - **`target_names`** gives the Web API spelling of the names the target has. Resolve an `unknown` or
-  `not_answered` row as `check-edit`'s are (`reference/inventory-convert.md`). The list can miss a name
+  `not_answered` row as `check-edit`'s are (`reference/inventory-check-edit.md`). The list can miss a name
   the target lacks, so only `check-edit` on the edited script proves its names.
 - **`converted_example`**, where there is one, is a function convert rewrote with the same kind of
   registration. Match how it takes and passes its context.
 - **A `component-...` brief** holds entries with no statement (XML, page markup, a whole file, a
   project file): decide each from its `reason`.
 
-Done when every site and every `caused` entry is fixed or reported as an unknown with its `reason`, and
-each script you edited went through `compare-behavior` and `check-edit`
-(`reference/inventory-convert.md`).
+Done when every site and every `caused` entry is fixed, reported as an unknown with its `reason`, or
+handed to the user; each script or page you edited passed `check-edit --brief`
+(`reference/inventory-check-edit.md`); and each `not_run` check, and each XML or project file you
+edited, is reported as unproven.
 
 The briefs hold the org's code: keep them out of the repository and out of issues.

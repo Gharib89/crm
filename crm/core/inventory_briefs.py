@@ -373,7 +373,9 @@ class _Context:
         files = patch.get("files") if patch is not None else None
         rel = cast(Row, files).get("patched") if isinstance(files, dict) else None
         record = self.records.get((kind, key))
-        repo = {"repo_path": patch["repo_path"]} if patch and patch.get("repo_path") else {}
+        more = {"repo_path": patch["repo_path"]} if patch and patch.get("repo_path") else {}
+        if kind == "web_resource" and record is not None:
+            more["web_resource_type"] = record.fields.get("web_resource_type")
         if patch is not None and isinstance(rel, str):
             try:
                 data = ledger_file(self.ledger_path, rel).read_bytes()
@@ -384,11 +386,11 @@ class _Context:
                     f"{rel} does not match the patched_sha256 the ledger records: re-run"
                     " `crm inventory convert` into a new folder"
                 )
-            found = _File({"in": "convert", "path": rel, "sha256": sha256_hex(data), **repo}, data)
+            found = _File({"in": "convert", "path": rel, "sha256": sha256_hex(data), **more}, data)
         elif record is not None and record.artifacts and record.artifacts[0].path == path:
             data = self._extracted(record)
             sha = sha256_hex(data) if data is not None else None
-            found = _File({"in": "inventory", "path": path, "sha256": sha, **repo}, data)
+            found = _File({"in": "inventory", "path": path, "sha256": sha, **more}, data)
         else:
             found = _File({"in": "repository", "path": path, "sha256": None}, None)
         self._files[at] = found
@@ -739,6 +741,7 @@ class _Builder:
             "statement": at.statement,
             "function": at.function,
             "range": at.range,
+            "intended_change": None,
             "callers": self.ctx.callers(library, name) if name and library else [],
             "registrations": registered,
             "target_names": self._target_names(at.node, tables),

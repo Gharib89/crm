@@ -129,13 +129,14 @@ is missing stays open.
    components included (`reference/inventory.md`), to write the patches and the
    `ledger.json` of what it could not patch, then `crm inventory briefs` to turn that ledger
    into review briefs, one task each. Write each other package task's six fields as
-   `reference/remediation.md` lists them. Done when that page's Done-when
-   holds.
+   `reference/remediation.md` lists them. Done when the Done-when of
+   "Convert code that a rule can rewrite" on that page holds.
 5. **Patch and build.** Make small changes, each tracing to one package task,
    by "The loop after convert" in `reference/remediation.md`: review each
    patch, compare its behavior with the original, apply it, then
    `crm inventory check-applied`. Done when the user has accepted each
-   `different` function the comparison found, `check-applied`
+   `different` function the comparison found, each site of a review
+   brief passed `check-edit`, is with a person or is a recorded unknown, `check-applied`
    exits 0 with `checked` above 0 (or, with no application repository, you
    recorded that nothing was proven, per `reference/remediation.md`) and
    the repository's own builds and checks pass on the patched tree.

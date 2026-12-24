@@ -62,7 +62,7 @@ reads a packages folder and a results file, `inventory assess` reads one and the
 packaged rules, `inventory briefs` groups a convert output's review entries,
 `inventory check-applied` reads a convert output and a repo,
 `inventory compare-behavior` runs a convert output's scripts in a local Node,
-`inventory check-edit` reads a script and a target inventory,
+`inventory check-edit` reads a script, its review briefs and a target inventory,
 `inventory readiness` reads a findings file, and `inventory results init` and
 `inventory results record` write a results file for a packages folder.
 """

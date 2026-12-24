@@ -22,7 +22,9 @@ patches for the code a rule can rewrite (see [Convert code](#convert-code)), and
 [Check that a repository carries the patches](#check-that-a-repository-carries-the-patches)), and
 `crm inventory compare-behavior` runs an original and an edited script side by side (see
 [Compare a script's behaviour before and after an edit](#compare-a-scripts-behaviour-before-and-after-an-edit)), and
-`crm inventory check-edit` looks the Web API names of an edited script up in a target inventory (see
+`crm inventory check-edit` judges a finished edit against its review brief (see
+[Judge an edit against its review brief](#judge-an-edit-against-its-review-brief)), or only looks its Web API names
+up in a target inventory (see
 [Check the names in an edited script](#check-the-names-in-an-edited-script)); packages and assess can drop unused rows (see
 [Filter and sort packages and findings by usage](#filter-and-sort-packages-and-findings-by-usage)).
 
@@ -1713,8 +1715,9 @@ what they cause). Each site has:
 | Field | Holds |
 |---|---|
 | `id`, `kind`, `key`, `name`, `rule`, `file`, `line`, `reason`, `library`, `snippet`, `replacement`, `return_use` | the ledger entry and its component, the last four only where the entry has them; `packages` lists every work package that holds it |
-| `edit_file` | the file the entry is in, as an edit starts from it: the patched file where convert wrote one, else the extracted artifact, or a repository path; with its `sha256` where the file was read |
+| `edit_file` | the file the entry is in, as an edit starts from it: the patched file where convert wrote one, else the extracted artifact, or a repository path; with its `sha256` where the file was read, and the `web_resource_type` of a web resource |
 | `statement`, `function`, `range` | the full statement at the site; the whole function, its parameters and its text; the file and lines it spans, or those of the statement for a site outside any function. On a form or ribbon site, `edit_file` is the XML and `range` is the function in the script it registers. Each is null where there is none |
+| `intended_change` | `null` as written. Put a reason there when the fix is meant to change what the function does, before you [judge the edit](#judge-an-edit-against-its-review-brief) |
 | `callers` | each use of the function in the inventory's scripts and pages, with `file`, `line`, the calling `function` and `kind`: `call`, `reference` (passed on or stored), `text` (inside a string) or `markup` (a page attribute) |
 | `registrations` | the form events, ribbon commands and ribbon rules that call it, with the parameters of an event or a command; a flag convert could not read is null; an effective ribbon only where no ribbon diff calls it |
 | `target_names` | the tables and columns the function names, with their Web API spelling and a `state` (`found`, `unknown`, `not_answered`). A name the target lacks is listed only where the code says which table it is of (a `<Table>Set`, its own `$select`, or a `getAttribute` in a function that only one table's forms and ribbons register, or whose library only they do), so prove an edited script with [`check-edit`](#check-the-names-in-an-edited-script). `status` is `not_run`, with the reason, without `--target-inventory` or where the entry has no code |
@@ -1835,7 +1838,7 @@ gets a state.
 | `functions` | one row per function: `name`, `state`, `effects`, `first_difference` or `reason`, and `stopped` and `stubbed` when they apply |
 | `only_in_edited` | functions the original does not have, so there is nothing to compare |
 | `share_run` | the share of each version's statements that ran, 0 to 1 |
-| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file |
+| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file, which holds the recorded effects and, under `unreached`, the ranges of each version that never ran, as UTF-16 offsets |
 
 `--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
 script, `behavior.json` and one file per script under `evidence/`. A
@@ -1856,14 +1859,87 @@ harness that failed); **2** for a wrong mix of inputs or a path that does not ex
 script's `status` and the `counts` with the exit code: a warning on stderr says when no
 function had an effect to compare, or when some scripts did not run.
 
+## Judge an edit against its review brief
+
+```bash
+crm --json inventory check-edit ./work/account.js --original ./patches/<package id>/<stem>.patched.js \
+  --brief ./briefs/shape-0123456789ab.json --target-inventory ./target-inv
+```
+
+`crm inventory check-edit` with `--brief` takes the file that a person or an agent finished from a
+[review brief](#review-briefs) and answers `pass` or `fail`, from seven fixed checks. It touches no
+org and needs no profile. It writes no code, suggests no fix and gives no score.
+
+!!! warning "It runs the scripts' code on your machine"
+    `same_behavior` runs both files in Node.js with your user's rights, as
+    [`compare-behavior`](#compare-a-scripts-behaviour-before-and-after-an-edit) does. Run only code
+    you trust, or give `--no-run`: that check then reads `not_run` and the others still run.
+
+- **`--original`** is the unchanged file the edit started from: the one the site's `range` names, in
+  the convert output or the inventory (`in` says which). Its hash must match the brief's. For a form
+  or ribbon site it is the script that holds the function, not the XML in `edit_file`.
+- **`--brief`** repeats, for a file edited for several briefs.
+- **`--site ID`** repeats too, and judges only the sites it names. By default every site of the
+  briefs that starts from `--original` must be settled.
+
+| Check | Fails when |
+|---|---|
+| `parses` | the edit adds a syntax error; the checks that read code are then `not_run` too |
+| `finding_gone` | the compatibility rule of a site still matches the site's code, or code that took its place |
+| `no_new_finding` | a rule for web resource text, of either target, matches more often than in the original. A new match that a removed one makes up for is a `reasons` line |
+| `in_range` | text outside the `range` of the sites changed, or a statement was added beside the function |
+| `no_dropped_code` | a legacy statement is gone with nothing that acts in its place (for a call: another call, or a member set), or is now in a comment |
+| `web_api_names` | the target lacks a name the file uses ([details](#check-the-names-in-an-edited-script)) |
+| `same_behavior` | the side-by-side run reads a function `different` and no site declares it |
+
+Each check has a `status` (`pass`, `fail` or `not_run`), `reasons`, and `failures` with a `line`, the
+file that line is `in` (`edited` or `original`) and a `reason`. `result` is the one answer, and
+`not_run` lists the checks it does not cover. `result` itself reads `not_run` when no check passed or
+failed.
+
+**A check that lacks what it needs reads `not_run`, never `pass`:**
+
+- `same_behavior` without Node.js, on an HTML page, on an OData edit or a function that calls the OData
+  adapter, and where the run did not reach or exercise a site's function or a statement the edit changed;
+- `web_api_names` without `--target-inventory`, on an HTML page, where the file spells out no name, or where
+  the target inventory cannot answer;
+- `finding_gone` on a form or ribbon site, since its finding is in XML this command does not read, and
+  on a site whose rule does not match the original's text;
+- `in_range` where a site has no `range` and the change is not inside the other sites' ranges;
+- `no_dropped_code` where legacy code in a page's markup, such as an event attribute, changed;
+- `parses` where the original has syntax errors too and the edited file's are not the same ones.
+
+**Declare an intended behaviour change in the brief.** Each site has an `intended_change`, `null` as
+written. Put the reason there as text, and the function of that site alone may read `different`. The
+output repeats the reason beside the difference.
+
+What to expect of the fixed rules:
+
+- The compatibility patterns also read comments, so a comment that still names the legacy call fails
+  `finding_gone`. They do not cover the source host that `assess --source-host` searches for.
+- A caller changed outside the range fails `in_range`, also when the fix needs it. A person decides
+  that edit.
+- `web_api_names` reads the whole file, so a wrong name the edit did not touch fails too.
+- `no_dropped_code` counts the statements a rule matches, and the calls that replace them. It fails a
+  deletion that is the whole fix, which a person accepts. It does not judge whether the new code does the same
+  work: `same_behavior` does, for the inputs it tries.
+- `same_behavior` compares addresses as text. A `getServerUrl()` address made relative reads `different`,
+  since on-premises the server address holds the organization's name: use `getClientUrl()`, or declare the
+  change.
+
+Exit **0** when no check fails, `not_run` ones included (each warns on stderr); **1** when one fails or
+an input cannot be read, a brief or an original that do not belong together included; **2** for a
+wrong mix of options. **A pass does not make a work package `complete`:** that needs
+[`crm inventory verify`](#verify-work-packages).
+
 ## Check the names in an edited script
 
 ```bash
 crm --json inventory check-edit ./new/account.js --target-inventory ./target-inv
 ```
 
-`crm inventory check-edit` reads one JavaScript file that a person or an agent wrote, and finds
-each Web API name in it that the target org does not have, before the script is deployed. It works
+Without `--brief`, `crm inventory check-edit` reads one JavaScript file that a person or an agent wrote,
+runs none of its code, and finds each Web API name in it that the target org does not have, before the script is deployed. It works
 on any v9 script, converted or not. It touches no org, needs no profile and writes nothing: no
 code, no fix and no score.
 
@@ -1894,7 +1970,7 @@ An entity set name with a capital or a publisher prefix that the target lacks ca
 function, which no inventory records. It reads `unchecked`, unless a record id or a query option
 follows it (after a name with a capital, a record id the script spells out).
 
-`data.checks` has one entry per check. The one there is today is `web_api_names`:
+`data.checks` has one entry, `web_api_names`. It has the same fields with `--brief`:
 
 | Field | Meaning |
 |---|---|
