@@ -340,6 +340,8 @@ class _Context:
             name = str(r.fields.get("name") or r.key)
             page = r.fields.get("web_resource_type") == HTML
             self.scripts[name.lower()] = _Script(r, name, file.data, original, page)
+        self._unread: set[tuple[str, str]] = set()
+        """The forms and ribbons, by kind and key, that may register more than was read."""
         self._registered: dict[tuple[str, str], list[Row]] = {}
         for r in inv.records:
             if r.kind == "form":
@@ -393,6 +395,7 @@ class _Context:
         return found
 
     def _read_form(self, record: Record) -> None:
+        self._unread.add((record.kind, record.key))
         if not record.artifacts:
             return
         path = record.artifacts[0].path
@@ -412,6 +415,7 @@ class _Context:
             for key in form_handler_names(text):
                 self._registered.setdefault(key, []).append({**base, **unread})
             return
+        self._unread.discard((record.kind, record.key))
         for t in tags:
             row = {
                 **base,
@@ -427,6 +431,7 @@ class _Context:
     def _ribbon(self, record: Record) -> dict[tuple[str, str], list[Row]]:
         """What a ribbon diff or an effective ribbon calls, by function."""
         if not record.artifacts:
+            self._unread.add((record.kind, record.key))
             return {}
         path = record.artifacts[0].path
         if path in self._ribbons:
@@ -448,8 +453,9 @@ class _Context:
             for c in read.rules:
                 more = {"rule": c.rule, "commands": list(c.commands), "line": c.line}
                 out.setdefault(c.key, []).append({**base, **more})
-        elif text is not None:
-            for key in ribbon_function_names(text):
+        else:
+            self._unread.add((record.kind, record.key))
+            for key in ribbon_function_names(text) if text is not None else ():
                 out.setdefault(key, []).append({**base, "line": None})
         self._ribbons[path] = out
         return out
@@ -514,8 +520,8 @@ class _Context:
         self, packages: Iterable[str], kind: str, key: str, library: str, function: str | None
     ) -> list[Row]:
         """The verification requirements that cover a site: those of its own component, else those
-        of the forms and ribbons that call its function or cannot be read, else those of every form
-        and ribbon that loads its library.
+        of the forms and ribbons that register its function (with any that loads its library and
+        could not be read in full), else those of every form and ribbon that loads its library.
         """
         out: list[Row] = []
         for package in packages:
@@ -524,9 +530,9 @@ class _Context:
             if kind in ("plugin_assembly", "project"):
                 own = [r for r in found if r.kind == "plugin_step" and self._runs(r, kind, key)]
             loads = [r for r in found if library and library in _web_resources(r)]
-            calls = [self._calls(r, library, function) if function else None for r in loads]
-            if any(calls):
-                loads = [r for r, c in zip(loads, calls, strict=True) if c is not False]
+            uses = [self._registers(r, library, function) if function else None for r in loads]
+            if True in uses:
+                loads = [r for r, use in zip(loads, uses, strict=True) if use is not False]
             for r in own or loads:
                 out.append({"package": package, **r.to_dict()})
         return out
@@ -539,20 +545,18 @@ class _Context:
         plugin = self.records.get(("plugin_type", step.fields["plugin_type"])) if step else None
         return kind == "project" or plugin is None or plugin.fields["assembly"] == key
 
-    def _calls(self, r: Requirement, library: str, function: str) -> bool | None:
-        """Whether the form or ribbon of *r* calls the function, or None where it cannot be read.
-        Not read from `registrations`, which leaves out what an effective ribbon repeats.
+    def _registers(self, r: Requirement, library: str, function: str) -> bool | None:
+        """Whether the form or ribbon of *r* registers the function, or None where it could not be
+        read in full. Not taken from `registrations`, which leaves out what an effective ribbon
+        repeats.
         """
         kind, key = r.member.split(":", 1)
-        record = self.records.get((kind, key))
-        if record is None or not record.artifacts:
-            return None
-        if self.file(kind, key, record.artifacts[0].path).data is None:
-            return None
-        if kind == "form":
-            rows = self._registered.get((library, function), ())
-            return any(row["kind"] == "form" and row["component"] == key for row in rows)
-        return (library, function) in self._ribbon(record)
+        rows = self._registered.get((library, function), [])
+        if kind != "form" and (record := self.records.get((kind, key))) is not None:
+            rows = self._ribbon(record).get((library, function), [])
+        if any((row.get("source", "form"), row["component"]) == (kind, key) for row in rows):
+            return True
+        return None if (kind, key) in self._unread else False
 
 
 def _web_resources(r: Requirement) -> set[str]:

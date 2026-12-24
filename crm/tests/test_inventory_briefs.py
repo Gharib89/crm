@@ -290,6 +290,22 @@ def test_a_form_that_cannot_be_read_keeps_its_requirement(tmp_path):
     assert members("unread") == {f"form:{k}" for k in keys.values()}
 
 
+@pytest.mark.parametrize("broken", ["missing", "malformed"])
+def test_a_ribbon_that_cannot_be_read_in_full_keeps_its_requirement(tmp_path, broken):
+    diffs: dict[str | None, str] = {
+        "account": _diff_xml({"cmd.run": _call("run", "FirstPrimaryItemId")}),
+        "contact": _diff_xml({"cmd.save": _call("onSave", "FirstPrimaryItemId")}),
+    }
+    more = {"contact": f"{diffs['contact']}<"} if broken == "malformed" else None
+    run = _pipeline(tmp_path, ACCOUNT_JS, diffs, effective=more)
+    if broken == "missing":
+        (record,) = [r for r in run["records"] if (r.kind, r.key) == ("ribbon", "contact")]
+        (tmp_path / "inv" / record.artifacts[0].path).unlink()
+    site = _site(_briefs(tmp_path, tmp_path / "b"), "run", ODATA_RULE)
+    members = sorted(r["member"] for r in site["requirements"])
+    assert members == ["ribbon:account", "ribbon:contact", "ribbon_diff:account"]
+
+
 def test_a_brief_shows_a_converted_function_with_the_same_registration(result):
     site = _site(result, "loadAccounts", ODATA_RULE)
     (brief,) = [b for b in result["briefs"] if site in b["sites"]]
