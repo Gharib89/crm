@@ -86,7 +86,7 @@ _DECLARATIONS = (
 _FUNCTION_VALUES = ("function_expression", "generator_function", "arrow_function")
 
 
-def _is_statement(node: Node) -> bool:
+def is_statement(node: Node) -> bool:
     """True for a statement, and for a method of an object literal, which no statement but the
     whole literal's holds.
     """
@@ -103,7 +103,7 @@ def statement_at(root: Node, line: int, column: int | None = None) -> Node | Non
     row = line - 1
     if column is not None:
         node = root.descendant_for_point_range((row, column), (row, column))
-        while node is not None and not _is_statement(node):
+        while node is not None and not is_statement(node):
             node = node.parent
         return node
     best: Node | None = None
@@ -113,7 +113,7 @@ def statement_at(root: Node, line: int, column: int | None = None) -> Node | Non
         if not node.start_point.row <= row <= node.end_point.row:
             continue
         stack.extend(node.children)
-        if _is_statement(node) and (
+        if is_statement(node) and (
             best is None or node.end_byte - node.start_byte <= best.end_byte - best.start_byte
         ):
             best = node

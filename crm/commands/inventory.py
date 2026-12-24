@@ -21,6 +21,8 @@ from crm.core.inventory_applied import check_applied
 from crm.core.inventory_assess import CLASSES, TARGETS, assess, dump_findings, read_findings
 from crm.core.inventory_behavior import NOTE as BEHAVIOR_NOTE
 from crm.core.inventory_behavior import compare_behavior, read_convert_pairs, read_file_pair
+from crm.core.inventory_briefs import NOTE as BRIEFS_NOTE
+from crm.core.inventory_briefs import build_briefs
 from crm.core.inventory_convert import convert
 from crm.core.inventory_diff import VERDICTS, diff_inventories, dump_diff, read_pair
 from crm.core.inventory_edit_check import NOTE as EDIT_NOTE
@@ -881,7 +883,10 @@ def inventory_convert_cmd(
     projects that use it. The build stays outside convert. `ledger.json` (its own schema_version)
     records each patch with the SHA-256 of the original and the patched text, and
     each manual-review entry (file, line, rule, reason) where a rule matches but the
-    rewrite is not proven. A patch is written only if the patched code parses with no
+    rewrite is not proven. An entry that only repeats another of its work package names it in
+    `caused_by`, and entries whose statements differ only in names and literals have the same
+    `shape`: `crm inventory briefs` groups them. A patch is written only if the patched code
+    parses with no
     new error nodes and re-running the rule finds exactly the rewritten sites fewer;
     otherwise the code stays untouched and the ledger says why. A sync or async
     `XMLHttpRequest` GET, create, update (`X-HTTP-Method: MERGE`) or delete of the OData v2
@@ -908,7 +913,8 @@ def inventory_convert_cmd(
     code stays 0 and the other transforms run. Nothing is written outside --out; apply a
     patch yourself with `git apply`. An unreadable input, an input made from another
     inventory, a non-empty --out or one inside the inventory exits 1. Returns the
-    counts of patched components and manual-review entries, the residual sites and the files
+    counts of patched components and manual-review entries, `review` (the distinct entries, the
+    causes among them and the shapes the causes have), the residual sites and the files
     that hold them per rule, and the out path. --repo
     without --source-map is a usage error (exit 2).
     """
@@ -940,7 +946,8 @@ def inventory_convert_cmd(
         for e in result.entries
     ]
     headers = ["package", "component", "status", "edits", "manual review"]
-    meta = {"out": str(out_dir)} | {
+    review = result.review_counts()
+    meta = {"out": str(out_dir), "review": ", ".join(f"{n} {k}" for k, n in review.items())} | {
         f"residual {rule}": f"{n['sites']} in {n['files']} file(s), {n['uncounted']} not counted"
         for rule, n in result.residual_by_rule().items()
     }
@@ -1181,6 +1188,98 @@ def inventory_readiness_cmd(ctx: CLIContext, findings: Path):
         True,
         table={"headers": ["gate", "status", "components", "basis", "note"], "rows": rows},
         meta={"source version": result.source_version, "target": result.target},
+    )
+
+
+@inventory_group.command("briefs")
+@click.argument("inventory", type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--convert",
+    "convert_out",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The folder `crm inventory convert --out` wrote for INVENTORY.",
+)
+@click.option(
+    "--packages",
+    "packages_dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The folder `crm inventory packages --out` wrote for INVENTORY.",
+)
+@click.option(
+    "--target-inventory",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="A `crm inventory extract --include-system` folder of the v9 or Dataverse target org:"
+    " adds the target names each site uses.",
+)
+@click.option("--shape", help="Only the brief with this id: a shape-... or component-... key.")
+@click.option("--rule", help="Only the briefs that hold an entry of this compatibility rule.")
+@click.option(
+    "--out",
+    "out_dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="An empty or new folder for the briefs. They hold the source org's code.",
+)
+@pass_ctx
+def inventory_briefs_cmd(
+    ctx: CLIContext,
+    inventory: Path,
+    convert_out: Path,
+    packages_dir: Path,
+    target_inventory: Path | None,
+    shape: str | None,
+    rule: str | None,
+    out_dir: Path,
+):
+    """Group convert's manual-review entries into review briefs, one per shape: offline.
+
+    Reads INVENTORY, the --convert ledger and the --packages folder, touches no org and writes only
+    under --out: `index.json`, and each brief as JSON and Markdown. Sites whose statements differ
+    only in names and literals share a shape and a brief; an entry that only repeats another is
+    listed under that one; an entry with no line, in XML or in a project file goes into its
+    component's brief. The same shape does not mean the same fix.
+
+    Each site has the file and lines to edit, the whole function with its parameters, its callers
+    with file and line, its form and ribbon registrations, the target names it uses (needs
+    --target-inventory) and the verification requirements that cover it. A brief also shows one
+    function convert already converted that has the same kind of registration, when there is one.
+    Briefs that unblock the most entries come first; --shape and --rule keep only the briefs they
+    name, each still whole.
+
+    A ledger from an older crm reads too, with a warning: it names no shapes, so each entry goes
+    into its component's brief. Exits 1 when an input cannot be read or was made from another
+    inventory, when --out is not empty or is inside an input, or when no brief matches --shape or
+    --rule.
+    """
+    try:
+        result = build_briefs(
+            inventory,
+            convert_out,
+            packages_dir,
+            out_dir,
+            target_inventory=target_inventory,
+            wanted_shape=shape,
+            wanted_rule=rule,
+        )
+    except (InventoryError, OSError) as exc:
+        ctx.emit(False, error=str(exc))
+        return
+    if ctx.json_mode:
+        ctx.emit(True, data={**result.index, "out": str(out_dir)}, warnings=list(result.warnings))
+        return
+    for warning in result.warnings:
+        ctx.skin.warning(warning)
+    rows = [
+        [b["id"], b["unblocks"], b["sites"], ", ".join(b["rules"]), b["component"] or ""]
+        for b in result.index["briefs"]
+    ]
+    headers = ["brief", "unblocks", "sites", "rules", "component"]
+    ctx.emit(
+        True,
+        table={"headers": headers, "rows": rows},
+        meta={"note": BRIEFS_NOTE, "out": str(out_dir)},
     )
 
 
