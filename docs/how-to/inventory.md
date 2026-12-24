@@ -1718,7 +1718,7 @@ what they cause). Each site has:
 | `callers` | each use of the function in the inventory's scripts and pages, with `file`, `line`, the calling `function` and `kind`: `call`, `reference` (passed on or stored), `text` (inside a string) or `markup` (a page attribute) |
 | `registrations` | the form events, ribbon commands and ribbon rules that call it, with the parameters of an event or a command; a flag convert could not read is null; an effective ribbon only where no ribbon diff calls it |
 | `target_names` | the tables and columns the function names, with their Web API spelling and a `state` (`found`, `unknown`, `not_answered`). A name the target lacks is listed only where the code says which table it is of (a `<Table>Set`, its own `$select`, or a `getAttribute` in a function that only one table's forms and ribbons register, or whose library only they do), so prove an edited script with [`check-edit`](#check-the-names-in-an-edited-script). `status` is `not_run`, with the reason, without `--target-inventory` or where the entry has no code |
-| `requirements` | the `verification` requirements of its packages that cover it: those of its own component, else those that name its function, else those of every form and ribbon that loads its library |
+| `requirements` | the `verification` requirements of its packages that cover it: those of its own component, else those of the forms and ribbons that call its function (with any that loads its library and cannot be read), else those of every form and ribbon that loads its library |
 | `caused` | the entries that only repeat this one, with their function where it is another one |
 
 `converted_example` shows, before and after, one function convert already converted that has the same

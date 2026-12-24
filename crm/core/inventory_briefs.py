@@ -514,7 +514,8 @@ class _Context:
         self, packages: Iterable[str], kind: str, key: str, library: str, function: str | None
     ) -> list[Row]:
         """The verification requirements that cover a site: those of its own component, else those
-        that name its function, else those of every form and ribbon that loads its library.
+        of the forms and ribbons that call its function or cannot be read, else those of every form
+        and ribbon that loads its library.
         """
         out: list[Row] = []
         for package in packages:
@@ -522,9 +523,11 @@ class _Context:
             own = [r for r in found if r.member == f"{kind}:{key}"]
             if kind in ("plugin_assembly", "project"):
                 own = [r for r in found if r.kind == "plugin_step" and self._runs(r, kind, key)]
-            exact = [r for r in found if self._names_function(r, library, function)]
             loads = [r for r in found if library and library in _web_resources(r)]
-            for r in own or exact or loads:
+            calls = [self._calls(r, library, function) if function else None for r in loads]
+            if any(calls):
+                loads = [r for r, c in zip(loads, calls, strict=True) if c is not False]
+            for r in own or loads:
                 out.append({"package": package, **r.to_dict()})
         return out
 
@@ -536,16 +539,20 @@ class _Context:
         plugin = self.records.get(("plugin_type", step.fields["plugin_type"])) if step else None
         return kind == "project" or plugin is None or plugin.fields["assembly"] == key
 
-    def _names_function(self, r: Requirement, library: str, function: str | None) -> bool:
-        if function is None or library not in _web_resources(r):
-            return False
-        member = r.member.split(":", 1)
-        return any(
-            row["component"] == member[1]
-            and (row["kind"] == "form") == (member[0] == "form")
-            and row.get("source", "form") == member[0]
-            for row in self.registrations(library, function)
-        )
+    def _calls(self, r: Requirement, library: str, function: str) -> bool | None:
+        """Whether the form or ribbon of *r* calls the function, or None where it cannot be read.
+        Not read from `registrations`, which leaves out what an effective ribbon repeats.
+        """
+        kind, key = r.member.split(":", 1)
+        record = self.records.get((kind, key))
+        if record is None or not record.artifacts:
+            return None
+        if self.file(kind, key, record.artifacts[0].path).data is None:
+            return None
+        if kind == "form":
+            rows = self._registered.get((library, function), ())
+            return any(row["kind"] == "form" and row["component"] == key for row in rows)
+        return (library, function) in self._ribbon(record)
 
 
 def _web_resources(r: Requirement) -> set[str]:

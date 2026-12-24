@@ -269,8 +269,25 @@ def test_requirements_that_cover_the_function_are_listed(org, result):
         (org["root"] / "packages" / f"{form['package']}.json").read_text(encoding="utf-8")
     )
     assert form["id"] in {r["id"] for r in package["verification"]}
-    kinds = {r["kind"] for r in _site(result, "run", ODATA_RULE)["requirements"]}
-    assert kinds == {"ribbon_command"}
+    ribbons = _site(result, "run", ODATA_RULE)["requirements"]
+    assert {r["kind"] for r in ribbons} == {"ribbon_command"}
+    assert sorted(r["member"] for r in ribbons) == ["ribbon:account", "ribbon_diff:account"]
+
+
+def test_a_form_that_cannot_be_read_keeps_its_requirement(tmp_path):
+    """Whether it calls the function is unknown, so the form that does call it hides nothing."""
+    other = _xml(_event("onload", _handler("run")))
+    run = _pipeline(tmp_path, ACCOUNT_JS, {}, forms={"Main": FORM, "Other": other})
+
+    def members(out: str) -> set[str]:
+        site = _site(_briefs(tmp_path, tmp_path / out), "loadAccounts", ODATA_RULE)
+        return {r["member"] for r in site["requirements"]}
+
+    keys = {r.fields["name"]: r.key for r in run["records"] if r.kind == "form"}
+    assert members("read") == {f"form:{keys['Main']}"}
+    (artifact,) = [r.artifacts[0] for r in run["records"] if r.key == keys["Other"]]
+    (tmp_path / "inv" / artifact.path).unlink()
+    assert members("unread") == {f"form:{k}" for k in keys.values()}
 
 
 def test_a_brief_shows_a_converted_function_with_the_same_registration(result):
