@@ -188,6 +188,25 @@ def test_callers_carry_file_line_function_and_how_they_use_it(result):
     assert [(c["line"], c["kind"]) for c in others] == [(2, "call"), (3, "text"), (4, "reference")]
 
 
+def test_a_caller_can_reach_the_function_through_the_page_objects(tmp_path):
+    js = f"function run() {{\n  return ask(root + '{SVC}/LeadSet?$filter=' + byLead);\n}}\n"
+    page = """<html><body onclick="window.run()">
+<a onclick="parent.run()"></a>
+<a onclick="window.parent.run()"></a>
+<a onclick="helper.run(); mywindow.run(); window.runAll()"></a>
+<script>
+window.parent.run();
+setTimeout("top.run()", 10);
+helper.run();
+</script></body></html>
+"""
+    _pipeline(tmp_path, js, {}, pages={PAGE: page})
+    (site,) = [s for s in _sites(_briefs(tmp_path, tmp_path / "briefs")) if s["function"]]
+    assert [(c["line"], c["kind"]) for c in site["callers"]] == [
+        (1, "markup"), (2, "markup"), (3, "markup"), (6, "call"), (7, "text")
+    ]  # fmt: skip
+
+
 def test_registrations_name_the_form_event_and_the_ribbon_command(result):
     (form,) = _site(result, "loadAccounts", ODATA_RULE)["registrations"]
     assert (form["kind"], form["entity"], form["form"], form["event"]) == (

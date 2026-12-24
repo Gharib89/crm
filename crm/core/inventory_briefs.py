@@ -71,7 +71,8 @@ _EXPAND = re.compile(r"\$expand=([\w,/ ]+)")
 _SHAPE = re.compile(r"shape-[0-9a-f]{12}")
 _OPTIONAL = ("id", "shape", "function", "library", "caused_by", "snippet")
 """The fields of a ledger entry that are a string or absent."""
-_GLOBALS = ("window", "parent", "top", "self")
+_GLOBALS = r"(?:(?:window|parent|top|self)\s*\.\s*)*"
+"""The page objects a global function can be read from, one or a chain of them."""
 
 
 def _utf8(data: bytes | None) -> str:
@@ -191,19 +192,23 @@ class _Script:
         return _Code(self.original, self.page)
 
 
+def _call_in_text(name: str) -> re.Pattern[str]:
+    """A call of the function *name* in a text that is not parsed."""
+    return re.compile(rf"(?<![\w$.]){_GLOBALS}{re.escape(name)}\s*\(")
+
+
 def _uses(code: _Code, name: str, own: bool) -> Iterable[tuple[Node, str]]:
     """Each place *code* uses the function *name*, and whether it calls it, passes it on or holds
     it in a string.
     """
     last = name.rsplit(".", 1)[-1]
-    written = {name, *(f"{g}.{name}" for g in _GLOBALS)}
-    if own and "." in name:
-        written.add(f"this.{last}")
-    in_text = re.compile(rf"(?<![\w$.]){re.escape(name)}\s*\(")
+    this = rf"|this\.{re.escape(last)}" if own and "." in name else ""
+    written = re.compile(rf"{_GLOBALS}{re.escape(name)}{this}")
+    in_text = _call_in_text(name)
     for n in code.nodes:
         if n.type == "string":
             text = _utf8(n.text)[1:-1]
-            if text == name or in_text.search(text):
+            if written.fullmatch(text) or in_text.search(text):
                 yield n, "text"
             continue
         if n.type not in ("identifier", "property_identifier", "shorthand_property_identifier"):
@@ -215,7 +220,7 @@ def _uses(code: _Code, name: str, own: bool) -> Iterable[tuple[Node, str]]:
             if up is None or up.type != "member_expression":
                 continue
             use, up = up, up.parent
-        if re.sub(r"\s+", "", _utf8(use.text)) not in written:
+        if not written.fullmatch(re.sub(r"\s+", "", _utf8(use.text))):
             continue
         called = up is not None and up.type == "call_expression"
         if called and up is not None and up.child_by_field_name("function") == use:
@@ -498,7 +503,7 @@ class _Context:
     @staticmethod
     def _markup(script: _Script, function: str) -> Iterable[Row]:
         """The page's lines that call *function* outside its scripts (``onclick="..."``)."""
-        call = re.compile(rf"(?<![\w$.]){re.escape(function)}\s*\(")
+        call = _call_in_text(function)
         inline = inline_code(script.text).split(b"\n")
         for n, line in enumerate(script.text.split(b"\n")):
             found = len(call.findall(_utf8(line))) - len(call.findall(_utf8(inline[n])))
