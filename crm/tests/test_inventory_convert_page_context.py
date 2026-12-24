@@ -76,6 +76,7 @@ FORM_PAGES = {
     "local": _html(f"var v = parent.{CTX}.getVersion();\n", head=_src("local")),
     "half": _html(f"var v = parent.{CTX}.getVersion();\nvar w = {CTX}.getVersion();\n"),
     "attribute": _html(body=f'<body><a onclick="go(parent.{CTX}.getVersion())">x</a></body>'),
+    "navigated": _html(f"var v = parent.{CTX}.getVersion();\n"),
 }
 FRAME = "WebResources/new_/scripts/frame.js"
 FORM_PAGES |= {
@@ -93,6 +94,10 @@ LIBRARIES = {
     "undeclared": "function init() { var a; Xrm = window.opener.Xrm; }\ninit();\n",
     "subscript": "window['Xrm'] = window.opener.Xrm;\n",
     "getter": "window.GetGlobalContext = other;\n",
+    "navigate": (
+        'Xrm.Navigation.navigateTo({pageType: "webresource",'
+        ' webresourceName: "new_/html/navigated.htm"});\n'
+    ),
     "local": (
         "(function (window) { var parent = 1; function Xrm() {}\n"
         "  function up(el) { parent = el; for (var Xrm in el) {} } })(window);\n"
@@ -277,6 +282,7 @@ def test_form_access_stays_manual_review_at_its_own_line(run):
         ("map", "sitemap"),
         ("both", "sitemap"),
         ("alone", "no form"),
+        ("navigated", "new_/scripts/navigate.js"),
         *((name, "dashboard") for name in DASHBOARDS),
     ],
 )

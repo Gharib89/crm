@@ -82,6 +82,21 @@ _WR_PATH = re.compile(r"[\"'][^\"'\s]*?/WebResources/([^\"'?#\s]+)[\"']", re.IGN
 _WR_DYNAMIC = re.compile(r"(?:\$webresource:|/WebResources/)[\"']\s*\+", re.IGNORECASE)
 _OPEN_WR = re.compile(r"openWebResource\s*\(\s*([^,)]*)")
 _LITERAL = re.compile(r"([\"'])([^\"']+)\1")
+_NAVIGATE_WR = re.compile(
+    r"""(?<![\w$])(["']?)webresourceName\1\s*:"""
+    r"""|(?:\.\s*webresourceName|\[\s*(["'])webresourceName\2\s*\])\s*=(?![=>])"""
+)
+"""A ``navigateTo`` page input's ``webresourceName``: an object property or a member assignment.
+
+The object may be built away from the call, so the name is read wherever it is given.
+"""
+_JS_TOKEN = re.compile(
+    r"""(?P<quoted>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)"""
+    r"|(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))"
+    r"|(?P<open>[(\[{])|(?P<close>[)\]}])|(?P<end>[,;])|(?P<newline>\n)|."
+)
+_CONTINUES = re.compile(r"(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*+(?!\+\+|--|//|/\*)[-+*/%?:&|.=<>]")
+"""Text that carries the expression on the line above it further."""
 _HTML_REF = re.compile(r"\b(src|href)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _URL_ATTR = re.compile(r"\b(?:Url|Address)\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
 _PLATFORM_PAGES = (
@@ -559,6 +574,14 @@ class _Refs:
     def unknown(self, source: str, reason: str, reference: str) -> None:
         self.edges.add(Edge(source, None, "unknown", reason, reference))
 
+    def open_name(self, source: str, expression: str) -> None:
+        """Link the web resource a script opens by *expression*: a literal names it."""
+        literal = _LITERAL.fullmatch(expression)
+        if literal:
+            self.link_name(source, literal.group(2), "open_web_resource")
+        else:
+            self.unknown(source, "dynamic", expression)
+
     def link_url(self, source: str, value: str, edge_type: str) -> bool:
         """Classify a URL; return False when it names no web resource, ISV page or other host.
 
@@ -671,20 +694,47 @@ def _form(refs: _Refs, source: str, record: Record, texts: list[tuple[str, str]]
     refs.handlers[source] = unique
 
 
+def _value(text: str, start: int) -> str:
+    """The JavaScript expression that starts at *start*, without its comments."""
+    parts: list[str] = []
+    depth = 0
+    for match in _JS_TOKEN.finditer(text, start):
+        kind = match.lastgroup
+        if kind == "comment":
+            parts.append(" ")
+            continue
+        if kind == "open":
+            depth += 1
+        elif kind == "close":
+            if not depth:
+                break
+            depth -= 1
+        elif not depth and kind == "end":
+            break
+        elif not depth and kind == "newline":
+            so_far = "".join(parts).rstrip()
+            if (
+                so_far
+                and so_far[-1] not in "+-*/%?:&|.="
+                and not _CONTINUES.match(text, match.end())
+            ):
+                break
+        parts.append(match.group())
+    return "".join(parts).strip()
+
+
 def _web_resource(refs: _Refs, source: str, key: str, text: str) -> None:
     """Link the web resources *text* references.
 
     A relative ``src`` or ``href`` resolves against the web resource's own folder; an
     anchor, an absolute path or an ``.aspx`` platform page (``ClientGlobalContext.js.aspx``)
-    names none.
+    names none. A ``webresourceName`` right after ``?`` is a ternary's variable, not a property.
     """
     for match in _OPEN_WR.finditer(text):
-        arg = match.group(1).strip()
-        literal = _LITERAL.fullmatch(arg)
-        if literal:
-            refs.link_name(source, literal.group(2), "open_web_resource")
-        else:
-            refs.unknown(source, "dynamic", arg)
+        refs.open_name(source, match.group(1).strip())
+    for match in _NAVIGATE_WR.finditer(text):
+        if not text[: match.start()].rstrip().endswith("?"):
+            refs.open_name(source, _value(text, match.end()))
     for match in _WR_DYNAMIC.finditer(text):
         refs.unknown(source, "dynamic", match.group(0))
     for name in _WR_PATH.findall(text):
