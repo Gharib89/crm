@@ -77,6 +77,8 @@ FORM_PAGES = {
     "half": _html(f"var v = parent.{CTX}.getVersion();\nvar w = {CTX}.getVersion();\n"),
     "attribute": _html(body=f'<body><a onclick="go(parent.{CTX}.getVersion())">x</a></body>'),
     "navigated": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "templated": _html(f"var v = parent.{CTX}.getVersion();\n"),
+    "quoted": _html(f"var v = parent.{CTX}.getVersion();\n"),
 }
 FRAME = "WebResources/new_/scripts/frame.js"
 FORM_PAGES |= {
@@ -94,6 +96,7 @@ LIBRARIES = {
     "undeclared": "function init() { var a; Xrm = window.opener.Xrm; }\ninit();\n",
     "subscript": "window['Xrm'] = window.opener.Xrm;\n",
     "getter": "window.GetGlobalContext = other;\n",
+    "template": "Xrm.Navigation.openWebResource(`new_/html/templated.htm`);\n",
     "navigate": (
         'Xrm.Navigation.navigateTo({pageType: "webresource",'
         ' webresourceName: "new_/html/navigated.htm"});\n'
@@ -105,6 +108,10 @@ LIBRARIES = {
 }
 DASHBOARDS = {"board": 0, "interactive": 10, "contextual": 13, "powerbi": 103}
 OTHER_PAGES = {
+    "linker": _html(
+        body='<body><a onclick="Xrm.Navigation.navigateTo({pageType: &quot;webresource&quot;,'
+        ' webresourceName: &quot;new_/html/quoted.htm&quot;})">x</a></body>'
+    ),
     "map": _html(f"var v = parent.{CTX}.getVersion();\n"),
     "alone": _html(f"var v = parent.{CTX}.getVersion();\n"),
     **{n: _html(f"var v = parent.{CTX}.getVersion();\n") for n in DASHBOARDS},
@@ -283,6 +290,8 @@ def test_form_access_stays_manual_review_at_its_own_line(run):
         ("both", "sitemap"),
         ("alone", "no form"),
         ("navigated", "new_/scripts/navigate.js"),
+        ("templated", "new_/scripts/template.js"),
+        ("quoted", "new_/html/linker.htm"),
         *((name, "dashboard") for name in DASHBOARDS),
     ],
 )
