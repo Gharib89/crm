@@ -32,14 +32,13 @@ repository. This module touches no org.
 from __future__ import annotations
 
 import difflib
-import hashlib
 import html
 import json
 import re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -54,8 +53,10 @@ from crm.core.inventory import (
     Record,
     normalize_text,
     read_inventory,
+    require_made_from,
     require_new_folder,
     require_outside,
+    sha256_hex,
     text_form,
 )
 from crm.core.inventory_assess import (
@@ -91,6 +92,7 @@ from crm.core.inventory_form_libraries import (
 from crm.core.inventory_html import (
     HTML_PAGE,
     account_page,
+    inline_code,
     inline_errors,
     loaded_names,
     loads_client_context,
@@ -109,6 +111,15 @@ from crm.core.inventory_odata import (
 )
 from crm.core.inventory_packages import PACKAGE_ID, Edge, reference_edges
 from crm.core.inventory_packages import SCHEMA_VERSION as PACKAGES_VERSION
+from crm.core.inventory_review import (
+    Links,
+    ManualReview,
+    Tag,
+    link_causes,
+    shape,
+    snippet,
+    statement_at,
+)
 from crm.core.inventory_ribbon import (
     PARAMETER,
     RibbonAction,
@@ -142,8 +153,14 @@ from crm.core.inventory_transforms import (
     Page,
     Plan,
     Transform,
+    Unproven,
     Used,
+    definitions,
+    function_tag,
     library_names,
+    named_owner,
+    outside_tag,
+    walk,
 )
 from crm.utils.safe_xml import fromstring
 
@@ -171,83 +188,6 @@ GRAPH_COUNTS = ("threaded", "unreachable", "boundary")
 In order: helpers given a ``formContext``, functions no handler reaches, and helpers a caller
 outside the file holds back.
 """
-
-
-@dataclass(frozen=True)
-class ManualReview:
-    """A site a rule matches but the rewrite is not proven for. *line* is None for a whole file.
-
-    The last three fields help a reviewer finish the edit and are written only when known:
-    the *snippet* of the statement at the site, the rule's *replacement* and the *return_use*
-    of a call whose result the transform classifies.
-    """
-
-    file: str
-    line: int | None
-    rule: str
-    reason: str
-    snippet: str | None = None
-    replacement: str | None = None
-    return_use: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        base = {"file": self.file, "line": self.line, "rule": self.rule, "reason": self.reason}
-        optional = {
-            "snippet": self.snippet,
-            "replacement": self.replacement,
-            "return_use": self.return_use,
-        }
-        return base | {k: v for k, v in optional.items() if v is not None}
-
-
-SNIPPET_MAX = 240
-"""The most characters of a manual-review entry's ``snippet``, its closing ``...`` included."""
-_DECLARATIONS = (
-    "lexical_declaration",
-    "variable_declaration",
-    "function_declaration",
-    "generator_function_declaration",
-    "class_declaration",
-    "method_definition",
-)
-
-
-def _is_statement(node: Node) -> bool:
-    return node.type.endswith("_statement") or node.type in _DECLARATIONS
-
-
-def _snippet(source: bytes, line: int, root: Node | None, column: int | None = None) -> str | None:
-    """The source text of the statement holding 1-based *line* (at 0-based *column* when the
-    transform gave one, else the innermost statement on the line), trimmed and capped at
-    `SNIPPET_MAX`; with no JavaScript tree *root* (an HTML page, XML), the line itself.
-    """
-    row = line - 1
-    text = b""
-    if root is not None and column is not None:
-        node = root.descendant_for_point_range((row, column), (row, column))
-        while node is not None and not _is_statement(node):
-            node = node.parent
-        text = node.text if node is not None and node.text else b""
-    elif root is not None:
-        best: Node | None = None
-        stack = [root]
-        while stack:
-            node = stack.pop()
-            if not node.start_point.row <= row <= node.end_point.row:
-                continue
-            stack.extend(node.children)
-            if _is_statement(node) and (
-                best is None or node.end_byte - node.start_byte <= best.end_byte - best.start_byte
-            ):
-                best = node
-        text = best.text if best is not None and best.text else b""
-    if not text.strip():
-        lines = source.split(b"\n")
-        text = lines[row] if 0 <= row < len(lines) else b""
-    out = text.decode("utf-8", "replace").strip()
-    if len(out) > SNIPPET_MAX:
-        out = out[: SNIPPET_MAX - 3] + "..."
-    return out or None
 
 
 @dataclass
@@ -358,17 +298,23 @@ class ConvertResult:
             row["uncounted"] += r.sites is None
         return out
 
+    def review_counts(self) -> dict[str, int]:
+        """The manual-review entries, a site in several work packages counted once; the *causes*,
+        those that repeat no other in at least one of them; and the *shapes* the causes have.
+        """
+        found = [m for e in self.entries for m in e.manual_review]
+        causes = {m.id: m for m in found if m.caused_by is None}
+        shapes = {m.shape for m in causes.values() if m.shape is not None}
+        return {"entries": len({m.id for m in found}), "causes": len(causes), "shapes": len(shapes)}
+
     def summary(self) -> dict[str, Any]:
         return {
             "patched": sum(e.status == "patched" for e in self.entries),
             "manual_review": sum(len(e.manual_review) for e in self.entries),
+            "review": self.review_counts(),
             "entries": len(self.entries),
             "residual_sites": self.residual_by_rule(),
         }
-
-
-def _hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _members(packages_dir: Path, manifest_sha: str) -> dict[str, list[str]]:
@@ -394,15 +340,7 @@ def _members(packages_dir: Path, manifest_sha: str) -> dict[str, list[str]]:
             f"{packages_dir / 'index.json'}: schema_version {index.get('schema_version')!r} is not"
             f" supported; this crm reads packages schema_version {PACKAGES_VERSION}"
         )
-    inventory = index.get("inventory")
-    if (
-        type(inventory) is not dict
-        or cast(dict[str, Any], inventory).get("manifest_sha256") != manifest_sha
-    ):
-        raise InventoryError(
-            "the packages folder was made from another inventory (its manifest_sha256 differs);"
-            " re-run `crm inventory packages` on this one"
-        )
+    require_made_from("packages folder", index.get("inventory"), manifest_sha, "packages")
     packages = index.get("packages")
     if type(packages) is not list:
         raise InventoryError(f"{packages_dir / 'index.json'}: packages is not a list")
@@ -590,7 +528,7 @@ def _read_forms(
         form = _Form(rec.key, path, b"", [], "", ev is not None, named, rec.key in listed)
         try:
             raw = (inventory_dir / path).read_bytes()
-            if _hex(raw) != sha:
+            if sha256_hex(raw) != sha:
                 form.problem = "artifact changed since extraction"
                 form.named += form_handler_names(normalize_text(raw))
             else:
@@ -653,7 +591,7 @@ def _read_ribbons(
         try:
             raw = (inventory_dir / path).read_bytes()
             ribbon.source = normalize_text(raw)
-            if _hex(raw) != sha:
+            if sha256_hex(raw) != sha:
                 ribbon.problem = "artifact changed since extraction"
             else:
                 ribbon.diff = read_ribbon_diff(ribbon.source)
@@ -700,7 +638,7 @@ def _effective_callers(
         except OSError:
             continue
         text = normalize_text(raw)
-        read = ribbon_calls(text) if _hex(raw) == rec.artifacts[0].sha256 else None
+        read = ribbon_calls(text) if sha256_hex(raw) == rec.artifacts[0].sha256 else None
         if read is None:
             for key in ribbon_function_names(text):
                 reasons[key] = (
@@ -1025,7 +963,7 @@ def convert(
     require_new_folder(out)
     inv = read_inventory(inventory_dir)
     target: Target | None = read_target(target_inventory) if target_inventory is not None else None
-    manifest_sha = _hex((inventory_dir / MANIFEST_NAME).read_bytes())
+    manifest_sha = sha256_hex((inventory_dir / MANIFEST_NAME).read_bytes())
     findings = read_findings(findings_path)
     if findings.manifest_sha256 != manifest_sha:
         raise InventoryError(
@@ -1164,6 +1102,11 @@ def convert(
             owner = form_rule if handlers.get(gkey) and form_rule is not None else ribbon_rule
             if owner is not None:
                 groups[gkey].setdefault(owner.id, owner)
+    refused: dict[tuple[str, str], Tag] = {}
+    for each in (*forms, *ribbons):
+        if each.problem:
+            for registered in each.named:
+                refused.setdefault(registered, ("refused", each.path))
     lib_of = {g: n for n, g in libraries.items()}
     named = {t.function for f in forms for t in f.tags} | {k[1] for f in forms for k in f.named}
     others = _other_scripts(
@@ -1176,6 +1119,60 @@ def convert(
     pending: list[tuple[str, str]] = []
     converted: dict[tuple[str, str, str], bytes] = {}
 
+    def review(
+        path: str,
+        name: str,
+        rule: Rule,
+        text: bytes,
+        code: Node | None,
+        named: Mapping[int, bytes],
+        u: Unproven,
+    ) -> ManualReview:
+        """The entry of the site *u* in the component *name*, whose *text* parses as *code*. *named*
+        holds the name of each function of *code* that has one, by node id.
+        """
+        statement = statement_at(code, u.line, u.column) if code is not None else None
+        function = u.function
+        if statement is not None and function is None:
+            at = statement
+            if u.column is not None and code is not None:
+                point = (u.line - 1, u.column)
+                at = code.descendant_for_point_range(point, point) or statement
+            owner, _ = named_owner(at, named)
+            function = owner.decode("utf-8", "replace") if owner is not None else None
+        gives: list[Tag] = [(name, t) for t in u.gives]
+        waits: list[Tag] = [(name, t) for t in u.waits]
+        if rule.transform == ODATA_TRANSFORM:
+            gives.append(("odata", name))
+        if function is not None and (u.library is not None or outside_tag(function) in u.waits):
+            holder = u.library or name
+            if (form := refused.get((holder, function))) is not None:
+                waits.insert(0, form)
+        if u.library is not None and function is not None:
+            same: Tag = ("registration", u.library, function, u.reason)
+            gives.append(same)
+            waits += [(u.library, function_tag(function)), same]
+        return ManualReview(
+            path,
+            u.line,
+            rule.id,
+            u.reason,
+            snippet(text, u.line, statement),
+            rule.fix,
+            u.return_use,
+            shape(statement) if statement is not None else None,
+            function,
+            u.library,
+            u.column,
+            gives=tuple(gives),
+            waits=tuple(waits),
+        )
+
+    def odata_calls(names: Iterable[str]) -> tuple[Tag, ...]:
+        """What an adapter entry waits on when none of the web resources *names* was rewritten."""
+        found = list(names)
+        return () if rewrote.keys() & set(found) else tuple(("odata", n) for n in found)
+
     def emit(
         kind: str,
         key: str,
@@ -1183,44 +1180,59 @@ def convert(
         steps: list[tuple[Rule, Plan, str, bool]],
         source: bytes,
         current: bytes,
+        links: Mapping[str, Links] | None = None,
     ) -> None:
         """Record the ledger entries of one component's *steps*.
 
-        Only a script has statements; a page's or an XML artifact's site is its line. Each
-        step was planned on the text the steps before it left, which is what its columns
-        index, so a snippet reads that text and not the original.
+        Only code has statements: an XML artifact's site is its line, and so is one in a page's
+        markup. Each step was planned on the text the steps before it left, which is what its
+        columns index, so a snippet reads that text and not the original. *links* maps a rule to
+        the tags its whole-file entry gives and those it waits on.
         """
         if any(applied for *_, applied in steps):
             converted[(kind, key, path)] = current
         record = records.get((kind, key))
-        script = kind == "web_resource" and not is_page(record)
-        snippets: list[list[str | None]] = []
+        name = str(record.fields.get("name", "")).lower() if record is not None else ""
+        reviews: list[list[ManualReview]] = []
         text = source
-        for _, plan, _, applied in steps:
-            tree = parse("javascript", text) if script and plan.unproven else None
-            snippets.append([_snippet(text, u.line, tree, u.column) for u in plan.unproven])
+        for rule, plan, reason, applied in steps:
+            found: list[ManualReview] = []
+            if reason:
+                same: Tag = ("whole file", path, reason)
+                gives, waits = (links or {}).get(rule.id, Links())
+                if rule.transform == ODATA_TRANSFORM:
+                    gives += (("odata", name),)
+                found.append(
+                    ManualReview(
+                        path,
+                        None,
+                        rule.id,
+                        reason,
+                        replacement=rule.fix,
+                        gives=(*gives, same),
+                        waits=(*waits, same),
+                    )
+                )
+            if plan.unproven:
+                code = None
+                if kind == "web_resource":
+                    code = parse("javascript", inline_code(text) if is_page(record) else text)
+                nodes = walk(code) if code is not None else []
+                named = {fn.id: n for n, defs in definitions(nodes).items() for fn, _ in defs}
+                for u in plan.unproven:
+                    found.append(review(path, name, rule, text, code, named, u))
+            reviews.append(found)
             if applied:
                 text = _apply(text, plan.edits) or text
         for pkg in held.get(f"{kind}:{key}", [UNPACKAGED]):
             files: dict[str, str] = {}
-            for (rule, plan, reason, applied), snips in zip(steps, snippets, strict=True):
+            for (rule, plan, reason, applied), found in zip(steps, reviews, strict=True):
                 entry = Entry(pkg, kind, key, rule.id, cast(str, rule.transform), "manual-review")
                 if kind == "web_resource" and record is not None:
                     entry.web_resource = {
                         k: record.fields.get(k) for k in ("name", "web_resource_type")
                     }
-                entry.manual_review = [
-                    ManualReview(
-                        path,
-                        u.line,
-                        rule.id,
-                        u.reason,
-                        snip,
-                        rule.fix,
-                        u.return_use,
-                    )
-                    for u, snip in zip(plan.unproven, snips, strict=True)
-                ]
+                entry.manual_review = list(found)
                 entry.notes = plan.notes
                 if rule.transform == HANDLER_TRANSFORM and kind == "web_resource":
                     entry.graph = Counter(
@@ -1228,13 +1240,12 @@ def convert(
                         unreachable=plan.unreachable,
                         boundary=plan.boundary,
                     )
-                if reason:
-                    entry.manual_review.insert(
-                        0, ManualReview(path, None, rule.id, reason, replacement=rule.fix)
-                    )
-                elif applied:
+                if applied and not reason:
                     entry.status, entry.edits = "patched", len(plan.edits)
-                    entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(current)
+                    entry.original_sha256, entry.patched_sha256 = (
+                        sha256_hex(source),
+                        sha256_hex(current),
+                    )
                     entry.repo_path = matched.get((kind, key))
                     if not files:
                         written = _outputs(
@@ -1349,7 +1360,7 @@ def convert(
         source, problem = b"", ""
         try:
             raw = (inventory_dir / path).read_bytes()
-            if _hex(raw) != sha_of[(kind, key, path)]:
+            if sha256_hex(raw) != sha_of[(kind, key, path)]:
                 problem = "artifact changed since extraction"
             else:
                 source = normalize_text(raw)
@@ -1424,6 +1435,7 @@ def convert(
                             )
             if plan.edits or plan.unproven or reason:
                 steps.append((rule, plan, reason, applied))
+        links: dict[str, Links] = {}
         if page and page_rule is not None and ((kind, key, path) in page_targets or staged):
             base = current if before_odata is None else before_odata
             step = (
@@ -1437,6 +1449,15 @@ def convert(
                 step_plan, step_reason, step_applied, current = step
                 steps.append((page_rule, step_plan, step_reason, step_applied))
                 if not step_applied:
+                    unregistered: Tag = ("page adapter", path)
+                    own = str(record.fields.get("name", "")).lower() if record else ""
+                    loads = () if staged else odata_calls((own, *sorted(loaded_names(base, own))))
+                    links[page_rule.id] = Links((unregistered,), loads)
+                    links |= {
+                        r.id: Links(waits=(unregistered,))
+                        for r, _, _, ap in steps
+                        if ap and r.transform == ODATA_TRANSFORM
+                    }
                     steps = [
                         (
                             r,
@@ -1452,7 +1473,7 @@ def convert(
         for plan in staged:
             for pkg in held.get(f"{kind}:{key}", [UNPACKAGED]):
                 adapter_uses.setdefault(pkg, set()).update(plan.adapter)
-        emit(kind, key, path, steps, source, current)
+        emit(kind, key, path, steps, source, current, links)
     adapter_pkgs = sorted(pkg for pkg, used in adapter_uses.items() if used)
     if (
         adapter_resource is not None
@@ -1543,7 +1564,12 @@ def convert(
             steps.append((adapter_rule, *step[:3]))
             current = step[3]
         if steps:
-            emit("form", form.key, form.path, steps, form.source, current)
+            listed = [t.name.lower() for t in form_library_tags(current) or ()]
+            broken: tuple[Tag, ...] = (("refused", form.path),) if form.problem else ()
+            links = {r.id: Links(broken) for r, *_ in steps}
+            if adapter_rule is not None:
+                links[adapter_rule.id] = Links(broken, odata_calls(listed))
+            emit("form", form.key, form.path, steps, form.source, current, links)
 
     def ribbon_adapter_step(
         ribbon: _Ribbon, current: bytes
@@ -1637,7 +1663,12 @@ def convert(
             steps.append((ribbon_adapter_rule, *step[:3]))
             current = step[3]
         if steps:
-            emit("ribbon_diff", ribbon.key, ribbon.path, steps, ribbon.source, current)
+            called = [a.key[0] for a in ribbon.diff.actions if a.in_command] if ribbon.diff else []
+            broken = (("refused", ribbon.path),) if ribbon.problem else ()
+            links = {r.id: Links(broken) for r, *_ in steps}
+            if ribbon_adapter_rule is not None:
+                links[ribbon_adapter_rule.id] = Links(broken, odata_calls(called))
+            emit("ribbon_diff", ribbon.key, ribbon.path, steps, ribbon.source, current, links)
     for rel, text in pending:
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
         (out / rel).write_text(text, encoding="utf-8", newline="")
@@ -1650,7 +1681,7 @@ def convert(
         (out / pkg / ADAPTER_NAME).write_text(text, encoding="utf-8", newline="")
         adapters[pkg] = {
             "file": f"{pkg}/{ADAPTER_NAME}",
-            "sha256": _hex(text.encode("utf-8")),
+            "sha256": sha256_hex(text.encode("utf-8")),
             "entity_sets": sorted({u.set_name for u in used}),
         }
         if adapter_resource is not None:
@@ -1661,6 +1692,7 @@ def convert(
     if repo is not None:
         entries.extend(_retargets(out, repo, projects, held))
     entries.sort(key=lambda e: (e.package, e.kind, e.key))
+    _name_causes(entries)
     residual = _residual_sites(inventory_dir, findings, rules, records, held, converted)
     warnings = check_target(target, tables) if target is not None else None
     result = ConvertResult(manifest_sha, tuple(entries), adapters, residual, warnings)
@@ -1670,6 +1702,27 @@ def convert(
         encoding="utf-8",
     )
     return result
+
+
+def _name_causes(entries: list[Entry]) -> None:
+    """Give each manual-review entry an id of its own, and ``caused_by`` where it only repeats
+    another of its work package. A component's entries come in one order in every package, so its
+    ids agree between them.
+    """
+    packages: dict[str, list[tuple[Entry, int]]] = {}
+    for entry in entries:
+        packages.setdefault(entry.package, []).extend(
+            (entry, i) for i in range(len(entry.manual_review))
+        )
+    for places in packages.values():
+        seen: Counter[str] = Counter()
+        for entry, i in places:
+            found = entry.manual_review[i]
+            entry.manual_review[i] = replace(found, repeat=seen[found.id])
+            seen[found.id] += 1
+        causes = link_causes([entry.manual_review[i] for entry, i in places])
+        for (entry, i), cause in zip(places, causes, strict=True):
+            entry.manual_review[i] = replace(entry.manual_review[i], caused_by=cause)
 
 
 def _residual_sites(
@@ -1806,7 +1859,7 @@ def _plan_project(
         entry.manual_review = list(review)
         entry.notes = plan.notes
         entry.status, entry.edits = "patched", 1
-        entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(patched)
+        entry.original_sha256, entry.patched_sha256 = sha256_hex(source), sha256_hex(patched)
         entry.repo_path = rel
         entry.files = _write_project(out, entry.package, rel, source, patched, text_form(raw))
 

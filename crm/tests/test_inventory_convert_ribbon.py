@@ -69,6 +69,7 @@ def _pipeline(
     forms: dict[str, str] | None = None,
     scripts: dict[str, str] | None = None,
     effective: Mapping[str | None, str] | None = None,
+    pages: dict[str, str] | None = None,
 ):
     """The effective ribbon holds the diff's actions and is what links the diff to its library.
     `effective` names the ribbons that hold more (or other) actions than the diffs.
@@ -77,6 +78,10 @@ def _pipeline(
     folder.mkdir(parents=True)
     records = [_script(LIB, js, folder)]
     records += [_script(name, text, folder) for name, text in (scripts or {}).items()]
+    for name, html in (pages or {}).items():
+        fields = {"name": name, "web_resource_type": 1}
+        files = [("content.htm", html.encode(), True)]
+        records.append(_record("web_resource", fields, folder, files=files))
     for entity, xml in diffs.items():
         records.append(
             _record(

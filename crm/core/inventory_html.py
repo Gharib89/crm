@@ -21,6 +21,7 @@ from crm.core.code_parse import error_count, parse
 from crm.core.code_text import live_code
 from crm.core.inventory_transforms import (
     PARENT_XRM_NOTE,
+    VARIABLE_TAG,
     Edit,
     Plan,
     Unproven,
@@ -168,6 +169,13 @@ def adapter_src(page: str, adapter: str) -> str:
     return posixpath.relpath(adapter, posixpath.dirname(page) or ".")
 
 
+def _in_script(tags: tuple[str, ...], low: int) -> tuple[str, ...]:
+    """*tags* with each variable's told apart from that of the page's other scripts, which are
+    planned one at a time.
+    """
+    return tuple(f"script {low} {t}" if t.startswith(VARIABLE_TAG) else t for t in tags)
+
+
 def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Plan | str:
     """The *plan* of every inline classic script of a page, as one plan in the page's offsets.
 
@@ -189,8 +197,14 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
         low, high = tag.body
         sub = plan(parse(language, text[low:high]))
         shift = text.count(b"\n", 0, low)
+        lead = low - (text.rfind(b"\n", 0, low) + 1)
         edits += [Edit(e.start + low, e.end + low, e.text) for e in sub.edits]
-        unproven += [replace(u, line=u.line + shift, column=None) for u in sub.unproven]
+        for u in sub.unproven:
+            column = None if u.column is None else u.column + (lead if u.line == 1 else 0)
+            gives, waits = _in_script(u.gives, low), _in_script(u.waits, low)
+            unproven.append(
+                replace(u, line=u.line + shift, column=column, gives=gives, waits=waits)
+            )
         cleared += len(sub.edits) if sub.cleared is None else sub.cleared
         adapter += sub.adapter
         tables |= sub.tables
@@ -203,6 +217,18 @@ def plan_inline(text: bytes, language: str, plan: Callable[[Node], Plan]) -> Pla
         tables=tables,
         notes=tuple(notes),
     )
+
+
+def inline_code(text: bytes) -> bytes:
+    """The page with everything but its inline classic scripts blanked, so each one's code keeps
+    its line and column. A ``;`` where a script ends keeps the next from joining it.
+    """
+    out = bytearray(re.sub(rb"[^\n]", b" ", text))
+    for tag in script_tags(text) or ():
+        if tag.inline:
+            low, high = tag.body
+            out[low : high + 1] = text[low:high] + b";"
+    return bytes(out)
 
 
 def page_names(text: bytes, language: str) -> frozenset[bytes]:

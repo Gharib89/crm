@@ -453,6 +453,26 @@ def require_new_folder(out: Path) -> None:
         raise InventoryError(f"--out {out} is not empty; name a new or empty folder")
 
 
+def sha256_hex(data: bytes) -> str:
+    """The lowercase hex SHA-256 of *data*."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def require_made_from(what: str, inventory: object, manifest_sha256: str, verb: str) -> None:
+    """Refuse *what*, whose recorded *inventory* block names another manifest.
+
+    Raises:
+        InventoryError: the block's ``manifest_sha256`` is not *manifest_sha256*. The message says
+            which ``crm inventory`` *verb* writes *what* again.
+    """
+    block = cast(dict[str, Any], inventory) if isinstance(inventory, dict) else {}
+    if block.get("manifest_sha256") != manifest_sha256:
+        raise InventoryError(
+            f"the {what} was made from another inventory (its manifest_sha256 differs);"
+            f" re-run `crm inventory {verb}` on this one"
+        )
+
+
 def _obj(value: object, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise InventoryError(f"{where} must be an object")

@@ -641,8 +641,21 @@ _Avoid_: codemod, fixer, conversion rule.
 
 **Manual-review entry**:
 A place where a compatibility rule with a transform matched legacy code but the transform
-could not prove an equivalent rewrite, recorded with its file, line, rule and reason and left unchanged. It may also carry a `snippet` of the statement, the rule's `replacement` and, for a `getUserRoles()` call, a `return_use`: optional fields a reader that ignores unknown fields can skip.
+could not prove an equivalent rewrite, recorded with its file, line, rule and reason and left unchanged. It may also carry a `snippet` of the statement, the rule's `replacement` and, for a `getUserRoles()` call, a `return_use`: optional fields a reader that ignores unknown fields can skip. An entry that only repeats another of its work package names that one as its cause.
 _Avoid_: TODO, warning, low-confidence rewrite.
+
+**Shape**:
+What two manual-review entries share when the statements at their sites differ only in names and
+literals: a hash of the full statement's syntax tokens, each name and literal masked. The same
+shape does not mean the same fix.
+_Avoid_: pattern, duplicate, similarity (no score is given).
+
+**Review brief**:
+The page `crm inventory briefs` writes for one shape, or for one component whose entries have no
+statement: each site's function, callers, registrations, target names and verification
+requirements, for a person or an agent to decide the fix from. An entry with a cause is listed
+under it. A brief holds the source org's code and proposes no edit.
+_Avoid_: agent brief (the triage comment on an issue), task, suggestion.
 
 **Residual site**:
 A place where a compatibility rule still matches a file's text after code conversion, counted per

@@ -40,13 +40,20 @@ class Unproven:
     """A site (1-based *line*) the rule matches but the transform will not rewrite, and why.
 
     *column* (0-based) pins the site within its line and *return_use* is how the site's call
-    result is read, where the transform knows them (see `_return_use`).
+    result is read, where the transform knows them (see `_return_use`). *function* names the
+    function the site is in, or the one a form or ribbon site registers, which *library* (a
+    lowercase web resource name) holds. *gives* names what this refusal keeps from being rewritten
+    in the file and *waits* the refusals of the same file it only follows from.
     """
 
     line: int
     reason: str
     return_use: ReturnUse | None = None
     column: int | None = None
+    function: str | None = None
+    library: str | None = None
+    gives: tuple[str, ...] = ()
+    waits: tuple[str, ...] = ()
 
     @classmethod
     def at(cls, node: Node, reason: str, return_use: ReturnUse | None = None) -> Unproven:
@@ -1041,7 +1048,7 @@ def _literal_name(literal: Node | None) -> bytes | None:
     return name.text
 
 
-def _function_around(node: Node) -> Node | None:
+def function_around(node: Node) -> Node | None:
     up = node.parent
     while up is not None and up.type not in _NESTED:
         up = up.parent
@@ -1096,9 +1103,9 @@ def _loose_this(nodes: list[Node]) -> list[tuple[Node, list[bytes], Node]]:
     for n in nodes:
         if n.type != "this" or _reads_known_member(n):
             continue
-        fn = _function_around(n)
+        fn = function_around(n)
         while fn is not None and fn.type == "arrow_function":
-            fn = _function_around(fn)
+            fn = function_around(fn)
         if fn is None:
             continue
         up = fn.parent
@@ -1160,7 +1167,7 @@ def _literal_problem(
         return "its object literal has a computed key or a spread"
     if len(set(keys)) != len(keys):
         return "its object literal has a duplicate key"
-    home, up = _function_around(literal), literal.parent
+    home, up = function_around(literal), literal.parent
     if home is not None and up is not None and up.type == "variable_declarator":
         return "its object literal is local to a function"
     statement = up.parent if up is not None else None
@@ -1182,7 +1189,7 @@ def _literal_problem(
         for use in uses.get(part, []):
             if _reads_known_member(use) or (use.parent == up and use.end_byte < literal.start_byte):
                 continue
-            setup = use.start_byte < literal.start_byte and _function_around(use) is None
+            setup = use.start_byte < literal.start_byte and function_around(use) is None
             if part == last or home is not None or not setup:
                 line = use.start_point.row + 1
                 return f"{part.decode()} at line {line} may replace or change its object"
@@ -1190,7 +1197,7 @@ def _literal_problem(
 
 
 def _literal_problems(nodes: list[Node]) -> dict[int, str]:
-    """Why each object-literal method of `_definitions` that is not proven cannot be, by node id."""
+    """Why each object-literal method of `definitions` that is not proven cannot be, by node id."""
     uses, methods = _named_uses(nodes), _loose_this(nodes)
     problems: dict[int, str] = {}
     for literal in nodes:
@@ -1213,7 +1220,7 @@ def _literal_problems(nodes: list[Node]) -> dict[int, str]:
     return problems
 
 
-def _definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
+def definitions(nodes: list[Node]) -> dict[bytes, list[tuple[Node, Node]]]:
     """Each named function of the file by name: ``(function node, node naming it)`` pairs.
 
     A function that is a value in an object literal is named by the object and its key.
@@ -1332,7 +1339,7 @@ def _call_name(call: Node) -> tuple[bytes, Node] | None:
     return (fn.text, prop) if prop is not None else None
 
 
-def _owner(node: Node, defined: Mapping[int, bytes]) -> tuple[bytes | None, bool]:
+def named_owner(node: Node, defined: Mapping[int, bytes]) -> tuple[bytes | None, bool]:
     """The named function holding *node*, and whether an unnamed function sits between."""
     nested, up = False, node.parent
     while up is not None:
@@ -1341,6 +1348,29 @@ def _owner(node: Node, defined: Mapping[int, bytes]) -> tuple[bytes | None, bool
         nested = nested or up.type in _NESTED
         up = up.parent
     return None, nested
+
+
+VARIABLE_TAG = "variable "
+
+
+def function_tag(name: str) -> str:
+    """The `Unproven.gives` of a function that keeps its signature."""
+    return f"function {name}"
+
+
+def outside_tag(name: str) -> str:
+    """The `Unproven.waits` of a function that code or a registration outside the file names."""
+    return f"outside {name}"
+
+
+def variable_tag(name: str, at: int) -> str:
+    """The tag of the variable *name* whose value starts at byte *at* of its script."""
+    return f"{VARIABLE_TAG}{name} {at}"
+
+
+def _in_function(sites: list[Unproven], name: str) -> list[Unproven]:
+    """*sites* as refusals of the function *name*."""
+    return [replace(u, function=name, gives=(function_tag(name),)) for u in sites]
 
 
 def _thread_helpers(
@@ -1377,7 +1407,7 @@ def _thread_helpers(
     for n in nodes:
         named = _call_name(n) if n.type == "call_expression" else None
         if named is not None and named[0] in table:
-            owner, nested = _owner(n, defined)
+            owner, nested = named_owner(n, defined)
             calls.setdefault(named[0], []).append((n, owner, nested))
             accounted.add(named[1].id)
     by_last: dict[bytes, list[bytes]] = {}
@@ -1401,7 +1431,7 @@ def _thread_helpers(
     units: dict[bytes, tuple[Node, Node, str | None, list[Edit], list[Unproven]]] = {}
     for name, defs in table.items():
         fn = defs[0][0]
-        if name in handlers or _owner(fn, defined)[0] is not None:
+        if name in handlers or named_owner(fn, defined)[0] is not None:
             continue
         params, body = fn.child_by_field_name("parameters"), fn.child_by_field_name("body")
         inside = walk(fn)
@@ -1433,12 +1463,19 @@ def _thread_helpers(
     def mentioned(name: bytes) -> bool:
         return outside is None or name.rsplit(b".", 1)[-1].decode() in outside
 
+    waits: dict[bytes, tuple[str, ...]] = {}
+
     def blocked(name: bytes, at: set[bytes]) -> str | None:
-        """Why *name* cannot be threaded given the functions in *at* hold a formContext."""
+        """Why *name* cannot be threaded given the functions in *at* hold a formContext.
+
+        *waits* then says which other refusal that follows from, if one.
+        """
+        waits.pop(name, None)
         text, reason = name.decode(), units[name][2]
         if reason is not None:
             return reason
         if mentioned(name):
+            waits[name] = (outside_tag(text),)
             return f"{text} is also named outside this file: a caller or registration there stays"
         if name in refs:
             line = refs[name][0].start_point.row + 1
@@ -1455,6 +1492,7 @@ def _thread_helpers(
             if owner == name:
                 return f"{text} is recursive"
             if owner not in at:
+                waits[name] = (function_tag(owner.decode()),)
                 return f"{text} is called at line {line} by {owner.decode()}, which gets none"
             if args is None or args.type != "arguments":
                 return f"{text} is called at line {line} other than by a plain call"
@@ -1510,7 +1548,7 @@ def _thread_helpers(
                     edits.append(
                         Edit(args.start_byte + 1, args.start_byte + 1, b"formContext" + pad)
                     )
-            unproven.extend(problems)
+            unproven.extend(_in_function(problems, name.decode()))
         elif sites or problems:
             reason = blocked(name, live | threaded) or f"{name.decode()} gets no formContext"
             if mentioned(name):
@@ -1518,14 +1556,15 @@ def _thread_helpers(
             elif name not in reached:
                 unreachable += 1
                 reason = f"no registered handler reaches {name.decode()}: {reason}"
-            unproven.append(Unproven.at(fn, reason))
+            site = replace(Unproven.at(fn, reason), waits=waits.get(name, ()))
+            unproven.extend(_in_function([site], name.decode()))
     for page in nodes:
         xrm = page.child_by_field_name("object") if _prop(page) == b"Page" else None
-        if xrm is None or not _is_xrm(xrm) or _owner(page, defined)[0] is not None:
+        if xrm is None or not _is_xrm(xrm) or named_owner(page, defined)[0] is not None:
             continue
         if _prop(page.parent) == b"context" and _member_object(page.parent) == page:
             continue
-        if _owner(page, defined)[1]:
+        if named_owner(page, defined)[1]:
             unproven.append(
                 Unproven.at(
                     page, "Xrm.Page is in a function this pass does not track (not counted)"
@@ -1576,7 +1615,7 @@ def _plan_handler_context(
     holds the names the rest of the inventory mentions, None where a script could not be read.
     """
     nodes = walk(root)
-    table = _definitions(nodes)
+    table = definitions(nodes)
     unsafe = _literal_problems(nodes)
     shadowed = any(_binds_xrm(n) for n in nodes)
     edits: list[Edit] = []
@@ -1645,12 +1684,12 @@ def _plan_handler_context(
                 f"{context} may be a positional parameter: {name} is registered with parameters"
             )
         if reason is not None:
-            unproven.append(Unproven.at(fn, reason))
+            unproven.extend(_in_function([Unproven.at(fn, reason)], name))
             continue
         if params is None or body is None:
             continue
         sites, problems = _context_sites(fn, body, inside, shadowed)
-        unproven.extend(problems)
+        unproven.extend(_in_function(problems, name))
         own: list[Edit] = []
         if not has_context:
             lead = first.start_byte if first is not None else params.start_byte + 1

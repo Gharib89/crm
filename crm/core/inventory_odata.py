@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -44,6 +44,7 @@ from crm.core.inventory_transforms import (
     Unproven,
     Used,
     register,
+    variable_tag,
 )
 
 if TYPE_CHECKING:
@@ -67,7 +68,8 @@ _PATH = re.compile(
 _NAMED = re.compile(r"(?i:/XRMServices/2011/OrganizationData\.svc)/(\w+)Set\b")
 _GUID_OPEN = len("(guid'")
 """Length of the ``(guid'`` that opens a by-key segment."""
-_LOOKUPS = frozenset(("lookup", "customer", "owner"))
+LOOKUPS = frozenset(("lookup", "customer", "owner"))
+"""The attribute types whose value is a reference to a record."""
 _VALUES = frozenset(("picklist", "state", "status", "money"))
 """Attribute types a v2 filter reads through ``/Value``."""
 _KEYWORDS = frozenset(
@@ -277,7 +279,7 @@ def _field(entity: TargetEntity, name: str) -> tuple[str, str]:
 
 
 def _v4(logical: str, kind: str) -> str:
-    return f"_{logical}_value" if kind in _LOOKUPS else logical
+    return f"_{logical}_value" if kind in LOOKUPS else logical
 
 
 def _select(value: str, entity: TargetEntity, set_name: str) -> tuple[str, tuple[Used, ...]]:
@@ -309,10 +311,10 @@ def _attribute(path: str, entity: TargetEntity) -> str:
     head, _, tail = path.partition("/")
     logical, kind = _field(entity, head)
     if not tail:
-        if kind in _LOOKUPS:
+        if kind in LOOKUPS:
             raise _No(f"{head} is a lookup: a v2 filter compares {head}/Id")
         return logical
-    if tail == "Id" and kind in _LOOKUPS:
+    if tail == "Id" and kind in LOOKUPS:
         return _v4(logical, kind)
     if tail == "Value" and kind in _VALUES:
         return logical
@@ -855,6 +857,8 @@ class _Site:
     reason: str | None = None
     own: bool = True
     """The reason is the site's own, not a refusal shared through a variable."""
+    shared: _Binding | None = None
+    """The variable a refusal that is not the site's own came through."""
     keep: frozenset[int] = frozenset()
     """The reads left unfollowed."""
     cut: int | None = None
@@ -1142,6 +1146,11 @@ def _sends_nothing(statement: Node, binding: _Binding | None, scopes: Scopes) ->
     return ok and obj is not None and obj.type == "identifier" and scopes.resolve(obj) == binding
 
 
+def _tag(b: _Binding, scopes: Scopes) -> str:
+    """The tag of a followed variable, which is assigned once."""
+    return variable_tag(b[1], scopes.values[b][0].start_byte)
+
+
 def _not_enclosing(b: _Binding) -> str:
     """The stop for a variable written in a function the reading call is not inside."""
     return f"`{b[1]}` is assigned in a function that does not enclose the call"
@@ -1287,6 +1296,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
                     ),
                     False,
                 )
+                x.shared = shared
             elif any(len(wanted[(e.start, e.end)]) > 1 for e in x.edits):
                 x.reason, x.own = "two calls need different rewrites of one shared literal", False
             changed = changed or x.reason is not None
@@ -1300,7 +1310,12 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
             shared = _shared(x.via, scopes, dict.fromkeys(x.via, mine))
             if shared is not None:
                 reason += f"; `{shared[1]}` is shared, so the calls that read it stay unchanged too"
-        unproven.append(Unproven.at(x.call, reason))
+        site = Unproven.at(x.call, reason)
+        if x.own:
+            site = replace(site, gives=tuple(_tag(b, scopes) for b in x.via))
+        elif x.shared is not None:
+            site = replace(site, waits=(_tag(x.shared, scopes),))
+        unproven.append(site)
     seen = {h.id for x in sites for h in x.hits}
     unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in strings if s.id not in seen)
     done = [x for x in sites if x.reason is None]

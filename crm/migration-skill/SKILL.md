@@ -127,7 +127,8 @@ is missing stays open.
    `--findings` so each package lists its compatibility findings. Run
    `crm inventory convert`, with a target inventory extracted with the stock
    components included (`reference/inventory.md`), to write the patches and the
-   `ledger.json` of what it could not patch. Write each package task's six fields as
+   `ledger.json` of what it could not patch, then `crm inventory briefs` to turn that ledger
+   into review briefs, one task each. Write each other package task's six fields as
    `reference/remediation.md` lists them. Done when that page's Done-when
    holds.
 5. **Patch and build.** Make small changes, each tracing to one package task,

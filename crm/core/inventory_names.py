@@ -22,11 +22,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from crm.core.inventory import Inventory
-from crm.core.inventory_odata import OWNERS, Target
+from crm.core.inventory_odata import LOOKUPS, OWNERS, Target
 
 FOUND, UNKNOWN, NOT_ANSWERED = "found", "unknown", "not_answered"
-_LOOKUPS = frozenset(("lookup", "customer", "owner"))
-_LABELLED = _LOOKUPS | {
+_LABELLED = LOOKUPS | {
     "picklist", "state", "status", "boolean", "virtual", "entityname", "managedproperty"
 }  # fmt: skip
 """The attribute types that carry a label column beside them."""
@@ -62,7 +61,7 @@ def _label_column(name: str, kind: str, columns: Mapping[str, str]) -> bool:
             for end in ("yominame", "name")
             if name.endswith(end)
         )
-    return kind == "entityname" and columns.get(name.removesuffix("type")) in _LOOKUPS
+    return kind == "entityname" and columns.get(name.removesuffix("type")) in LOOKUPS
 
 
 class Names:
@@ -214,9 +213,9 @@ class Names:
         name too. A request body sets a lookup through its navigation property.
         """
         columns = self._columns(table)
-        lookup = columns.get(name) in _LOOKUPS
+        lookup = columns.get(name) in LOOKUPS
         served = {
-            f"_{c}_value" if kind in _LOOKUPS else c
+            f"_{c}_value" if kind in LOOKUPS else c
             for c, kind in columns.items()
             if kind != "partylist" and not _label_column(c, kind, columns)
         }
