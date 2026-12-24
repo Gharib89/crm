@@ -748,6 +748,14 @@ CONTEXT = "  var form = executionContext.getFormContext();\n"
          f"{CONTEXT}  var a = form.getAttribute('a').getValue();\n  if (a) {{ alert(a); }}\n"),
         ("  Xrm.Utility.alertDialog('a');\n  Xrm.Page.ui.close();\n",
          f"{CONTEXT}  Xrm.Utility.alertDialog('a');\n  form.ui.close();\n"),
+        ("  function f() { return Xrm.Page; }\n  f().ui.close();\n",
+         "  function f() { return executionContext.getFormContext(); }\n  f().ui.close();\n"),
+        ("  var form = window.Xrm && Xrm.Page;\n  form.ui.close();\n",
+         f"{CONTEXT}  form.ui.close();\n"),
+        ("  var o = { form: Xrm.Page };\n  o.form.ui.close();\n",
+         "  var o = { form: executionContext.getFormContext() };\n  o.form.ui.close();\n"),
+        ("  var form = /* the form */ (Xrm.Page);\n  form.ui.close();\n",
+         f"{CONTEXT}  form.ui.close();\n"),
     ],
 )  # fmt: skip
 def test_an_ordinary_correct_edit_passes(judge, before, after):
@@ -814,3 +822,87 @@ def test_an_odata_request_moved_to_the_client_api_is_not_run(judge):
     edited = original.replace(call, '  Xrm.WebApi.retrieveMultipleRecords("account", "");\n')
     found = _checks(judge.run(*_one(original, edited)))["same_behavior"]
     assert found["status"] == "not_run", found
+
+
+FORM_TYPE = "var t = Xrm.Page.ui.getFormType();"
+UNSEEN = "if (window.never && window.never.length === 7319 && t === 2) { alert(t); }"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (f"  if (!Xrm.Page) {{ return; }}\n  {FORM_TYPE}\n  Xrm.Page.ui.close();\n",
+         f"  if (!executionContext) {{ return; }}\n{CONTEXT}  if (!form) {{ return; }}\n"
+         "  form.ui.close();\n"),
+        (f"  var form = Xrm.Page;\n  {FORM_TYPE}\n  form.ui.close();\n",
+         "  var fc = executionContext.getFormContext();\n  var form = fc;\n  form.ui.close();\n"),
+        (f"  var has = !Xrm.Page;\n  {FORM_TYPE}\n",
+         f"{CONTEXT}  var t = form.ui.getFormType();\n"),
+    ],
+)  # fmt: skip
+def test_a_guard_or_an_alias_never_stands_for_a_dropped_value(judge, before, after):
+    original = f"function go() {{\n{before}  {UNSEEN}\n}}\n"
+    edited = f"function go(executionContext) {{\n{after}  {UNSEEN}\n}}\n"
+    found = _checks(judge.run(*_one(original, edited), "--no-run"))["no_dropped_code"]
+    assert found["status"] == "fail", found
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("var q = window.never ? Xrm.Page.x : 1;", "var q = window.never ? nope.nope.y : 1;"),
+        ("window.never && (Xrm.Page.x = 1);", "window.never && (nope.nope.x = 99);"),
+        ("window.later = () => Xrm.Page.x = 1;", "window.later = () => nope.nope.x = 99;"),
+    ],
+)
+def test_a_changed_part_with_no_call_that_never_ran_is_not_run(judge, old, new):
+    original = f'function go(c) {{\n  alert("x");\n  {old}\n}}\n'
+    site = _made_site(original, original[:-1], "go", old)
+    found = _checks(judge.run(original, original.replace(old, new), [site]))["same_behavior"]
+    assert found["status"] == "not_run" and "line 3" in found["reasons"][0], found
+
+
+@needs_node
+def test_changed_code_that_stands_elsewhere_in_the_file_still_has_to_run(judge):
+    original = f'function go(c) {{\n  alert("b");\n  var all = [() => {NAME_CALL[:-1]}];\n}}\n'
+    original += f"function twin(c) {{\n  {NAME_CALL}\n}}\n"
+    edited = original.replace(f"() => {NAME_CALL[:-1]}", '() => alert("b")')
+    function = original[: original.index("\n}") + 2]
+    found = _checks(judge.run(original, edited, [_made_site(original, function, "go", NAME_CALL)]))
+    assert found["same_behavior"]["status"] == "not_run", found["same_behavior"]
+
+
+@needs_node
+def test_every_reason_the_run_proves_nothing_is_given(judge):
+    request = """function ask(c) {
+  var base = "/XRMServices/2011/OrganizationData.svc";
+  var r = new XMLHttpRequest();
+  r.open("GET", base + "/AccountSet", true);
+  r.send();
+}
+"""
+    hidden = f'function go(c) {{\n  alert("x");\n  if (window.never) {{ {NAME_CALL} }}\n}}\n'
+    original = request + hidden
+    sent = request[request.index("  r.open") : request.index("}\n")]
+    edited = original.replace(sent, '  Xrm.WebApi.retrieveMultipleRecords("account", "");\n')
+    edited = edited.replace(NAME_CALL, EVIL)
+    site = _made_site(original, hidden[:-1], "go", NAME_CALL)
+    found = _checks(judge.run(original, edited, [site]))["same_behavior"]
+    reasons = " ".join(found["reasons"])
+    assert found["status"] == "not_run"
+    assert "ask sends an OData v2 request" in reasons
+    assert "did not compare: line 9 (original)" in reasons
+
+
+@needs_node
+def test_a_message_that_names_the_client_api_is_no_request(judge):
+    edited = V2_REQUEST.replace("  r.open(", '  throw new Error("/api/data/ WebApi");\n  r.open(')
+    assert _statuses(judge.run(*_one(V2_REQUEST, edited)))["same_behavior"] == "fail"
+
+
+def test_a_fallback_for_the_page_object_is_replaced_by_the_form_context(judge):
+    original = "function go() {\n  var form = window.Xrm ? Xrm.Page : parent.Xrm.Page;\n}\n"
+    edited = f"function go(executionContext) {{\n{CONTEXT}}}\n"
+    found = _statuses(judge.run(*_one(original, edited), "--no-run"))
+    assert found["no_dropped_code"] == "pass"

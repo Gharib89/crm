@@ -65,8 +65,16 @@ _FUNCTIONS = (
     "arrow_function",
 )
 _READS = ("identifier", "member_expression", "subscript_expression", "template_string")
-_ALIAS = re.compile(r"=(?:\w+\.)*Xrm\.Page(?![\w.(\[])")
-"""A variable set to the page object, which `getFormContext()` alone replaces."""
+_PAGE = re.compile(r"(?:\w+\.)*Xrm\.Page")
+_PASSES = (
+    "variable_declarator",
+    "assignment_expression",
+    "return_statement",
+    "pair",
+    "array",
+    "arrow_function",
+)
+"""The nodes that pass on the value they hold."""
 _NO_REPLACEMENT = re.compile(r"(?:^|\.)getFormContext$|^(?:window\.)?console\.")
 """The calls that never stand for a removed one: reading the form context, and logging."""
 
@@ -130,7 +138,9 @@ class _Text:
         return Counter(found)
 
     def utf16(self, at: int) -> int:
-        """Byte offset *at* as the UTF-16 offset the side-by-side run counts statements in."""
+        """Byte offset *at* as the UTF-16 offset the side-by-side run gives its ranges in."""
+        if self.text.isascii():
+            return at
         return len(self.data[:at].decode("utf-8").encode("utf-16-le")) // 2
 
     def enclosing(self, node: Node) -> list[str]:
@@ -227,8 +237,17 @@ def _own(statement: Node) -> Iterator[Node]:
         stack.extend(reversed(node.children))
 
 
+def _is_leaf(node: Node) -> bool:
+    return not node.children and node.type != ";"
+
+
 def _own_text(statement: Node) -> str:
-    return " ".join(raw_text(n) for n in _own(statement) if not n.children and n.type != ";")
+    return " ".join(raw_text(n) for n in _own(statement) if _is_leaf(n))
+
+
+def _leaves(node: Node) -> str:
+    """The text of *node* as `_own_text` shows it inside its statement."""
+    return raw_text(node) if _is_leaf(node) else _own_text(node)
 
 
 def _calls(statement: Node) -> int:
@@ -257,6 +276,39 @@ def _has_effect(statement: Node) -> bool:
     )
 
 
+def _sets(statement: Node) -> set[str]:
+    """The names and members *statement* itself gives a value."""
+    found = (
+        n.child_by_field_name("name") or n.child_by_field_name("left")
+        for n in _own(statement)
+        if n.type in ("variable_declarator", "assignment_expression")
+    )
+    return {_squash(raw_text(n)) for n in found if n is not None}
+
+
+def _is_alias(statement: Node) -> bool:
+    """Whether *statement* only passes the page object on, which `getFormContext()` replaces."""
+    if statement.type == "if_statement" or _calls(statement):
+        return False
+    for node in _own(statement):
+        if node.type != "member_expression" or not _PAGE.fullmatch(_squash(raw_text(node))):
+            continue
+        up = node.parent
+        while up is not None and (
+            up.type in ("parenthesized_expression", "ternary_expression")
+            or (up.type == "binary_expression" and re.search(r"&&|\|\|", _operator(up)))
+        ):
+            up = up.parent
+        if up is not None and up.type in _PASSES:
+            return True
+    return False
+
+
+def _operator(node: Node) -> str:
+    sign = node.child_by_field_name("operator")
+    return raw_text(sign) if sign is not None else ""
+
+
 def _acts(statement: Node) -> bool:
     """Whether *statement* does something that can stand for a removed one: a call, or a value
     that is read or set. A function's header, an empty value and a bare name do not.
@@ -274,7 +326,9 @@ def _acts(statement: Node) -> bool:
             continue
         if node.type in _READS or (node.type == "string" and len(raw_text(node)) > 2):
             return True
-        fields = ("name", "key", "parameter", *(("left",) * (node.type != "binary_expression")))
+        fields = ["name", "key", "parameter"]
+        if node.type != "binary_expression":
+            fields.append("left")
         named = {n.id for n in map(node.child_by_field_name, fields) if n}
         stack.extend(n for n in node.children if n.id not in named)
     return False
@@ -282,11 +336,12 @@ def _acts(statement: Node) -> bool:
 
 def _is_converted(original: object, edited: object) -> bool:
     """Whether two effects are an OData v2 request and the request that took its place."""
-    old, new = effect_text(original), effect_text(edited)
+    if not isinstance(original, dict) or not isinstance(edited, dict):
+        return False
     return (
-        isinstance(original, dict)
-        and V2_ENDPOINT.search(old.encode()) is not None
-        and re.search(r"/api/data/|\bWebApi\b", new) is not None
+        V2_ENDPOINT.search(effect_text(cast(object, original)).encode()) is not None
+        and cast(dict[str, Any], edited)["kind"] in ("request", "call")
+        and re.search(r"/api/data/|\bWebApi\b", effect_text(cast(object, edited))) is not None
     )
 
 
@@ -442,7 +497,7 @@ class _Judge:
         return Check("parses", "fail", failures=failures or (Failure(None, "syntax error"),))
 
     def _at(self, text: _Text, at: int) -> str:
-        """What identifies a match besides its place: its statement, its comment or its tag."""
+        """What identifies a match besides its place: its statement, comment, tag or else line."""
         node = text.owner(at)
         if node is not None:
             return _own_text(node)
@@ -611,26 +666,34 @@ class _Judge:
 
     def no_dropped_code(self) -> Check:
         """Each legacy statement that is gone needs a new one that acts in its place, or new ones
-        with as many calls when they were joined. A new comment may not hold the old code.
+        with as many calls when they were joined. A guard that calls nothing stands only for a
+        guard, and `getFormContext()` for one alias of the page object. A new comment may not hold
+        the old code.
         """
         homes = {n.id: n for n in self.places.values() if n is not None}
         for found in self.old.values():
             homes |= {n.id: n for at in found if (n := self.before.owner(at)) is not None}
         gone, added = self.changed
         removed = _pick(sorted(homes.values(), key=lambda n: n.start_byte), gone)
-        guarded = any(n.type == "if_statement" for n in removed)
-        acting = [
-            n
-            for n in added
-            if _has_effect(n) or (_acts(n) and (guarded or n.type != "if_statement"))
-        ]
-        aliases = sum(bool(_ALIAS.search(_squash(raw_text(n)))) for n in removed)
+        guards = sum(n.type == "if_statement" for n in removed)
         contexts = sum(".getFormContext()" in _own_text(n).replace(" ", "") for n in added)
+        aliases = [n for n in removed if _is_alias(n)][:contexts]
+        settled = set[str]().union(*map(_sets, aliases))
+        acting: list[Node] = []
+        for node in added:
+            if not _has_effect(node):
+                if not _acts(node) or (_sets(node) & settled):
+                    continue
+                if node.type == "if_statement":
+                    guards -= 1
+                    if guards < 0:
+                        continue
+            acting.append(node)
         failures = self._commented(removed)
         joined = acting and sum(map(_calls, acting)) >= sum(max(1, _calls(n)) for n in removed)
         effects = [n for n in removed if _is_effect(n)]
         short = len(effects) - sum(map(_has_effect, acting))
-        gap = len(removed) - len(acting) - min(aliases, contexts)
+        gap = len(removed) - len(aliases) - len(acting)
         if (gap > 0 or short > 0) and not joined:
             words = [set(re.findall(r"\w+", _own_text(n))) for n in acting]
 
@@ -639,7 +702,7 @@ class _Judge:
                 return max((len(own & w) / len(own) for w in words), default=0.0) if own else 0.0
 
             lost = sorted(effects, key=kept)[: max(0, short)]
-            rest = sorted((n for n in removed if n not in lost), key=kept)
+            rest = sorted((n for n in removed if n not in (*lost, *aliases)), key=kept)
             lost += rest[: max(0, gap - len(lost))]
             for node in sorted(lost, key=lambda n: n.start_byte):
                 text = " ".join(raw_text(node).split())[:80]
@@ -735,7 +798,7 @@ class _Judge:
                 failures.append(Failure(lines.get(fn), f"{fn} reads different: {what}"))
         if failures:
             return Check(name, "fail", tuple(notes), failures=tuple(failures))
-        unproven = unproven or self._unwatched(rows, trace) or self._unreached(rows, trace)
+        unproven += self._unwatched(rows, trace) + self._unreached(rows, trace)
         named = {(t.function or "").removeprefix("window.") for t in self.targets}
         for fn, row in rows.items():
             if row.get("stopped") and fn in named:
@@ -765,33 +828,56 @@ class _Judge:
         return out
 
     def _unreached(self, rows: dict[str, dict[str, Any]], trace: dict[str, Any]) -> list[str]:
-        """Why the run says nothing about code the edit changed: a statement or a call in it that
-        never ran, or that ran in no function with an effect to compare.
+        """Why the run says nothing about code the edit changed: a part of a statement that is new
+        and never ran, or a statement that ran in no function with an effect to compare.
         """
-        never: dict[str, list[list[int]] | None] = trace.get("unreached") or {}
+        never: dict[str, list[tuple[int, int]] | None] = trace.get("unreached") or {}
         texts = (self.before, self.after)
-        for side, text, other, nodes in zip(_SIDES, texts, texts[::-1], self.changed, strict=True):
+        out: list[str] = []
+        for side, text, nodes, others in zip(
+            _SIDES, texts, self.changed, self.changed[::-1], strict=True
+        ):
             missed = never.get(side)
-            if nodes and missed is None:
-                return [f"the run has no record of which code of the {side} file ran"]
+            if missed is None:
+                if nodes:
+                    out.append(f"the run has no record of which code of the {side} file ran")
+                continue
+            there = "\n".join(f" {_own_text(n)} " for n in others)
             blind: set[int] = set()
             for node in nodes:
-                own = [node, *_own(node)]
-                points = [n for n in own if n.type in _CALLS and raw_text(n) not in other.text]
-                if not any(n.type in _FUNCTIONS for n in own):
-                    points.append(node)
-                if raw_text(node).strip(";") == "return" or not points:
+                if raw_text(node).strip(";") == "return":
                     continue
                 homes = [n for n in text.enclosing(node) if n in rows] or ["(load)"]
-                compared = any(rows[n]["state"] != "not_exercised" for n in homes if n in rows)
-                for point in points:
-                    at = text.utf16(point.start_byte)
-                    if not compared or any(low <= at < high for low, high in missed or ()):
-                        blind.add(text.line(point.start_byte))
+                if any(rows[n]["state"] != "not_exercised" for n in homes if n in rows):
+                    parts = self._missed(text, node, missed)
+                else:
+                    own = [node, *_own(node)]
+                    inner = [n for n in own if n.type in _CALLS]
+                    parts = (
+                        [[n] for n in inner]
+                        if any(n.type in _FUNCTIONS for n in own)
+                        else [own[:1]]
+                    )
+                for part in parts:
+                    code = " ".join(map(_leaves, part))
+                    if re.search(r"\w", code) and f" {code} " not in there:
+                        blind.add(text.line(part[0].start_byte))
             if blind:
                 lines = ", ".join(map(str, sorted(blind)))
-                return [f"the edit changed code the run did not compare: line {lines} ({side})"]
-        return []
+                out.append(f"the edit changed code the run did not compare: line {lines} ({side})")
+        return out
+
+    def _missed(
+        self, text: _Text, node: Node, missed: Sequence[tuple[int, int]]
+    ) -> list[list[Node]]:
+        """The parts of *node* that never ran, one for each range of the run that meets it."""
+        first, last = text.utf16(node.start_byte), text.utf16(node.end_byte)
+        near = [(low, high) for low, high in missed if low < last and high > first]
+        if not near:
+            return []
+        leaves = [(text.utf16(n.start_byte), n) for n in _own(node) if _is_leaf(n)]
+        parts = ([n for at, n in leaves if low <= at < high] for low, high in near)
+        return [part for part in parts if part]
 
 
 def _names(after: _Text, target_inventory: Path | None) -> Check:
