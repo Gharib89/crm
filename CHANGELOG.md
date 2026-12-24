@@ -9,6 +9,45 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.136.0 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Check-edit accepts a changed guard and alias, and sees calls that never ran
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+- **inventory**: Check-edit credits a guard and an alias once, and sees changed parts that never ran
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+- **inventory**: Check-edit prints each reason in full
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+- **inventory**: Check-edit reads not_run or fail where it passed unjudged edits
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+### Documentation
+
+- **inventory**: The edit check against a review brief and its three-try loop
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+### Features
+
+- **inventory**: Check-edit judges a finished edit against its review brief
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+### Testing
+
+- **inventory**: Clear a made-up site's function without losing its type
+  ([#1464](https://github.com/Gharib89/crm/pull/1464),
+  [`e2e13da`](https://github.com/Gharib89/crm/commit/e2e13da933ee93490ee0950d13c5534a4cf02eec))
+
+
 ## v1.135.0 (2026-12-24)
 
 ### Bug Fixes
