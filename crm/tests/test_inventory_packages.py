@@ -1351,6 +1351,12 @@ def _script_edges(tmp_path: Path, script: str) -> set[Edge]:
         f'<script>p.webresourceName = "{_PAGE}"</script>',
         f'<script>\np.webresourceName = "{_PAGE}"\n</script>',
         f"<a onclick=\"p.webresourceName = '{_PAGE}'\">open</a>",
+        f'navigateTo({{a: 1,\n  // which page?\n  webresourceName: "{_PAGE}"}});',
+        f'<SCRIPT>p.webresourceName = "{_PAGE}"</SCRIPT>',
+        f'<script>p.webresourceName = "{_PAGE}" // done </script>\n<p></p>',
+        f'p.webresourceName = "{_PAGE}"\n++i;',
+        f'p.webresourceName ??= "{_PAGE}";',
+        f'p.webresourceName ||= "{_PAGE}";',
     ],
 )
 def test_a_literal_webresource_name_opens_the_page(tmp_path, script):
@@ -1365,6 +1371,9 @@ def test_a_literal_webresource_name_opens_the_page(tmp_path, script):
         ('p.webresourceName = "new_/html/"\n  + n;', '"new_/html/"\n  + n'),
         (f'navigateTo({{webresourceName: a ? "{_PAGE}" : b}});', f'a ? "{_PAGE}" : b'),
         ("p.webresourceName = pick(a, b);", "pick(a, b)"),
+        ('p.webresourceName = "new_/html/" +\n  n;', '"new_/html/" +\n  n'),
+        (f'p.webresourceName = "{_PAGE}"\n// suffix\n+ n;', f'"{_PAGE}"\n \n+ n'),
+        ("p.webresourceName = pick(a;\nrun();\n", "pick(a;"),
         ("p.webresourceName = `new_/html/${n}`;", "`new_/html/${n}`"),
     ],
 )
@@ -1381,14 +1390,16 @@ def test_a_built_webresource_name_is_a_dynamic_unknown(tmp_path, script, express
         f'if (p.webresourceName == "{_PAGE}") {{}}',
         f'if (p["webresourceName"] !== "{_PAGE}") {{}}',
         "var x = ok ? webresourceName : fallback;",
+        "var x = ok ? p.webresourceName : fallback;",
+        f'var x = p.webresourceName ? p.webresourceName : "{_PAGE}";',
     ],
 )
 def test_reading_a_webresource_name_opens_nothing(tmp_path, script):
     assert _script_edges(tmp_path, script) == set()
 
 
-@pytest.mark.parametrize("name", ["new_/gone.html"])
-def test_a_missing_webresource_name_is_the_open_web_resource_unknown(tmp_path, name):
+def test_a_missing_webresource_name_is_the_open_web_resource_unknown(tmp_path):
+    name = "new_/gone.html"
     navigated = _script_edges(tmp_path / "a", f'navigateTo({{webresourceName: "{name}"}});')
     opened = _script_edges(tmp_path / "b", f'Xrm.Navigation.openWebResource("{name}");')
     assert navigated == opened
