@@ -777,13 +777,13 @@ class _Judge:
             if diff is None:
                 continue
             what = "; ".join(f"{side}: {effect_text(diff[side])}" for side in _SIDES)
-            if fn in declared:
-                notes.append(f"{fn} reads different, as its brief intends ({declared[fn]}): {what}")
-            elif row["state"] == "not_exercised":
+            if row["state"] == "not_exercised":
                 unproven.append(
                     f"{fn} sends an OData v2 request in the original and another one now, which the"
                     f" run cannot judge ({row['reason']}): {what}"
                 )
+            elif fn in declared:
+                notes.append(f"{fn} reads different, as its brief intends ({declared[fn]}): {what}")
             else:
                 failures.append(Failure(lines.get(fn), f"{fn} reads different: {what}"))
         if failures:

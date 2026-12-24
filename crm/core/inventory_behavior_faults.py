@@ -55,7 +55,11 @@ def _faults(node: Node) -> Iterator[_Fault]:
     """The faults of *node* itself: its start, its end, the new text and the kind."""
     start, end, raw = node.start_byte, node.end_byte, _raw(node)
     parent = node.parent
-    key = parent is not None and parent.type == "pair" and parent.child_by_field_name("key") == node
+    key = (
+        parent is not None
+        and parent.type in ("pair", "pair_pattern")
+        and parent.child_by_field_name("key") == node
+    )
     if node.type in ("string", "template_string"):
         if names := list(_NAMED.finditer(raw)):
             for m in names:

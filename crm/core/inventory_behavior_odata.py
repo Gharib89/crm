@@ -44,10 +44,12 @@ SERVICE = r"""
      serve() returns null for an address that is neither, else the effect to record and the
      answer. An effect's `odata` says how the request was read: `read`, `refused` (v2 itself
      turns it down, such as a key that is no guid) or `unread` (this server cannot tell what it
-     asks, with the reason in `why`); `wrong` marks a name the target does not have. */
+     asks, with the reason in `why`); `wrong` holds what the target would not take, `misnamed`
+     whether that is a name the script spells out; `at` is where the script sends it from, and
+     `raw` is the request as sent, which two requests of one protocol are compared by. */
   const odata = limits.model && (() => {
     const tables = limits.model.entities;
-    const ADDRESS = /^([\s\S]*?)\/(?:(XRMServices\/2011\/OrganizationData\.svc)|api\/data\/v\d+(?:\.\d+)?)\/([^?]*)(?:\?([\s\S]*))?$/i;
+    const ADDRESS = /^([\s\S]*?)\/(?:(XRMServices\/2011\/OrganizationData\.svc)|api\/data\/v(\d+)(?:\.\d+)?)\/([^?]*)(?:\?([\s\S]*))?$/i;
     const GUID = /^\{?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\}?$/i;
     const DAY = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?$/;
     const TOKEN = /\s*(?:guid'([^']*)'|datetime'([^']*)'|('(?:[^']|'')*')|(\{?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?)|(\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d)?)?)|(-?\d+(?:\.\d+)?)([mld]?)(?![\w.])|([a-z_][\w.]*(?:\/\w+)*)|([(),]))/iy;
@@ -62,6 +64,14 @@ SERVICE = r"""
     const instant = (text) => { const ms = RealDate.parse(/T/.test(text) && !/(Z|[+-]\d\d:\d\d)$/.test(text) ? text + "Z" : text); return Number.isNaN(ms) ? null : ms; };
     const iso = (ms) => new RealDate(ms).toISOString();
     const decoded = (text) => { try { return decodeURIComponent(text); } catch (e) { return text; } };
+    /* The lines of the script that lead to this request, so one call is not taken for another. */
+    function site() {
+      const most = Error.stackTraceLimit;
+      Error.stackTraceLimit = 100;
+      const lines = String(new Error().stack).match(/(?:original|edited)\.js:\d+:\d+/g);
+      Error.stackTraceLimit = most;
+      return (lines || []).join(" ");
+    }
     const kindOf = (table, column) => tables[table].attrs[column][1];
 
     /* A v2 column name (or `Lookup/Id`, `Option/Value` in a filter) as its logical name. */
@@ -70,7 +80,7 @@ SERVICE = r"""
       if (!has(tables[table].attrs, column)) stop("unread", head + " is not a column of " + table + " in the target inventory");
       const kind = kindOf(table, column);
       const wants = REFERENCE.includes(kind) ? "Id" : OPTION.includes(kind) || kind === "money" ? "Value" : undefined;
-      if (filter && tail !== wants) stop("unread", path + " is not how an OData v2 filter reads the " + kind + " column " + head);
+      if (tail !== (filter ? wants : undefined)) stop("unread", path + " is not how an OData v2 " + (filter ? "filter" : "select") + " reads the " + kind + " column " + head);
       return column;
     }
     function v4Column(table, name, wrong) {
@@ -130,14 +140,21 @@ SERVICE = r"""
           out.splice(i, 6, "contains", "(", out[i + 4], ",", out[i + 2], ")");
         }
       }
+      for (let i = 0; i < out.length; i++) {
+        if (["contains", "startswith", "endswith"].includes(out[i]) && out.slice(i + 5, i + 8).join(" ") === ") eq true") out.splice(i + 6, 2);
+      }
       return out.join(" ");
     }
-    function query(text, table, v2, wrong) {
+    function query(text, table, v2, wrong, spelled) {
       const asked = { names: null };
       for (const part of (text || "").split("&")) {
         if (!part) continue;
         const cut = part.indexOf("="), name = decoded(cut < 0 ? part : part.slice(0, cut)), value = decoded(cut < 0 ? "" : part.slice(cut + 1));
-        const column = (n) => (v2 ? v2Column(table, n) : v4Column(table, n, wrong));
+        const column = (n) => {
+          const before = wrong.length, found = v2 ? v2Column(table, n) : v4Column(table, n, wrong);
+          if (wrong.length > before) spelled.misnamed = true;
+          return found;
+        };
         if (name === "$select") {
           if (value.trim() === "*") continue;
           asked.names = value.split(",").map((n) => n.trim());
@@ -203,8 +220,12 @@ SERVICE = r"""
           if (!found.length || (value === null && !limits.model.clears)) {
             wrong.push(key);
             out[key] = value + (found.length ? " (this target does not clear a lookup this way)" : " (no such lookup of " + table + " in the target)");
-          } else out[found[0][0]] = value === null ? null : { to: found[0][1], id: bare(link[2]) || link[2] };
-        } else if (key.includes("@")) continue;
+          } else if (has(out, found[0][0])) { wrong.push(key); out[key] = "a second link of " + found[0][0]; } else {
+            if (link && /[{}]/.test(link[2])) stop("unread", "the braces in " + value + " are not a link this run reads");
+            out[found[0][0]] = value === null ? null : { to: found[0][1], id: bare(link[2]) || link[2] };
+          }
+        } else if (key.startsWith("@odata.")) continue;
+        else if (key.includes("@")) stop("unread", "the annotation " + key + " is not one this run reads");
         else if (has(attrs, key) && !REFERENCE.includes(attrs[key][1])) {
           const [, kind, dateOnly] = attrs[key];
           if (kind === "datetime" && !dateOnly && typeof value === "string" && DAY.test(value)) out[key] = iso(instant(value));
@@ -255,15 +276,19 @@ SERVICE = r"""
     }
 
     /* The request in the one form both protocols share. */
-    function read(method, address, headers, body) {
+    function read(method, address, headers, body, adapted) {
       const m = ADDRESS.exec(address);
       if (!m) return null;
-      const v2 = Boolean(m[2]), wrong = [], asked = { protocol: v2 ? "v2" : "v4", state: "read", wrong, headers };
+      const v2 = Boolean(m[2]), wrong = [], asked = { protocol: v2 ? "v2" : "v4", state: "read", wrong, headers, ...(adapted ? { adapted } : {}) };
       const found = { v2, wrong, odata: asked, names: null, id: undefined, args: { server: m[1] } };
       try {
-        const path = (v2 ? /^(\w+)(?:\(guid'([^']*)'\))?$/ : /^(\w+)(?:\(([^()=]*)\))?$/).exec(decoded(m[3]).trim());
-        if (!path && !v2 && /\)[^\/]/.test(decoded(m[3]))) wrong.push(m[3]);
-        if (!path) stop("unread", "the address " + m[3] + " is not one this run reads");
+        const pages = /odata\.maxpagesize=(\d+)/i.exec(headers.prefer || "");
+        if (!v2 && !["8", "9"].includes(m[3])) wrong.push("version " + m[3] + " of the Web API");
+        if (!v2 && headers["x-http-method"]) wrong.push("X-HTTP-Method");
+        if (pages) found.args["page size"] = Number(pages[1]);
+        const path = (v2 ? /^(\w+)(?:\(guid'([^']*)'\))?$/ : /^(\w+)(?:\(([^()=]*)\))?$/).exec(decoded(m[4]).trim());
+        if (!path && !v2 && /\)[^\/]/.test(decoded(m[4]))) wrong.push(m[4]);
+        if (!path) stop("unread", "the address " + m[4] + " is not one this run reads");
         const name = path[1];
         found.table = Object.keys(tables).find((t) => (v2 ? t + "set" === name.toLowerCase() : tables[t].set === name));
         if (!found.table && v2) stop("unread", name + " is not a table of the target inventory");
@@ -278,14 +303,16 @@ SERVICE = r"""
           found.id = bare(path[2]);
           if (!found.id && v2) stop("refused", "guid'" + path[2] + "' holds no id");
           found.args.id = found.id || path[2];
+          if (!v2 && /[{}]/.test(path[2])) { wrong.push(path[2]); found.args.id = path[2]; }
         }
-        if (!found.table) { wrong.push(name); return found; }
+        if (!found.table) { wrong.push(name); asked.misnamed = true; return found; }
+        if (adapted && tables[found.table].stale) stop("unread", tables[found.table].stale);
         if (found.act === "read") {
-          const { names, ...rest } = query(m[4], found.table, v2, wrong);
+          const { names, ...rest } = query(m[5], found.table, v2, wrong, asked);
           found.names = names;
           Object.assign(found.args, rest);
         } else {
-          if (m[4]) stop("unread", "a write with a query option is not one this run reads");
+          if (m[5]) stop("unread", "a write with a query option is not one this run reads");
           if (found.act !== "delete") found.args.change = change(found.table, v2, body, wrong);
         }
       } catch (e) {
@@ -313,8 +340,10 @@ SERVICE = r"""
       if (v2) return reply(201, "Created", { d: row(table, v2, null, made, 0) }, { location: at });
       return wants ? reply(201, "Created", row(table, v2, null, made, 0, annotated), { "odata-entityid": at }) : reply(204, "No Content", undefined, { "odata-entityid": at });
     }
-    function serve(method, address, headers, body, async) {
-      const found = read(method, address, headers, body);
+    /* *raw* is what the call was, for one that is no request of its own; *adapted* is whether the
+       generated adapter sends it. */
+    function serve(method, address, headers, body, async, raw, adapted) {
+      const found = read(method, address, headers, body, adapted);
       if (!found) return null;
       let reply = null;
       if (found.odata.state === "read") {
@@ -324,8 +353,9 @@ SERVICE = r"""
         }
       }
       const sent = String(method).toUpperCase() + " " + address, unread = found.odata.state !== "read";
+      const exact = describe(raw || [sent, async, headers, body], []);
       const shown = unread ? { async, headers, body: body === undefined ? null : body } : { async, ...found.args };
-      return { effect: { kind: "request", what: unread ? sent : found.odata.what, args: [describe(shown, [])], sent, odata: { ...found.odata, headers: describe(headers, []) } }, reply };
+      return { effect: { kind: "request", what: unread ? sent : found.odata.what, args: [describe(shown, [])], sent, odata: { ...found.odata, headers: describe(headers, []), at: site(), raw: exact } }, reply };
     }
     /* The first OData address a call to other code passes, read as a request. */
     function passed(args) {
@@ -337,9 +367,9 @@ SERVICE = r"""
       return found && { protocol: found.odata.protocol, state: "passed", wrong: found.wrong, asks: found.odata.state === "read" ? { what: found.odata.what, args: [found.args] } : null };
     }
     /* What a form column or a parameter named like a column holds, by the column's type. */
-    function typed(name) {
-      const table = Object.keys(tables).find((t) => has(tables[t].attrs, name));
-      if (!table) return "text of " + name;
+    function typed(given) {
+      const name = given.toLowerCase(), table = Object.keys(tables).find((t) => has(tables[t].attrs, name));
+      if (!table) return "text of " + given;
       const kind = kindOf(table, name), v = cell(table, name, 0);
       if (REFERENCE.includes(kind)) return [{ id: "{" + v.id.toUpperCase() + "}", name: v.name, entityType: v.to, typename: v.to, type: "1" }];
       return kind === "datetime" ? new Date(v) : v;

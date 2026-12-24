@@ -991,6 +991,20 @@ def test_an_odata_request_the_run_cannot_read_is_not_run_with_the_reason(judge):
 
 
 @needs_node
+def test_an_intended_change_does_not_cover_a_request_the_run_cannot_judge(judge):
+    """The declaration allows a difference the run saw, and this run saw none it can judge."""
+    original = ASK.replace("$select=Name", "$expand=Account_Contacts")
+    original, edited, (site,) = _one(original, ASK_CLIENT_API)
+    target = judge.root / "target"
+    _write(target, "cloud", _target_records(), KINDS, None)
+    sites = [site | {"intended_change": "it moves to the client API"}]
+    found = _checks(judge.run(original, edited, sites, "--target-inventory", str(target)))
+    reasons = " ".join(found["same_behavior"]["reasons"])
+    assert found["same_behavior"]["status"] == "not_run" and "cannot judge" in reasons, found
+    assert "reads different" not in reasons
+
+
+@needs_node
 def test_the_ranges_that_never_ran_do_not_move_when_the_adapter_loads(judge):
     """The adapter is a script of its own: a shifted offset would name another line."""
     hidden = "  if (window.never) { alert(1); }\n"

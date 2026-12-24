@@ -668,7 +668,7 @@ _Avoid_: leftover, remaining issue, manual-review entry (a site a transform refu
 Running an original script and its edited version, offline, against the same recording
 stand-in with the same inputs, and comparing what each function did
 ([ADR 0039](docs/adr/0039-node-is-an-optional-external-tool.md)). A function reads `equal`
-(at least one recorded effect, all the same), `different` or `not_exercised` (no effect).
+(at least one recorded effect, all the same), `different` or `not_exercised` (no effect, or a request the run cannot judge).
 `equal` proves no change in behaviour for the inputs tried, never that a code conversion is
 complete: a leftover `Xrm.Page` site reads `equal`. An OData v2 request and the Web API request that
 took its place are compared by what they ask for, which needs a target inventory.

@@ -58,7 +58,7 @@ NOTE = (
     " A value left in a script's own variables is not compared."
 )
 _SIDES = ("original", "edited")
-V2_ENDPOINT = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
+_V2_ENDPOINT = re.compile(rb"OrganizationData\.svc", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -183,12 +183,14 @@ def _odata_edit(original: bytes, edited: bytes, target: Target | None) -> str | 
     """Why the pair's OData edit cannot be compared, or None when it can or there is none.
 
     Either convert routed a call through the adapter, or a hand edit changed how often the
-    script names the v2 endpoint.
+    script names the v2 endpoint. An adapter call that both versions hold is answered with the
+    target's names too, so a target without them compares nothing.
     """
     adapter = ADAPTER_GLOBAL.encode()
-    if edited.count(adapter) != original.count(adapter):
+    calls = edited.count(adapter)
+    if calls != original.count(adapter) or (calls and target is not None):
         why = "an OData edit: a call goes through the generated adapter"
-    elif len(V2_ENDPOINT.findall(edited)) != len(V2_ENDPOINT.findall(original)):
+    elif len(_V2_ENDPOINT.findall(edited)) != len(_V2_ENDPOINT.findall(original)):
         why = "an OData edit: the number of OData v2 endpoint uses changed"
     else:
         return None
@@ -202,8 +204,8 @@ def _odata_edit(original: bytes, edited: bytes, target: Target | None) -> str | 
 def read_file_pair(original: Path, edited: Path, target: Target | None = None) -> list[Pair]:
     """The one pair of a hand edit, named by the original's path.
 
-    A script that calls the adapter gets the one beside *original*, as `convert` lays it out, else
-    one made for every table of *target*.
+    A script that calls the adapter gets the one beside either file, as `convert` lays it out
+    beside a patched one, else one made for every table of *target*.
 
     Raises:
         InventoryError: a file cannot be read.
@@ -211,9 +213,12 @@ def read_file_pair(original: Path, edited: Path, target: Target | None = None) -
     a, b = normalize_text(_read(original)), normalize_text(_read(edited))
     adapter, why = None, _odata_edit(a, b, target)
     if why is None and target is not None and ADAPTER_GLOBAL.encode() in a + b:
-        beside = original.parent / ADAPTER_NAME
-        if beside.is_file():
-            adapter = _read(beside).decode("utf-8", "replace")
+        paths = {f.parent.resolve() / ADAPTER_NAME for f in (original, edited)}
+        found = {_read(p).decode("utf-8", "replace") for p in paths if p.is_file()}
+        if len(found) > 1:
+            why = f"the two {ADAPTER_NAME} files beside the two versions differ"
+        elif found:
+            (adapter,) = found
         else:
             why, adapter = unspelled(a + b, target), whole_adapter(target)
     return [Pair(str(original), a, b, why, adapter)]

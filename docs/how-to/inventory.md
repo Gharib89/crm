@@ -1374,7 +1374,8 @@ synchronous when it was not), so only `req.open(` becomes `CrmODataV2.open(req, 
 once per work package next to the patched files, defines `CrmODataV2` and an instance-level `responseText` getter that
 returns the v4 body in the v2 shape: `d.results`, `d.__count` (a string), `{Value}` for option sets and money (money as a
 string), `/Date(ms)/` dates, lookups as `{Id, LogicalName, Name}` (an empty option set, money or lookup keeps its object with null members, as v2 sent it), and an error as `{message: {lang, value}}`. It also sets the
-`OData-MaxVersion` and `OData-Version` headers and asks for the annotations the lookups need. A v2 reply carried `d.__next` for the next page; the adapter does not map `@odata.nextLink`, so a caller that follows pages sees the first one only. Entity set and attribute names
+`OData-MaxVersion` and `OData-Version` headers and asks for the annotations the lookups need, and it removes the braces from a record id in the
+address, which `getId()` returns, OData v2 took and the Web API answers 400 to. A v2 reply carried `d.__next` for the next page; the adapter does not map `@odata.nextLink`, so a caller that follows pages sees the first one only. Entity set and attribute names
 come from the target inventory (`--target-inventory DIR`, a v9 extract made with `--include-system`: see [Target inventory warnings](#target-inventory-warnings)), never from pluralising a name, and a `$select` is
 required because the v2 attribute spelling comes from it. A URL held in a variable converts the same way: convert follows each
 name in the `open` URL to its one assignment, in the call's own function or a function around it in the same file, and
@@ -1794,15 +1795,15 @@ Each function reads one state:
 |---|---|
 | `equal` | it had at least one recorded effect, and both versions had the same ones |
 | `different` | an effect differs; `first_difference` holds the input set and what each version did |
-| `not_exercised` | no effect was recorded, so nothing was compared; `reason` says why |
+| `not_exercised` | nothing was compared: no effect was recorded, or the run [cannot judge a request](#compare-converted-odata-calls); `reason` says why |
 
 **`equal` proves no change in behaviour for the inputs that were tried, not that a conversion
 is complete.** A leftover `Xrm.Page` site reads `equal`, because the stand-in answers it in both
 versions. `crm inventory assess` is what finds a leftover site. `equal` is not proof on a form
 either: the stand-in is not the target.
 
-The inputs are eight fixed sets (text, a lookup, a number, yes, no, a date, an empty form and a
-form whose fields are absent), plus up to eight literals that each version compares a value
+The inputs are eight fixed sets, nine with a target inventory (text, a lookup, a number, yes, no, a date, an empty form, a
+form whose fields are absent, and values of each column's own type), plus up to eight literals that each version compares a value
 with. A branch none of them reaches is not compared, and `share_run` shows how much ran.
 Top-level code is the row `(load)`. A name another script defines is replaced by a stub that
 records calls, and the function's `stubbed` lists it.
@@ -1841,18 +1842,27 @@ converted read is `equal` only when the code that reads the answer also does the
 - **A name the target does not have reads `different`**: a table, a column, a query option or a
   navigation property of the converted request. So does a request that a converted write can no longer send,
   because the adapter refuses its body.
-- **The converted request may select more columns** than the original, not fewer. Headers that belong to
-  either protocol are not compared; any other header is.
+- **The converted request may select more columns** than the original, not fewer. An original without a
+  `$select` asks for every column, so an edit that adds one reads `different`. Headers that belong to
+  either protocol are not compared, except a page size; any other header is.
+- **A record id in braces reads `different`** in the key of a Web API address, because the target answers 400 to
+  it (seen on Dataverse online). `getId()` returns braces and OData v2 takes them. The adapter and
+  `Xrm.WebApi` remove them, a hand edit has to.
+- **Two Web API requests are compared as they were sent**, a target inventory or not: only a call that moved from
+  one protocol to the other is read by what it asks for.
+- **A filter keeps its parentheses.** `(Name eq 'a')` and `name eq 'a'` read `different`.
 - **It covers** `XMLHttpRequest`, with or without the adapter `convert` generates, `fetch` and
-  `Xrm.WebApi`. A script given with `--original` gets the adapter file beside it, and one made from the
-  target inventory when there is none.
+  `Xrm.WebApi`, but not `Xrm.WebApi.offline`. With `--original` and `--edited` the adapter file beside either script is
+  used, and one made from the target inventory when there is none. Two that differ leave the script `not_covered`.
 - **A request the run cannot judge** leaves its function `not_exercised`, with the reason and both requests
   in `first_difference`. That is an address given to other code (such as `$.ajax`), a query option it does
   not read (such as `$expand`), a body another script builds, or a table or column the target inventory
-  lacks. A wrong name in an address given to other code still reads `different`.
+  lacks. A wrong name in the converted request still reads `different`. A call of the adapter that both versions
+  hold and the run cannot answer is `not_exercised` too, without a `first_difference`.
 - **An input v2 itself refuses** compares nothing, such as a text where the script puts a record's id.
-  `stopped` counts these. A ninth input set gives each form column a value of its own type, so a write
-  built from the form has one body that v2 accepts.
+  `stopped` counts these. A request that v2 refuses with every input set leaves its function
+  `not_exercised`. The ninth input set gives each form column, and each parameter named like a column, a value
+  of its own type, so a write built from them has one body that v2 accepts.
 - **The made-up rows hold the selected columns only.** The primary key and the `@odata` annotations that
   the Web API adds, and v2's `__metadata`, are not in them, so code that reads one of these is not proven.
 
@@ -1953,7 +1963,7 @@ failed.
 - `parses` where the original has syntax errors too and the edited file's are not the same ones.
 
 **Declare an intended behaviour change in the brief.** Each site has an `intended_change`, `null` as
-written. Put the reason there as text, and the function of that site alone may read `different`. The
+written. Put the reason there as text, and the function of that site alone may read `different`. It does not cover a request the run cannot judge. The
 output repeats the reason beside the difference.
 
 What to expect of the fixed rules:
@@ -1966,8 +1976,8 @@ What to expect of the fixed rules:
 - `no_dropped_code` counts the statements a rule matches, and the calls that replace them. It fails a
   deletion that is the whole fix, which a person accepts. It does not judge whether the new code does the same
   work: `same_behavior` does, for the inputs it tries.
-- `same_behavior` compares addresses as text, except those of
-  [converted OData calls](#compare-converted-odata-calls). In both, a `getServerUrl()` address made relative reads `different`,
+- `same_behavior` compares addresses as text, except where a call moved
+  [from OData v2 to the Web API](#compare-converted-odata-calls). In both, a `getServerUrl()` address made relative reads `different`,
   since on-premises the server address holds the organization's name: use `getClientUrl()`, or declare the
   change.
 

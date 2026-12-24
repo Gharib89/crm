@@ -359,15 +359,16 @@ __ODATA__
   const opened = (name, id, parameters, options) => record("dialog", "open form", trimmed([name, id, parameters]).concat(options));
   const failure = () => Promise.reject({ message: "stand-in failure", errorCode: 1 });
   /* An Xrm.WebApi call on a table as the Web API request it sends, null when it is not one. */
-  function clientApi(name, args) {
+  function clientApi(label, name, args) {
     const method = { createRecord: "POST", updateRecord: "PATCH", deleteRecord: "DELETE", retrieveRecord: "GET", retrieveMultipleRecords: "GET" }[name];
-    if (!odata || !method || typeof args[0] !== "string") return null;
+    if (!odata || !method || label !== "Xrm.WebApi" || typeof args[0] !== "string") return null;
     const [table] = args, keyed = !["createRecord", "retrieveMultipleRecords"].includes(name), read = method === "GET";
     const known = Object.prototype.hasOwnProperty.call(odata.tables, table);
     const id = keyed ? "(" + String(args[1]).replace(/[{}]/g, "") + ")" : "";
     const target = url + "/api/data/v9.2/" + (known ? odata.tables[table].set : "no_table_" + table) + id + ((read && args[keyed ? 2 : 1]) || "");
-    const headers = { prefer: 'odata.include-annotations="*"', ...(name === "updateRecord" ? { "if-match": "*" } : {}) };
-    const { effect, reply } = odata.serve(method, target, headers, read ? undefined : stringify(args[keyed ? 2 : 1]), true);
+    const pages = name === "retrieveMultipleRecords" && args[2] ? ",odata.maxpagesize=" + args[2] : "";
+    const headers = { prefer: 'odata.include-annotations="*"' + pages, ...(name === "updateRecord" ? { "if-match": "*" } : {}) };
+    const { effect, reply } = odata.serve(method, target, headers, read ? undefined : stringify(args[keyed ? 2 : 1]), true, [label + "." + name, args]);
     delete effect.args[0].server;
     keep(effect);
     if (!reply || reply.status >= 400) return failure();
@@ -388,7 +389,7 @@ __ODATA__
     };
     for (const name of Object.keys(answer)) {
       api[name] = (...args) => {
-        const served = clientApi(name, args);
+        const served = clientApi(label, name, args);
         if (served) return served;
         record("request", label + "." + name, args);
         return set.absent ? failure() : settled(answer[name]());
@@ -487,7 +488,7 @@ __ODATA__
     send(body) {
       const settings = {};
       for (const k of ["withCredentials", "responseType", "timeout"]) if (this[k]) settings[k] = this[k];
-      const served = odata && odata.serve(this._method, String(this._url), this._headers, body, Boolean(this._async)), reply = served && served.reply;
+      const served = odata && odata.serve(this._method, String(this._url), this._headers, body, Boolean(this._async), null, Object.prototype.hasOwnProperty.call(this, "responseText")), reply = served && served.reply;
       if (served) { Object.assign(served.effect.args[0], settings); keep(served.effect); } else record("request", String(this._method).toUpperCase() + " " + String(this._url), [{ async: Boolean(this._async), headers: this._headers, body: body === undefined ? null : body, ...settings }]);
       const answer = () => {
         this.readyState = 4;
@@ -667,6 +668,7 @@ __ODATA__
     if (/exec|econtext/i.test(name)) return execution;
     if (/form_?context|formctx|primarycontrol/i.test(name)) return form;
     if (/context|ctx/i.test(name) || (first && /^(e|ev|evt|event|obj)$/i.test(name))) return execution;
+    if (odata && set.kind === "typed") return odata.typed(name);
     return sample("argument " + name);
   }
   return {
@@ -867,7 +869,9 @@ function literals(text, known) {
 
 /* How two effects compare: `same`, `different`, or, for a request that moved from OData v2 to the
    Web API, `cut` (v2 itself turns the original's request down, so there is nothing to keep) or
-   `lacks` (the run cannot tell what one of them asks for), each with its reason. */
+   `lacks` (the run cannot tell what one of them asks for), each with its reason. Two alike requests
+   that the stand-in cannot answer are `same` with the reason in `unsure`: what the script does
+   with the answer is not judged. */
 const V2_ADDRESS = /OrganizationData\.svc/i, WEB_API = /\/api\/data\/|\bWebApi\b/;
 const PROTOCOL_HEADER = /^(accept|content-type|prefer|if-match|x-http-method|x-requested-with|odata-.*)$/;
 const PASSED = "it passes an OData address to other code, whose answer the run does not give";
@@ -875,9 +879,13 @@ function weigh(x, y, sources, model) {
   const verdict = { how: "different" };
   if (!x || !y) return verdict;
   const p = x.odata, q = y.odata, text = (v) => JSON.stringify(v);
-  const alike = !p || !q || p.protocol !== q.protocol || text(p.headers) === text(q.headers);
-  if (alike && plain(x, sources) === plain(y, sources)) return { how: "same" };
-  if (p && p.protocol === "v2" && p.state === "refused" && (!q || q.protocol !== "v2")) return { how: "cut", why: "OData v2 refuses the original's request: " + p.why, what: p.what };
+  const alike = !p || !q || (p.protocol === q.protocol && text([p.headers, p.raw]) === text([q.headers, q.raw]));
+  if (alike && plain(x, sources) === plain(y, sources)) {
+    if (!p || !q || p.state === "passed") return { how: "same" };
+    if (p.wrong.length) return { how: "same", unsure: "it asks for what the target inventory does not have: " + p.wrong.join(", ") };
+    return { how: "same", unsure: p.adapted && p.state === "unread" ? p.why : null };
+  }
+  if (p && p.protocol === "v2" && p.state === "refused" && (!q || q.protocol !== "v2")) return { how: "cut", why: "OData v2 refuses the original's request: " + p.why };
   if (!p || !q) {
     if (p && p.state === "unread" && y.kind === "throw" && /^CrmODataV2: .*; nothing was sent$/.test(y.message)) return { how: "lacks", why: p.why };
     const moved = V2_ADDRESS.test(text([x.what, x.args])) && ["request", "call"].includes(y.kind) && WEB_API.test(text([y.what, y.args]));
@@ -885,7 +893,8 @@ function weigh(x, y, sources, model) {
     return { how: "lacks", why: "it sends an OData v2 request in the original and another one now: " + (model ? "the run cannot read one of the two" : "comparing them needs a target inventory") };
   }
   if (p.protocol === q.protocol) return verdict;
-  if (p.state === "unread") return { how: "lacks", why: p.why };
+  if (p.what && q.what && p.what !== q.what) return verdict;
+  if (p.state === "unread") return q.misnamed ? verdict : { how: "lacks", why: p.why };
   if (p.state === "passed" && !p.asks) return { how: "lacks", why: PASSED };
   if (q.wrong.length || q.state === "refused") return verdict;
   if (q.state === "unread") return { how: "lacks", why: q.why };
@@ -895,8 +904,8 @@ function weigh(x, y, sources, model) {
   const { server: from, select: wanted, ...left } = a.args[0], { server: to, select: given, ...right } = b.args[0];
   const own = (headers) => text(Object.keys(headers || {}).filter((k) => !PROTOCOL_HEADER.test(k)).sort().map((k) => [k, headers[k]]));
   const agree = a.what === b.what && text(sorted(left)) === text(sorted(right))
-    && (!from || to === undefined || inOrg(from) === inOrg(to))
-    && (!given || (wanted ? wanted.every((c) => given.includes(c)) : true))
+    && (!from || to === undefined || [from, from.replace(/\/+$/, "")].some((s) => inOrg(s) === inOrg(to)))
+    && (!given || (wanted && wanted.every((c) => given.includes(c))))
     && own(p.headers) === own(q.headers);
   if (!agree) return verdict;
   return passed ? { how: "lacks", why: PASSED } : { how: "same" };
@@ -931,6 +940,7 @@ async function compare(original, edited, keys, known, quick) {
     }
     const run = { inputs: set.name, original: a.effects, edited: b.effects };
     runs.push(run);
+    const sent = new Map();
     let differs = null, end = Infinity;
     if (b.missing && !a.missing) differs = { original: "a function", edited: "no such function" };
     else if (a.late !== b.late) {
@@ -942,11 +952,16 @@ async function compare(original, edited, keys, known, quick) {
       const longest = a.late ? Math.min(kept(a), kept(b)) : Math.max(a.effects.length, b.effects.length);
       for (let i = 0; i < longest && !differs; i++) {
         const x = a.effects[i] || null, y = b.effects[i] || null;
-        const { how, why, what } = weigh(x, y, sources, model);
-        if (how === "same") { if (x.odata) judged.add(x.odata.what); continue; }
+        const { how, why, unsure } = weigh(x, y, sources, model), at = x && x.odata && x.odata.at;
+        const call = at + "#" + (sent.get(at) || 0);
+        if (at !== undefined) sent.set(at, (sent.get(at) || 0) + 1);
+        if (how === "same") {
+          if (unsure) refused.push({ call, why: unsure }); else judged.add(call);
+          continue;
+        }
         if (how === "different") { differs = { index: i, original: x, edited: y }; continue; }
         end = i;
-        if (how === "cut") { refused.push({ what, why }); stops.push(why); } else lacks.push({ why, difference: { inputs: set.name, index: i, original: x, edited: y } });
+        if (how === "cut") { refused.push({ call, why }); stops.push(why); } else lacks.push({ why, difference: { inputs: set.name, index: i, original: x, edited: y } });
         break;
       }
     }
@@ -965,7 +980,7 @@ async function compare(original, edited, keys, known, quick) {
     if (a.cut || b.cut) stops.push("more than " + MAX_LATER + " delayed calls, the rest were not run");
     else if (threw) stops.push(("threw " + threw.what + ": " + (threw.message || JSON.stringify(threw.args[0]))).trim());
   }
-  const never = refused.find((r) => !judged.has(r.what));
+  const never = refused.find((r) => !judged.has(r.call));
   if (row.first_difference) row.state = "different";
   else if (lacks.length) { row.reason = lacks[0].why; row.first_difference = lacks[0].difference; }
   else if (never) row.reason = never.why;
@@ -1054,7 +1069,8 @@ async function plantFaults(item, names, result) {
     const { line, kind, code, fault: text } = fault;
     const miss = (why) => missed.push({ line, kind, code, fault: text, why });
     if (never.some(([low, high]) => low <= fault.start && fault.start < high)) { miss("this code never ran"); continue; }
-    const edited = new Side("edited", item.edited, names, fault);
+    let edited;
+    try { edited = new Side("edited", item.edited, names, fault); } catch (e) { tried -= 1; continue; }
     const load = await compare(original, edited, null, [], true);
     let found = load.row.state === "different", unsure = null;
     for (const keys of found ? [] : load.names) {

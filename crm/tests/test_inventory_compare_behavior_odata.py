@@ -290,7 +290,9 @@ def test_an_address_that_loses_the_organization_reads_different(tmp_path):
 AJAX = f"""function f(id) {{
   $.ajax({{ url: "{KEYED}", success: function (d) {{ alert("done"); }} }});
 }}"""
-AJAX_NOW = AJAX.replace(KEYED, f'{API}/accounts(" + id + ")?$select=name')
+AJAX_NOW = AJAX.replace(
+    KEYED, f'{API}/accounts(" + String(id).replace(/[{{}}]/g, "") + ")?$select=name'
+)
 FROM_ELSEWHERE = f"""function f() {{
   var r = new XMLHttpRequest();
   r.open("POST", "{SVC}/AccountSet", true);
@@ -463,3 +465,318 @@ def test_the_folder_runs_on_another_machine_with_its_target_and_adapter(run, tmp
     done = subprocess.run(argv, check=False, capture_output=True)
     assert done.returncode == 0, done.stderr
     assert json.loads((tmp_path / "moved" / "behavior.json").read_text(encoding="utf-8")) == first
+
+
+GUID = "11111111-1111-1111-1111-111111111111"
+
+
+def _sent(method: str, address: str, *headers: str, body: str = "", call: str = "r.open(") -> str:
+    """A function that sends one synchronous request and shows its status."""
+    lines = [f"  r.setRequestHeader({h});" for h in headers]
+    return "\n".join(
+        [
+            "function f() {",
+            "  var r = new XMLHttpRequest();",
+            f'  {call}"{method}", "{address}", false);',
+            *lines,
+            f"  r.send({body});",
+            "  alert(r.status);",
+            "}",
+        ]
+    )
+
+
+LIST = f"""function f() {{
+  var r = new XMLHttpRequest();
+  r.open("GET", "{SVC}/AccountSet?$select=Name", true);
+  r.onload = function () {{
+    if (r.status === 200) {{ alert(JSON.parse(r.responseText).d.results.length); }}
+  }};
+  r.send();
+}}"""
+BIND = f'"pc_account@odata.bind": "/accounts({GUID})"'
+BINDS = f'"pc_lead@odata.bind": "/leads({GUID})", {BIND}'
+
+
+def _many(rest: str = "", api: str = "WebApi") -> str:
+    call = f'Xrm.{api}.retrieveMultipleRecords("account", "?$select=name"{rest})'
+    done = "function (r) { alert(r.entities.length); }, function () {}"
+    return f"function f() {{ {call}.then({done}); }}"
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (_many(", 50"), _many(", 1")),
+        (_many(), _many(api="WebApi.offline")),
+        (_sent("GET", f"{API}/accounts"), _sent("GET", "/api/data/v9.2/accounts")),
+        (
+            _sent("POST", f"{API}/accounts", body=f"'{{{BINDS}}}'"),
+            _sent("POST", f"{API}/accounts", body=f"'{{{BIND}}}'"),
+        ),
+        (
+            _sent("POST", f"{API}/accounts", body='\'{"name": "a"}\''),
+            _sent("POST", f"{API}/accounts", body='\'{"name": "a", "name@odata.type": "x"}\''),
+        ),
+    ],
+    ids=["page-size", "offline", "version", "bind", "annotation"],
+)
+def test_a_change_between_two_web_api_requests_reads_different(tmp_path, original, edited):
+    """A target inventory hides nothing that the run sees without one."""
+    res = _by_hand(tmp_path, original, edited)
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}, res.output
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (
+            _sent("GET", f"{SVC}/AccountSet?$select=Name"),
+            _sent("GET", f"{API}/accounts?$select=name", '"Prefer", "odata.maxpagesize=1"'),
+        ),
+        (
+            _sent("GET", f"{SVC}/AccountSet?$select=Name"),
+            _sent("GET", "/api/data/v1.0/accounts?$select=name"),
+        ),
+        (
+            LIST,
+            _many(", 1"),
+        ),
+        (
+            _sent("GET", f"{SVC}/AccountSet?$top=2"),
+            _sent("GET", f"{API}/accounts?$top=2&$select=name"),
+        ),
+        (
+            _sent("GET", f"{SVC}/AccountSet(guid'{{{GUID}}}')?$select=Name"),
+            _sent("GET", f"{API}/accounts({{{GUID}}})?$select=name"),
+        ),
+        (
+            _sent(
+                "POST",
+                f"{SVC}/AccountSet(guid'{GUID}')",
+                '"X-HTTP-Method", "MERGE"',
+                body='\'{"Name": "a"}\'',
+            ),
+            _sent(
+                "PATCH",
+                f"{API}/accounts({GUID})",
+                '"If-Match", "*"',
+                '"X-HTTP-Method", "DELETE"',
+                body='\'{"name": "a"}\'',
+            ),
+        ),
+        (
+            _sent(
+                "POST",
+                f"{SVC}/AccountSet",
+                body=f'\'{{"ParentCustomerId": {{"Id": "{GUID}", "LogicalName": "account"}}}}\'',
+            ),
+            _sent(
+                "POST",
+                f"{API}/accounts",
+                '"Prefer", "return=representation"',
+                body=f"'{{{BINDS}}}'",
+            ),
+        ),
+    ],
+    ids=["page-size", "version", "client-api-page", "narrower", "braces", "method", "two-binds"],
+)
+def test_a_converted_request_that_asks_for_something_else_reads_different(
+    tmp_path, original, edited
+):
+    res = _by_hand(tmp_path, original, edited)
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}, res.output
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited"),
+    [
+        (LIST, _many()),
+        (
+            _sent(
+                "POST",
+                f"{SVC}/AccountSet",
+                body=f'\'{{"ParentCustomerId": {{"Id": "{GUID}", "LogicalName": "account"}}}}\'',
+            ),
+            _sent(
+                "POST",
+                f"{API}/accounts",
+                '"Prefer", "return=representation"',
+                body=f"'{{{BIND}}}'",
+            ),
+        ),
+    ],
+    ids=["client-api-page", "two-binds"],
+)
+def test_the_right_twin_of_those_requests_reads_equal(tmp_path, original, edited):
+    """Without it, a wrong twin could read `different` for another reason."""
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+@needs_node
+def test_a_braced_id_is_sent_without_its_braces_by_the_adapter(tmp_path):
+    """`getId()` returns braces, v2 took them, and the Web API answers 400 to a braced key."""
+    original = _sent("GET", f"{SVC}/AccountSet(guid'{{{GUID}}}')?$select=Name")
+    edited = _sent("GET", f"{API}/accounts({{{GUID}}})?$select=name", call="CrmODataV2.open(r, ")
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+TWICE = f"""function f() {{
+  var a = new XMLHttpRequest();
+  a.open("GET", "{SVC}/AccountSet?$select=Name", false);
+  a.send();
+  var b = new XMLHttpRequest();
+  b.open("GET", "{SVC}/AccountSet(guid'" + window.name + "')?$select=Name", false);
+  b.send();
+  alert("saved");
+}}"""
+
+
+@needs_node
+def test_a_refused_request_is_not_hidden_by_another_one_to_the_same_table(tmp_path):
+    edited = (
+        TWICE.replace(f"{SVC}/AccountSet?$select=Name", f"{API}/accounts?$select=name")
+        .replace(f"{SVC}/AccountSet(guid'", f"{API}/accounts(")
+        .replace("')?$select=Name", ")?$select=nam")
+        .replace("saved", "deleted")
+    )
+    (row,) = _one(_by_hand(tmp_path, TWICE, edited))["functions"]
+    assert row["state"] == "not_exercised" and "holds no id" in row["reason"], row
+
+
+@needs_node
+def test_a_wrong_write_made_from_parameters_reads_different(tmp_path):
+    """The typed inputs give a parameter named like a column a value of that column's type."""
+    body = "JSON.stringify({ Name: name, StatusCode: { Value: statuscode } })"
+    original = _sent("POST", f"{SVC}/AccountSet", body=body).replace("f()", "f(name, statuscode)")
+    edited = original.replace(
+        f'r.open("POST", "{SVC}/AccountSet"', f'CrmODataV2.open(r, "POST", "{API}/accounts"'
+    )
+    (tmp_path / "right").mkdir()
+    assert _states(_one(_by_hand(tmp_path / "right", original, edited))) == {"f": "equal"}
+    wrong = edited.replace("Name: name", 'Name: name ? "WRONG" : name')
+    assert _states(_one(_by_hand(tmp_path, original, wrong))) == {"f": "different"}
+
+
+ADAPTED = f"""function f(id) {{
+  Xrm.Page.ui.close();
+  var r = new XMLHttpRequest();
+  CrmODataV2.open(r, "GET", "{API}/accounts(" + id + ")?$select=name", false);
+  r.send();
+  alert(JSON.parse(r.responseText).d.Name);
+}}"""
+
+
+def test_a_script_that_already_calls_the_adapter_needs_a_target_with_names(tmp_path):
+    records = _target_records()
+    for r in records:
+        r.fields.pop("entity_set_name", None)
+    target = _target(tmp_path / "bare", records=records)
+    edited = ADAPTED.replace("d.Name", "d.Wrong")
+    script = _one(_by_hand(tmp_path, ADAPTED, edited, "--target-inventory", target, target=None))
+    assert script["status"] == "not_covered" and "no entity set names" in script["reason"]
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [("accounts(", "contacts(", "contacts"), ("=name", "=name&$expand=x", "$expand")],
+    ids=["table", "option"],
+)
+def test_an_unchanged_adapter_call_the_run_cannot_answer_is_not_exercised(tmp_path, old, new, why):
+    original = ADAPTED.replace(old, new)
+    edited = original.replace("d.Name", "d.Wrong")
+    (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
+    assert row["state"] == "not_exercised" and why in row["reason"], row
+
+
+@needs_node
+def test_an_adapter_call_whose_table_the_text_does_not_spell_out_is_not_exercised(tmp_path):
+    original = _sent("GET", f"{SVC}/LeadSet?$select=Subject")
+    edited = f'var base = "{API}/";\n' + _sent("GET", "leads?$select=subject").replace(
+        'r.open("GET", ', 'CrmODataV2.open(r, "GET", base + '
+    )
+    (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
+    assert row["state"] == "not_exercised" and "schema names" in row["reason"], row
+
+
+def _in_two_folders(tmp_path, *beside: str):
+    """Compare a right hand edit, with the text "broken" as the adapter in each folder named."""
+    for name, text in (
+        ("original", XHR),
+        ("edited", XHR.replace("r.open(", "CrmODataV2.open(r, ")),
+    ):
+        (tmp_path / name).mkdir()
+        text = (
+            text.replace(KEYED, f'{API}/accounts(" + id + ")?$select=name')
+            if name == "edited"
+            else text
+        )
+        (tmp_path / name / "a.js").write_text(text, encoding="utf-8")
+    for n, name in enumerate(beside):
+        throws = (
+            f'window.CrmODataV2 = {{ open: function () {{ throw new Error("broken {n}"); }} }};'
+        )
+        (tmp_path / name / "crm-odata-v2-adapter.js").write_text(throws, encoding="utf-8")
+    args = ["--json", "inventory", "compare-behavior", "--out", str(tmp_path / "out")]
+    args += ["--original", str(tmp_path / "original" / "a.js")]
+    args += ["--edited", str(tmp_path / "edited" / "a.js")]
+    return CliRunner().invoke(cli, [*args, "--target-inventory", _target(tmp_path / "target")])
+
+
+@needs_node
+@pytest.mark.parametrize("folder", ["original", "edited"])
+def test_the_adapter_beside_either_version_is_the_one_that_runs(tmp_path, folder):
+    assert _states(_one(_in_two_folders(tmp_path, folder))) == {"f": "different"}
+
+
+def test_two_different_adapters_are_not_covered(tmp_path):
+    script = _one(_in_two_folders(tmp_path, "original", "edited"))
+    assert script["status"] == "not_covered" and "differ" in script["reason"]
+
+
+@needs_node
+def test_a_lookup_part_in_a_select_is_not_exercised_and_no_crash(tmp_path):
+    original = _sent("GET", f"{SVC}/AccountSet?$select=ParentCustomerId/Id")
+    edited = _sent("GET", f"{API}/accounts?$select=_parentcustomerid_value")
+    (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
+    assert row["state"] == "not_exercised" and "ParentCustomerId/Id" in row["reason"], row
+
+
+@needs_node
+def test_a_wrong_name_reads_different_when_the_original_request_cannot_be_read(tmp_path):
+    res = _by_hand(tmp_path, EXPAND, CLIENT_API.replace("=name", "=nam"))
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}
+
+
+@needs_node
+def test_a_fault_in_a_destructuring_key_costs_no_other_fault(tmp_path):
+    """No key of a pattern is a fault, and a method's numeric key is one that does not load."""
+    text = """function f() {
+  var {1: a} = ["x", "y"], b = { 2() { alert(a); } };
+  for (var k in b) { b[k](); }
+}"""
+    faults = _one(_by_hand(tmp_path, text, text, "--plant-faults", target=None))["faults"]
+    assert "reason" not in faults and (faults["planted"], faults["caught"]) == (4, 3), faults
+    assert [m["code"] for m in faults["missed"]] == ['"x"'] and faults["not_tried"] == 1
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            f"{SVC}/AccountSet?$select=Name&$filter=substringof('a',Name) eq true",
+            f"{API}/accounts?$select=name&$filter=contains(name,'a')",
+        ),
+        (f"/{SVC}/AccountSet?$select=Name", f"{API}/accounts?$select=name"),
+    ],
+    ids=["function", "slash"],
+)
+def test_another_spelling_of_the_same_request_reads_equal(tmp_path, old, new):
+    server = 'Xrm.Page.context.getClientUrl() + "'
+    original, edited = (_sent("GET", a).replace('"GET", "', f'"GET", {server}') for a in (old, new))
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
