@@ -9,6 +9,76 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.135.0 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Find callers that reach a function through window or parent
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Give each review entry its own id and check what briefs reads
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Keep a form marked unread when another one shares its key
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Keep the requirement of a form or ribbon read only in part
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: List every requirement of a function's forms and ribbons
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Read a $select after other options and guess no table
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Report a name only against the table the code says it is of
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Show no unfinished function as converted, keep causes in one script
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+### Documentation
+
+- **inventory**: Correct what the review briefs pages claim
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Review briefs in the how-to, glossary and shipped skills
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **skills**: Give the review briefs their own skill page
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+### Features
+
+- **inventory**: Crm inventory briefs groups manual-review entries by code shape
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: Review briefs group manual-review entries by code shape
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+- **inventory**: The convert ledger names each review entry's cause and shape
+  ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+### Testing
+
+- **inventory**: Type the broken ribbon fixture ([#1463](https://github.com/Gharib89/crm/pull/1463),
+  [`18813ec`](https://github.com/Gharib89/crm/commit/18813ec9ab6cbe2081c5dfa375b3ad99a312a65a))
+
+
 ## v1.134.0 (2026-12-24)
 
 ### Bug Fixes
