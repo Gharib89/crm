@@ -188,19 +188,23 @@ not read every entity as changed. Both sides carrying it and differing is a
 
 ### Write metadata
 
-A v9 or Dataverse extract records three more fields, which `inventory convert
---target-inventory` reads to translate an OData v2 write body for the Web API:
+A v9 or Dataverse extract records four more fields. `inventory convert
+--target-inventory` reads the first three to translate an OData v2 write body for the
+Web API, and `inventory check-edit` reads the two of a relationship:
 
 | Kind | Field | Value |
 |---|---|---|
 | `attribute` | `schema_name` | the attribute's `SchemaName`, the spelling an OData v2 body uses |
 | `attribute` | `date_behavior` | DateTime only: the `DateTimeBehavior` value (`UserLocal`, `DateOnly`, `TimeZoneIndependent`) |
 | `relationship` | `navigation_property` | one-to-many only: the referencing entity's navigation property, the name a Web API body binds the lookup through (`parentcustomerid_account`); `null` where the server returns none |
+| `relationship` | `referenced_navigation_property` | one-to-many only: the referenced entity's collection navigation property (`contact_customer_accounts`), which is not always the relationship's schema name; `null` where the server returns none |
 
 A CRM 2011 extract records none of them. Each is optional, so adding them needed
 no `schema_version` bump, and `inventory diff` skips each where only one side
-recorded it. A target inventory extracted before them leaves a write to manual
-review, with a reason that says to re-extract it.
+recorded it. A target inventory extracted before the first three leaves a write to
+manual review, with a reason that says to re-extract it. One extracted before a
+relationship field makes `check-edit` read a name it does not find on that table as
+`not_answered`, with the same advice.
 
 ## Kind coverage
 

@@ -281,11 +281,12 @@ def _same(x: object, y: object) -> bool:
 _LATER_FIELDS = frozenset(
     {("attribute", f) for f in (*ATTRIBUTE_FACET_FIELDS, *ATTRIBUTE_WRITE_FIELDS)}
     | {("entity", "entity_set_name"), ("form", "active"), ("relationship", "navigation_property")}
+    | {("relationship", "referenced_navigation_property")}
 )
 """The optional fields added after a manifest version shipped, by kind.
 
 The attribute facets (#1156), the entity set name (#1167), whether a form is active (#1213),
-and the names a converted OData v2 write needs (#1320).
+the names a converted OData v2 write needs (#1320) and a relationship's collection name (#1447).
 """
 
 

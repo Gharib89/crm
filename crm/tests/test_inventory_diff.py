@@ -121,7 +121,9 @@ def test_a_changed_field_lists_both_values_and_a_guid_change_beside_it() -> None
 def _with_write_metadata(m: dict[str, Any], nav: str = "new_AccountId") -> None:
     attr = _record(m, "attribute", "new_project|new_name")["fields"]
     attr.update(schema_name="new_Name", date_behavior="UserLocal")
-    _record(m, "relationship", "new_account_new_project")["fields"]["navigation_property"] = nav
+    _record(m, "relationship", "new_account_new_project")["fields"].update(
+        navigation_property=nav, referenced_navigation_property="new_account_new_project"
+    )
 
 
 def test_write_metadata_one_side_never_recorded_is_not_a_change_but_a_differing_one_is() -> None:

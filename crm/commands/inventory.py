@@ -23,6 +23,8 @@ from crm.core.inventory_behavior import NOTE as BEHAVIOR_NOTE
 from crm.core.inventory_behavior import compare_behavior, read_convert_pairs, read_file_pair
 from crm.core.inventory_convert import convert
 from crm.core.inventory_diff import VERDICTS, diff_inventories, dump_diff, read_pair
+from crm.core.inventory_edit_check import NOTE as EDIT_NOTE
+from crm.core.inventory_edit_check import check_edit
 from crm.core.inventory_extract import Progress
 from crm.core.inventory_packages import (
     COMPAT_CLASSES,
@@ -1322,5 +1324,55 @@ def inventory_compare_behavior_cmd(
     }
     headers = ["state", "script", "function", "script ran", "detail"]
     ctx.emit(True, table={"headers": headers, "rows": rows}, meta=meta)
+    if not report.ok:
+        raise click.exceptions.Exit(FAILURE_EXIT_CODE)
+
+
+@inventory_group.command("check-edit")
+@click.argument("script", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--target-inventory",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="A `crm inventory extract --include-system` folder of the v9 or Dataverse target org.",
+)
+@pass_ctx
+def inventory_check_edit_cmd(ctx: CLIContext, script: Path, target_inventory: Path):
+    """Check a script a person or an agent wrote against a target inventory: offline.
+
+    Reads the JavaScript file SCRIPT and writes nothing: no code, no fix and no score. Touches no
+    org and needs no profile. Returns `checks`, one entry per check with its `status`: pass, fail
+    or not_run. The check it has is `web_api_names`: each table, entity set, column and navigation
+    property the script spells out in a Web API URL, in `$select`, `$filter`, `$orderby` and
+    `$expand`, in an `@odata.bind` key or value and in `Xrm.WebApi` arguments must exist in the
+    target, in the same case. `names` lists the others with their `line`, `kind`, `looked_up_on`,
+    `reason` and `state`: unknown (the target does not have it), not_answered (the target
+    inventory cannot tell: a table outside its scope, a kind not completely read) or unchecked
+    (built at run time, on a table the check cannot tell, or a name no inventory records, such as
+    an action). `checked` counts the names the target gave an answer for.
+
+    Exits 1 when a name is unknown, when SCRIPT does not parse or is an HTML page, or when an input
+    cannot be read. A check that is not_run says why in `reasons`, warns on stderr and leaves the
+    exit code 0: the target inventory records no entity set names, it could not answer for every
+    name, or the script spells out no name. A pass does not cover the names listed as unchecked.
+    """
+    try:
+        report = check_edit(script, target_inventory)
+    except (InventoryError, OSError) as exc:
+        ctx.emit(False, error=str(exc))
+        return
+    for warning in report.warnings():
+        ctx.skin.warning(warning)
+    if ctx.json_mode:
+        ctx.emit(report.ok, data=report.to_dict(), error=report.error())
+        return
+    rows = [
+        [n.state, n.line, n.kind, n.name, n.looked_up_on or "", n.reason]
+        for c in report.checks
+        for n in c.names
+    ]
+    meta = {c.check: f"{c.status}, {c.checked} names checked" for c in report.checks}
+    headers = ["state", "line", "kind", "name", "looked up on", "reason"]
+    ctx.emit(True, table={"headers": headers, "rows": rows}, meta={**meta, "note": EDIT_NOTE})
     if not report.ok:
         raise click.exceptions.Exit(FAILURE_EXIT_CODE)

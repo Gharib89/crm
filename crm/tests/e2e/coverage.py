@@ -47,6 +47,7 @@ LOCAL_VERBS = frozenset(
         "inventory convert",
         "inventory check-applied",
         "inventory compare-behavior",
+        "inventory check-edit",
         "inventory readiness",
         "inventory results init",
         "inventory results record",
@@ -59,6 +60,7 @@ one and a repo, `inventory packages` reads one and its source map, `inventory ve
 reads a packages folder and a results file, `inventory assess` reads one and the
 packaged rules, `inventory check-applied` reads a convert output and a repo,
 `inventory compare-behavior` runs a convert output's scripts in a local Node,
+`inventory check-edit` reads a script and a target inventory,
 `inventory readiness` reads a findings file, and `inventory results init` and
 `inventory results record` write a results file for a packages folder.
 """

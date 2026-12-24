@@ -20,7 +20,9 @@ per-gate checklist for a move to Dataverse online (see
 patches for the code a rule can rewrite (see [Convert code](#convert-code)), and `crm inventory check-applied` proves a repository carries them (see
 [Check that a repository carries the patches](#check-that-a-repository-carries-the-patches)), and
 `crm inventory compare-behavior` runs an original and an edited script side by side (see
-[Compare a script's behaviour before and after an edit](#compare-a-scripts-behaviour-before-and-after-an-edit)); packages and assess can drop unused rows (see
+[Compare a script's behaviour before and after an edit](#compare-a-scripts-behaviour-before-and-after-an-edit)), and
+`crm inventory check-edit` looks the Web API names of an edited script up in a target inventory (see
+[Check the names in an edited script](#check-the-names-in-an-edited-script)); packages and assess can drop unused rows (see
 [Filter and sort packages and findings by usage](#filter-and-sort-packages-and-findings-by-usage)).
 
 Extraction runs on **every profile**. A `crm2011` profile is read over the CRM 2011
@@ -447,8 +449,8 @@ An `attribute` record's type facets (`max_length`, `format`, `default_value`,
 compared only where both manifests recorded them, so an older extract, which has
 none, shows no facet change. A length that differs on both reads as one
 `fields.max_length` change. The [write metadata](../reference/inventory-manifest.md#write-metadata)
-(`schema_name` and `date_behavior` on an attribute, `navigation_property` on a
-relationship) is compared the same way: only where both manifests recorded it.
+(`schema_name` and `date_behavior` on an attribute, `navigation_property` and
+`referenced_navigation_property` on a relationship) is compared the same way: only where both manifests recorded it.
 
 A `report` is paired by name, and its `data_provider` is compared like any field,
 except where a gap names the report on either side: there a missing body makes the
@@ -1798,3 +1800,70 @@ a convert output that patched no web resource, a used `--out` folder or one insi
 harness that failed); **2** for a wrong mix of inputs or a path that does not exist. Read each
 script's `status` and the `counts` with the exit code: a warning on stderr says when no
 function had an effect to compare, or when some scripts did not run.
+
+## Check the names in an edited script
+
+```bash
+crm --json inventory check-edit ./new/account.js --target-inventory ./target-inv
+```
+
+`crm inventory check-edit` reads one JavaScript file that a person or an agent wrote, and finds
+each Web API name in it that the target org does not have, before the script is deployed. It works
+on any v9 script, converted or not. It touches no org, needs no profile and writes nothing: no
+code, no fix and no score.
+
+`--target-inventory` takes the same target extract as convert, made with `--include-system` from the
+whole org (see [Target inventory warnings](#target-inventory-warnings)).
+
+It reads the names the script spells out in:
+
+- a Web API URL (`/api/data/v9.x/...`): the entity set, an alternate key, and the path after it;
+- `$select`, `$filter`, `$orderby` and `$expand`, nested options included;
+- an `@odata.bind` key, and the entity set of its value;
+- the arguments of `Xrm.WebApi.retrieveRecord`, `retrieveMultipleRecords`, `createRecord`,
+  `updateRecord` and `deleteRecord`: the table, the query options and the keys of the record.
+
+A URL or a record held in a variable is followed when the variable is assigned once in the same
+file. Where the script passes one to a call the check does not follow (`.concat`,
+`Object.assign`, a function of your own), that is listed as `unchecked`. So is text it joins to the end
+of a finished URL part at run time (`"...&$top=5" + more`), or adds to an address it holds in a
+property, returns, passes to a function of the file, picks with `? :` or `||`, or assigns twice, since
+that text can hold more names. A value built at run time (`"...$top=" + n`) is not listed. Text added
+to an address that comes back another way, such as through a class constructor or field, a getter, a
+destructured name, an array or an immediately called function, is not seen. Names are case-sensitive, as
+they are for the Web API: `$select=Name` is unknown where the column is `name`. A lookup compared
+with a value needs its query name, so `$filter=primarycontactid eq <id>` is unknown and
+`_primarycontactid_value` is not.
+
+An entity set name with a capital or a publisher prefix that the target lacks can be an action or a
+function, which no inventory records. It reads `unchecked`, unless a record id or a query option
+follows it (after a name with a capital, a record id the script spells out).
+
+`data.checks` has one entry per check. The one there is today is `web_api_names`:
+
+| Field | Meaning |
+|---|---|
+| `status` | `pass`, `fail` (a name is unknown) or `not_run` |
+| `reasons` | why the check did not run, or could not answer for every name |
+| `checked` | how many names the target gave an answer for |
+| `names` | the names that were not found: `state`, `line`, `kind`, `name`, `looked_up_on` (`table account`, `the target`) and `reason` |
+
+| `state` | Meaning |
+|---|---|
+| `unknown` | the target does not have this name; `reason` gives the right spelling where only the case differs |
+| `not_answered` | the target inventory cannot tell: the table, or a part of it that a `--solution` extract leaves out, is outside its scope, or the extract did not record that kind of name |
+| `unchecked` | the check could not look the name up, and `reason` says why: the script builds it at run time, no inventory records it (a function, an action, a name in FetchXML), the check cannot tell which table it belongs to, or the script can still change the name or the record (a text method such as `.replace`, a `delete`, a key set after the call) |
+
+**A pass does not cover the names listed as `unchecked`,** and it does not make a work package
+`complete`: that needs [`crm inventory verify`](#verify-work-packages). The keys of a body sent with
+`fetch` or `XMLHttpRequest` are read only where they end in `@odata.bind`, and an `@odata.type` value
+is not read. A few platform columns that an
+extract records but the Web API does not serve, such as `annotation.isprivate`, read as found.
+
+The check is `not_run`, with exit 0 and a warning on stderr, when the target inventory records no
+entity set names, when it could not answer for a name and no other name is unknown, or when the
+script spells out no name. `reasons` says which. For the first two, fix the target inventory and run
+the check again; in the last case there is nothing to look up.
+
+Exit **0** when no name is unknown; **1** when one is, when the file does not parse as JavaScript
+(`error` names the line) or is an HTML page, or when an input cannot be read; **2** for a path that does not exist.

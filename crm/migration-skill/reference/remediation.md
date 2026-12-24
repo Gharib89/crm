@@ -88,7 +88,7 @@ ledger entry and every `residual_sites` row whose `sites` is not 0 has a task.
 
 ## The loop after convert
 
-Convert, `compare-behavior` and `check-applied` never write to the repository or
+Convert, `compare-behavior`, `check-edit` and `check-applied` never write to the repository or
 an org: the steps that do are yours, each behind its gate. Do them in order and
 stop at the first gate that fails.
 
@@ -108,7 +108,11 @@ stop at the first gate that fails.
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
    re-run convert from a fresh extract of the deployed code; `not_checkable` rows stay tasks.
-5. Build and check in the repository's own toolchain. Gate: green.
+5. `crm inventory check-edit` with the target inventory, on each script you wrote or
+   finished by hand, also when step 2 was skipped or declined: it runs no code. Then build
+   and check in the repository's own toolchain. Gate: the build is green, no script reads
+   `fail`, and each `unchecked` name, `not_answered` name and `not_run` script is resolved
+   as the `crm` skill's convert page (`inventory-convert.md`) says or is a recorded unknown.
 6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.
 

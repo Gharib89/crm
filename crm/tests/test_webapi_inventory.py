@@ -436,7 +436,10 @@ def test_extract_records_what_a_converted_write_needs(tmp_path, auth_scheme):
 
 def test_a_relationship_read_without_its_navigation_property_leaves_it_unknown():
     """An absent key means unknown (re-extract), not a definite "none": convert reads them apart."""
-    assert "navigation_property" not in _one_to_many({"SchemaName": "x"})
+    bare = _one_to_many({"SchemaName": "x"})
+    assert not {"navigation_property", "referenced_navigation_property"} & bare.keys()
+    named = _one_to_many({"SchemaName": "x", "ReferencedEntityNavigationPropertyName": "y"})
+    assert named["referenced_navigation_property"] == "y"
     assert (
         _one_to_many({"ReferencingEntityNavigationPropertyName": None})["navigation_property"]
         is None

@@ -660,6 +660,15 @@ stand-in with the same inputs, and comparing what each function did
 complete: a leftover `Xrm.Page` site reads `equal`.
 _Avoid_: regression test, simulation, parity check.
 
+**Edit check**:
+Judging one script that a person or an agent wrote against a target inventory, offline, without
+writing code or giving a score
+([ADR 0034](docs/adr/0034-deterministic-code-conversion-writes-patches-only.md)). A name the script
+uses reads `unknown` (the target lacks it), `not_answered` (the inventory cannot tell) or
+`unchecked` (the check could not look it up). A pass never covers the last, and never makes a
+package complete.
+_Avoid_: lint, validation, script score.
+
 **Ribbon diff**:
 The customizer's own ribbon changes for one entity or the application, as a solution
 imports them. Distinct from the compiled ribbon, the effective merge of system and
