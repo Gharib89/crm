@@ -9,6 +9,51 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.137.0 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Compare-behavior compares the options of a fetch it answers
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior judges a filter on a value of the form again
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior keeps fetch options apart from request fields
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior never reads an unjudged request as equal
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior refuses a ledger entry whose package is no text
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior tells refused requests of one line apart
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+- **inventory**: Compare-behavior's table says why a request was not judged
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+### Documentation
+
+- **inventory**: Describe OData comparison and planted faults
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+### Features
+
+- **inventory**: Compare-behavior covers OData edits and planted faults
+  ([#1466](https://github.com/Gharib89/crm/pull/1466),
+  [`0cc513e`](https://github.com/Gharib89/crm/commit/0cc513e9f359b486e8263eb7adcf638798dbb307))
+
+
 ## v1.136.0 (2026-12-24)
 
 ### Bug Fixes
