@@ -931,3 +931,16 @@ def test_a_request_with_null_does_not_vouch_for_a_refused_one_with_an_id(tmp_pat
         edited = text("POST", f'"{API}/accounts"', new, "wrong")
     (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
     assert row["state"] == "not_exercised" and "OData v2 refuses" in row["reason"], row
+
+
+@needs_node
+def test_the_terminal_output_gives_the_reason_a_request_was_not_judged(tmp_path):
+    original = _sent("GET", f"{SVC}/AccountSet?$expand=x")
+    (tmp_path / "a.js").write_text(original, encoding="utf-8")
+    edited = _sent("GET", f"{API}/accounts?$select=name")
+    (tmp_path / "b.js").write_text(edited, encoding="utf-8")
+    args = ["inventory", "compare-behavior", "--original", str(tmp_path / "a.js")]
+    args += ["--edited", str(tmp_path / "b.js"), "--out", str(tmp_path / "out")]
+    res = CliRunner().invoke(cli, [*args, "--target-inventory", _target(tmp_path / "target")])
+    assert "the query option $expand is not one this run reads" in res.stdout, res.output
+    assert "OData read of account" in res.stdout, res.output

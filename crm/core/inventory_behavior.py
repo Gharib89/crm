@@ -143,8 +143,9 @@ class BehaviorReport:
             for f in script["functions"]:
                 notes = [f.get("reason") or f.get("stopped") or ""]
                 if diff := f.get("first_difference"):
-                    sides = (f"{side}: {effect_text(diff[side])}" for side in _SIDES)
-                    differences[f"{name} {f['name']}"] = "; ".join(sides)
+                    sides = [f"{side}: {effect_text(diff[side])}" for side in _SIDES]
+                    parts = [f["reason"], *sides] if f.get("reason") else sides
+                    differences[f"{name} {f['name']}"] = "; ".join(parts)
                     notes = ["see the first difference below"]
                 if stubbed := f.get("stubbed"):
                     notes.append("stubbed: " + ", ".join(stubbed))
