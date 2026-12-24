@@ -226,7 +226,7 @@ def plan_ribbon_actions(
         if a.key in rewritten:
             edits.append(a.edit)
         elif a.key in reasons:
-            unproven.append(Unproven(a.line, reasons[a.key]))
+            unproven.append(Unproven(a.line, reasons[a.key], function=a.key[1], library=a.key[0]))
     return Plan(tuple(edits), tuple(unproven))
 
 

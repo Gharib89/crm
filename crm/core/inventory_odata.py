@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -855,6 +855,8 @@ class _Site:
     reason: str | None = None
     own: bool = True
     """The reason is the site's own, not a refusal shared through a variable."""
+    shared: _Binding | None = None
+    """The variable a refusal that is not the site's own came through."""
     keep: frozenset[int] = frozenset()
     """The reads left unfollowed."""
     cut: int | None = None
@@ -1287,6 +1289,7 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
                     ),
                     False,
                 )
+                x.shared = shared
             elif any(len(wanted[(e.start, e.end)]) > 1 for e in x.edits):
                 x.reason, x.own = "two calls need different rewrites of one shared literal", False
             changed = changed or x.reason is not None
@@ -1300,7 +1303,12 @@ def _plan_odata(root: Node, target: Target | None) -> Plan:
             shared = _shared(x.via, scopes, dict.fromkeys(x.via, mine))
             if shared is not None:
                 reason += f"; `{shared[1]}` is shared, so the calls that read it stay unchanged too"
-        unproven.append(Unproven.at(x.call, reason))
+        site = Unproven.at(x.call, reason)
+        if x.own:
+            site = replace(site, gives=tuple(f"variable {b}" for b in x.via))
+        elif x.shared is not None:
+            site = replace(site, waits=(f"variable {x.shared}",))
+        unproven.append(site)
     seen = {h.id for x in sites for h in x.hits}
     unproven.extend(Unproven.at(s, _unreached(s, scopes)) for s in strings if s.id not in seen)
     done = [x for x in sites if x.reason is None]

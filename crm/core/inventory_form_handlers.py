@@ -37,6 +37,9 @@ class HandlerTag:
     """The platform's own registration (``InternalHandlers``): read, never edited."""
     insert: int
     """Where an added attribute goes: before the tag's closing ``>`` or ``/>``."""
+    event: str = ""
+    """The event's name (``onload``), and the *attribute* it is on for an ``onchange``."""
+    attribute: str | None = None
 
 
 def _attributes(tag: re.Match[bytes]) -> dict[str, str]:
@@ -82,6 +85,7 @@ def map_form_handlers(text: bytes) -> list[HandlerTag] | str:
     if len(tags) != len(found):
         return f"the text shows {len(tags)} <Handler> tags and the XML holds {len(found)}"
     internal: list[bool] = []
+    events: list[tuple[str, str | None]] = []
     for m, element in zip(tags, found, strict=True):
         block = parents.get(element)
         event = parents.get(block) if block is not None else None
@@ -94,8 +98,9 @@ def map_form_handlers(text: bytes) -> list[HandlerTag] | str:
             where = "/".join(f"<{e.tag}>" for e in (event, block) if e is not None)
             return f"{at(m)} sits in {where}, not in the handler blocks of an <event>"
         internal.append(block.tag == "InternalHandlers")
+        events.append((event.get("name") or "", event.get("attribute")))
     out: list[HandlerTag] = []
-    for m, platform in zip(tags, internal, strict=True):
+    for m, platform, (event, attribute) in zip(tags, internal, events, strict=True):
         attrs = _attributes(m)
         flag = None
         for a in _ATTR.finditer(m.group(0)):
@@ -117,6 +122,8 @@ def map_form_handlers(text: bytes) -> list[HandlerTag] | str:
                 flag,
                 platform,
                 end,
+                event,
+                attribute,
             )
         )
     return out
@@ -158,5 +165,5 @@ def plan_form_handlers(
             else:
                 edits.append(Edit(t.insert, t.insert, b' passExecutionContext="true"'))
         elif key in reasons:
-            unproven.append(Unproven(t.line, reasons[key]))
+            unproven.append(Unproven(t.line, reasons[key], function=t.function, library=key[0]))
     return Plan(tuple(edits), tuple(unproven))
