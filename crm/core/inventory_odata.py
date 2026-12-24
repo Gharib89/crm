@@ -67,7 +67,8 @@ _PATH = re.compile(
 _NAMED = re.compile(r"(?i:/XRMServices/2011/OrganizationData\.svc)/(\w+)Set\b")
 _GUID_OPEN = len("(guid'")
 """Length of the ``(guid'`` that opens a by-key segment."""
-_LOOKUPS = frozenset(("lookup", "customer", "owner"))
+LOOKUPS = frozenset(("lookup", "customer", "owner"))
+"""The attribute types whose value is a reference to a record."""
 _VALUES = frozenset(("picklist", "state", "status", "money"))
 """Attribute types a v2 filter reads through ``/Value``."""
 _KEYWORDS = frozenset(
@@ -277,7 +278,7 @@ def _field(entity: TargetEntity, name: str) -> tuple[str, str]:
 
 
 def _v4(logical: str, kind: str) -> str:
-    return f"_{logical}_value" if kind in _LOOKUPS else logical
+    return f"_{logical}_value" if kind in LOOKUPS else logical
 
 
 def _select(value: str, entity: TargetEntity, set_name: str) -> tuple[str, tuple[Used, ...]]:
@@ -309,10 +310,10 @@ def _attribute(path: str, entity: TargetEntity) -> str:
     head, _, tail = path.partition("/")
     logical, kind = _field(entity, head)
     if not tail:
-        if kind in _LOOKUPS:
+        if kind in LOOKUPS:
             raise _No(f"{head} is a lookup: a v2 filter compares {head}/Id")
         return logical
-    if tail == "Id" and kind in _LOOKUPS:
+    if tail == "Id" and kind in LOOKUPS:
         return _v4(logical, kind)
     if tail == "Value" and kind in _VALUES:
         return logical

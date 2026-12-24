@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -47,10 +47,16 @@ def _type(assembly: str, folder: Path):
 class World:
     """An inventory of three assemblies against a repository holding two of their projects.
 
-    *files* adds repository files, or replaces a default project, before the map is made.
+    *files* adds repository files, or replaces a default project, before the map is made. *more*
+    adds inventory records: each is a kind and its fields.
     """
 
-    def __init__(self, root: Path, files: Mapping[str, str | bytes] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        files: Mapping[str, str | bytes] | None = None,
+        more: Sequence[tuple[str, dict]] = (),
+    ) -> None:
         self.inventory = root / "inv"
         self.inventory.mkdir()
         records = [
@@ -59,6 +65,7 @@ class World:
             _assembly("Contoso.Missing", self.inventory, source_type=0, isolation_mode=2),
             _type("Contoso.Plugins", self.inventory),
             _type("Contoso.Client", self.inventory),
+            *(_record(kind, fields, self.inventory) for kind, fields in more),
         ]
         counts: dict[str, int] = {}
         for r in records:

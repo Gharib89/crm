@@ -12,7 +12,6 @@ comparing them needs the generated adapter and the target's names.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shlex
@@ -33,8 +32,10 @@ from crm.core.inventory import (
     InventoryError,
     normalize_text,
     read_inventory,
+    require_made_from,
     require_new_folder,
     require_outside,
+    sha256_hex,
 )
 from crm.core.inventory_applied import ledger_file, read_ledger
 from crm.core.inventory_behavior_harness import HARNESS
@@ -148,10 +149,6 @@ def _read(path: Path) -> bytes:
         raise InventoryError(f"cannot read {path}: {exc.strerror or exc}") from exc
 
 
-def _hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _odata_edit(original: bytes, edited: bytes) -> str | None:
     """Why the pair holds an OData edit, or None.
 
@@ -190,15 +187,8 @@ def read_convert_pairs(inventory: Path, convert_out: Path) -> list[Pair]:
     records = {r.key: r for r in read_inventory(inventory).records if r.kind == "web_resource"}
     ledger_path = convert_out / LEDGER_NAME
     ledger = read_ledger(ledger_path)
-    made_from = ledger.get("inventory")
-    manifest = _hex((inventory / MANIFEST_NAME).read_bytes())
-    if (
-        not isinstance(made_from, dict)
-        or cast(dict[str, Any], made_from).get("manifest_sha256") != manifest
-    ):
-        raise InventoryError(
-            "the convert output was made from another inventory (its manifest_sha256 differs)"
-        )
+    manifest = sha256_hex((inventory / MANIFEST_NAME).read_bytes())
+    require_made_from("convert output", ledger.get("inventory"), manifest, "convert")
     pairs: dict[tuple[str, str], Pair] = {}
     for entry in cast(list[dict[str, Any]], ledger["entries"]):
         if entry.get("kind") != "web_resource" or entry.get("status") != "patched":
@@ -215,12 +205,12 @@ def read_convert_pairs(inventory: Path, convert_out: Path) -> list[Pair]:
             (source, original, "original_sha256"),
             (patched, edited, "patched_sha256"),
         ):
-            if _hex(text) != entry.get(name):
+            if sha256_hex(text) != entry.get(name):
                 raise InventoryError(f"{path} does not match the {name} the ledger records")
         page = record.fields.get("web_resource_type") != SCRIPT
         why = "an HTML page, not a script" if page else _odata_edit(original, edited)
         name = str(record.fields.get("name") or record.key)
-        pairs.setdefault((record.key, _hex(edited)), Pair(name, original, edited, why))
+        pairs.setdefault((record.key, sha256_hex(edited)), Pair(name, original, edited, why))
     return list(pairs.values())
 
 
@@ -269,7 +259,7 @@ def _side(text: bytes) -> dict[str, Any]:
             parts = [n for n in node.named_children if n.type == "variable_declarator"]
         for part in parts:
             lexical += _bound(part.child_by_field_name("name"))
-    return {"sha256": _hex(text), "statements": sorted(starts), "lexical": lexical}
+    return {"sha256": sha256_hex(text), "statements": sorted(starts), "lexical": lexical}
 
 
 def _case(out: Path, n: int, pair: Pair) -> dict[str, Any]:
@@ -284,7 +274,7 @@ def _case(out: Path, n: int, pair: Pair) -> dict[str, Any]:
     case: dict[str, Any] = {"name": pair.name, "not_covered": why}
     for label, text in (("original", pair.original), ("edited", pair.edited)):
         if why is not None:
-            case[label] = {"sha256": _hex(text)}
+            case[label] = {"sha256": sha256_hex(text)}
             continue
         rel = f"scripts/{n:03}/{label}.js"
         (out / rel).parent.mkdir(parents=True, exist_ok=True)

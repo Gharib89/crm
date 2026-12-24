@@ -11,12 +11,15 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from crm.cli import cli
+from crm.core.inventory_convert import ConvertResult, Entry
+from crm.core.inventory_review import ManualReview
 from crm.tests.test_inventory_convert_csproj import World
 from crm.tests.test_inventory_convert_handlers import _event, _handler, _xml
 from crm.tests.test_inventory_convert_odata import _target_records, _write
@@ -400,3 +403,125 @@ def test_the_table_output_lists_the_briefs(org, tmp_path):
     args = _args(org["root"], tmp_path / "b")[1:]
     res = CliRunner().invoke(cli, args)
     assert res.exit_code == 0 and "unblocks" in res.output
+
+
+def test_two_registrations_on_one_line_of_xml_are_two_entries(tmp_path):
+    """One function on two events, with the form XML on one line: nothing but the order differs."""
+    line = FORM.replace("\n", "").replace("onSave", "gone").replace("loadAccounts", "gone")
+    run = _pipeline(tmp_path, ACCOUNT_JS, {}, forms={"Main": line})
+    found = [m for m in _reviews(run) if m.get("function") == "gone"]
+    first, second = found
+    assert first["line"] == second["line"] and first["reason"] == second["reason"]
+    assert second["caused_by"] == first["id"] != second["id"]
+    assert "caused_by" not in first
+
+
+def test_an_entry_that_is_a_cause_in_one_package_counts_as_one():
+    """The form is in two packages, and only one of them holds the entry its own repeats."""
+    root = ManualReview("form.xml", 1, FORM_RULE, "left", shape="shape-000000000000")
+    caused = replace(root, caused_by="mr-0")
+    entries = [
+        Entry(p, "form", "k", FORM_RULE, "handler-context", "manual-review", manual_review=[m])
+        for p, m in (("a", root), ("b", caused))
+    ]
+    counts = {"entries": 1, "causes": 1, "shapes": 1}
+    for order in (entries, entries[::-1]):
+        assert ConvertResult("0", tuple(order)).review_counts() == counts
+
+
+def test_a_site_on_a_minified_line_shows_its_own_statement(tmp_path):
+    js = "".join(
+        f'function {name}(){{var u="{SVC}/{table}Set?$filter="+x;return ask(u)}}'
+        for name, table in (("a", "Account"), ("b", "Lead"))
+    )
+    _pipeline(tmp_path, js, {})
+    found = _briefs(tmp_path, tmp_path / "b")
+    assert "AccountSet" in _site(found, "a", ODATA_RULE)["statement"]
+    assert "LeadSet" in _site(found, "b", ODATA_RULE)["statement"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("shape", "../escaped"), ("shape", 5), ("function", ["x"]), ("library", 5), ("id", 5)],
+)
+def test_a_malformed_ledger_field_is_refused_and_writes_nothing(org, tmp_path, field, value):
+    path = _copy(org, tmp_path)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    (first, *_) = [m for e in ledger["entries"] for m in e["manual_review"]]
+    first[field] = value
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    before = {p.name for p in tmp_path.iterdir()}
+    res = CliRunner().invoke(cli, _args(tmp_path, tmp_path / "b"))
+    assert res.exit_code == 1 and "malformed" in json.loads(res.stdout)["error"]
+    assert {p.name for p in tmp_path.iterdir()} == before
+
+
+def test_a_handler_that_cannot_be_placed_leaves_its_flags_unknown(tmp_path):
+    broken = FORM.replace("<events>", "<!-- <Handler functionName='x' /> --><events>")
+    _pipeline(tmp_path, ACCOUNT_JS, {}, forms={"Main": broken})
+    found = _briefs(tmp_path, tmp_path / "b")
+    site = _site(found, "loadAccounts", ODATA_RULE)
+    (row,) = site["registrations"]
+    assert row["passes_execution_context"] is None and row["enabled"] is None
+    (brief,) = [b for b in found["briefs"] if site in b["sites"]]
+    page = (tmp_path / "b" / f"{brief['id']}.md").read_text(encoding="utf-8")
+    assert "execution context not known" in page and "without the execution context" not in page
+
+
+def test_names_the_target_lacks_are_listed(tmp_path):
+    """``not_answered`` and not ``unknown``: the made-up target does not hold all of `account`."""
+    js = (
+        "function helper() {\n"
+        f'  var u = "{SVC}/AccountSet?$select=Name,new_Gone&$filter=" + x;\n'
+        "}\n"
+        "function plain() {\n"
+        '  Xrm.Page.getAttribute("new_missing").setValue(1);\n'
+        '  Xrm.WebApi.retrieveRecord("account", id, "?$select=name,new_lost");\n'
+        "  setTimeout(function () { Xrm.Page.getAttribute('name'); }, 1);\n"
+        "}\n"
+        "function onLoad() { plain.call(this); }\n"
+    )
+    _pipeline(tmp_path, js, {}, forms={"Main": _xml(_event("onload", _handler("onLoad")))})
+    kinds = ("entity", "attribute", "relationship")
+    _write(tmp_path / "target", "onprem", _target_records(), kinds)
+    found = _briefs(tmp_path, tmp_path / "b", "--target-inventory", str(tmp_path / "target"))
+
+    def states(function: str, rule: str) -> dict:
+        rows = _site(found, function, rule)["target_names"]["names"]
+        return {n["name"]: n["state"] for n in rows}
+
+    assert states("helper", ODATA_RULE) == {
+        "AccountSet": "found", "Name": "found", "new_Gone": "not_answered"
+    }  # fmt: skip
+    assert states("plain", FORM_RULE) == {
+        "account": "found", "name": "found", "new_lost": "not_answered",
+        "new_missing": "not_answered",
+    }  # fmt: skip
+
+
+def test_a_form_site_names_the_script_that_holds_its_function(tmp_path):
+    js = ACCOUNT_JS.replace('loadAccounts("x", 1);', "go();")
+    diff: dict[str | None, str] = {
+        "account": _diff_xml({"cmd.save": _call("onSave", "PrimaryControl")})
+    }
+    _pipeline(tmp_path, js, diff, forms={"Main": FORM})
+    found = _briefs(tmp_path, tmp_path / "b")
+    sites = [s for s in _sites(found) if s["kind"] != "web_resource" and s["range"]]
+    assert sites
+    site = sites[0]
+    (brief,) = [b for b in found["briefs"] if site in b["sites"]]
+    page = (tmp_path / "b" / f"{brief['id']}.md").read_text(encoding="utf-8")
+    assert f"file of the function: `{site['range']['path']}`" in page
+
+
+def test_an_assembly_lists_only_the_steps_that_run_it(tmp_path):
+    """A process that runs both assemblies puts them, and so both their steps, in one package."""
+    types = [f"Contoso.{name}|Contoso.{name}.Create" for name in ("Client", "Plugins")]
+    step = {"primary_entity": "account", "stage": 20, "mode": 0, "message": "Create"}
+    process = {"category": 0, "primary_entity": "account", "name": "Both", "activities": types}
+    steps = [("step", {**step, "plugin_type": t, "name": t}) for t in types]
+    World(tmp_path, more=[*steps, ("process", process)]).run()
+    found = _briefs(tmp_path, tmp_path / "b")
+    (brief,) = [b for b in found["briefs"] if b["component"] == "plugin_assembly:Contoso.Client"]
+    members = {r["member"] for s in brief["sites"] for r in s["requirements"]}
+    assert len(members) == 1 and "Contoso.Client" in members.pop()

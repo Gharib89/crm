@@ -1328,7 +1328,7 @@ def _receiver_unsafe(nodes: list[Node], head: bytes) -> bool:
     return count > 1
 
 
-def call_name(call: Node) -> tuple[bytes, Node] | None:
+def _call_name(call: Node) -> tuple[bytes, Node] | None:
     """The dotted name *call* invokes and the node holding its last part, else None."""
     fn = call.child_by_field_name("function")
     if fn is None or fn.text is None:
@@ -1397,7 +1397,7 @@ def _thread_helpers(
     accounted = {ident.id for defs in table.values() for _, ident in defs}
     calls: dict[bytes, list[tuple[Node, bytes | None, bool]]] = {}
     for n in nodes:
-        named = call_name(n) if n.type == "call_expression" else None
+        named = _call_name(n) if n.type == "call_expression" else None
         if named is not None and named[0] in table:
             owner, nested = named_owner(n, defined)
             calls.setdefault(named[0], []).append((n, owner, nested))

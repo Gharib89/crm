@@ -32,7 +32,6 @@ repository. This module touches no org.
 from __future__ import annotations
 
 import difflib
-import hashlib
 import html
 import json
 import re
@@ -54,8 +53,10 @@ from crm.core.inventory import (
     Record,
     normalize_text,
     read_inventory,
+    require_made_from,
     require_new_folder,
     require_outside,
+    sha256_hex,
     text_form,
 )
 from crm.core.inventory_assess import (
@@ -111,6 +112,7 @@ from crm.core.inventory_odata import (
 from crm.core.inventory_packages import PACKAGE_ID, Edge, reference_edges
 from crm.core.inventory_packages import SCHEMA_VERSION as PACKAGES_VERSION
 from crm.core.inventory_review import (
+    Links,
     ManualReview,
     Tag,
     link_causes,
@@ -298,12 +300,12 @@ class ConvertResult:
 
     def review_counts(self) -> dict[str, int]:
         """The manual-review entries, a site in several work packages counted once; the *causes*,
-        those that repeat no other; and the *shapes* the causes have.
+        those that repeat no other in at least one of them; and the *shapes* the causes have.
         """
-        found = {m.id: m for e in self.entries for m in e.manual_review}
-        causes = [m for m in found.values() if m.caused_by is None]
-        shapes = {m.shape for m in causes if m.shape is not None}
-        return {"entries": len(found), "causes": len(causes), "shapes": len(shapes)}
+        found = [m for e in self.entries for m in e.manual_review]
+        causes = {m.id: m for m in found if m.caused_by is None}
+        shapes = {m.shape for m in causes.values() if m.shape is not None}
+        return {"entries": len({m.id for m in found}), "causes": len(causes), "shapes": len(shapes)}
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -313,10 +315,6 @@ class ConvertResult:
             "entries": len(self.entries),
             "residual_sites": self.residual_by_rule(),
         }
-
-
-def _hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _members(packages_dir: Path, manifest_sha: str) -> dict[str, list[str]]:
@@ -342,15 +340,7 @@ def _members(packages_dir: Path, manifest_sha: str) -> dict[str, list[str]]:
             f"{packages_dir / 'index.json'}: schema_version {index.get('schema_version')!r} is not"
             f" supported; this crm reads packages schema_version {PACKAGES_VERSION}"
         )
-    inventory = index.get("inventory")
-    if (
-        type(inventory) is not dict
-        or cast(dict[str, Any], inventory).get("manifest_sha256") != manifest_sha
-    ):
-        raise InventoryError(
-            "the packages folder was made from another inventory (its manifest_sha256 differs);"
-            " re-run `crm inventory packages` on this one"
-        )
+    require_made_from("packages folder", index.get("inventory"), manifest_sha, "packages")
     packages = index.get("packages")
     if type(packages) is not list:
         raise InventoryError(f"{packages_dir / 'index.json'}: packages is not a list")
@@ -538,7 +528,7 @@ def _read_forms(
         form = _Form(rec.key, path, b"", [], "", ev is not None, named, rec.key in listed)
         try:
             raw = (inventory_dir / path).read_bytes()
-            if _hex(raw) != sha:
+            if sha256_hex(raw) != sha:
                 form.problem = "artifact changed since extraction"
                 form.named += form_handler_names(normalize_text(raw))
             else:
@@ -601,7 +591,7 @@ def _read_ribbons(
         try:
             raw = (inventory_dir / path).read_bytes()
             ribbon.source = normalize_text(raw)
-            if _hex(raw) != sha:
+            if sha256_hex(raw) != sha:
                 ribbon.problem = "artifact changed since extraction"
             else:
                 ribbon.diff = read_ribbon_diff(ribbon.source)
@@ -648,7 +638,7 @@ def _effective_callers(
         except OSError:
             continue
         text = normalize_text(raw)
-        read = ribbon_calls(text) if _hex(raw) == rec.artifacts[0].sha256 else None
+        read = ribbon_calls(text) if sha256_hex(raw) == rec.artifacts[0].sha256 else None
         if read is None:
             for key in ribbon_function_names(text):
                 reasons[key] = (
@@ -973,7 +963,7 @@ def convert(
     require_new_folder(out)
     inv = read_inventory(inventory_dir)
     target: Target | None = read_target(target_inventory) if target_inventory is not None else None
-    manifest_sha = _hex((inventory_dir / MANIFEST_NAME).read_bytes())
+    manifest_sha = sha256_hex((inventory_dir / MANIFEST_NAME).read_bytes())
     findings = read_findings(findings_path)
     if findings.manifest_sha256 != manifest_sha:
         raise InventoryError(
@@ -1190,7 +1180,7 @@ def convert(
         steps: list[tuple[Rule, Plan, str, bool]],
         source: bytes,
         current: bytes,
-        links: Mapping[str, tuple[tuple[Tag, ...], tuple[Tag, ...]]] | None = None,
+        links: Mapping[str, Links] | None = None,
     ) -> None:
         """Record the ledger entries of one component's *steps*.
 
@@ -1209,7 +1199,9 @@ def convert(
             found: list[ManualReview] = []
             if reason:
                 same: Tag = ("whole file", path, reason)
-                gives, waits = (links or {}).get(rule.id, ((), ()))
+                gives, waits = (links or {}).get(rule.id, Links())
+                if rule.transform == ODATA_TRANSFORM:
+                    gives += (("odata", name),)
                 found.append(
                     ManualReview(
                         path,
@@ -1250,7 +1242,10 @@ def convert(
                     )
                 if applied and not reason:
                     entry.status, entry.edits = "patched", len(plan.edits)
-                    entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(current)
+                    entry.original_sha256, entry.patched_sha256 = (
+                        sha256_hex(source),
+                        sha256_hex(current),
+                    )
                     entry.repo_path = matched.get((kind, key))
                     if not files:
                         written = _outputs(
@@ -1365,7 +1360,7 @@ def convert(
         source, problem = b"", ""
         try:
             raw = (inventory_dir / path).read_bytes()
-            if _hex(raw) != sha_of[(kind, key, path)]:
+            if sha256_hex(raw) != sha_of[(kind, key, path)]:
                 problem = "artifact changed since extraction"
             else:
                 source = normalize_text(raw)
@@ -1440,7 +1435,7 @@ def convert(
                             )
             if plan.edits or plan.unproven or reason:
                 steps.append((rule, plan, reason, applied))
-        links: dict[str, tuple[tuple[Tag, ...], tuple[Tag, ...]]] = {}
+        links: dict[str, Links] = {}
         if page and page_rule is not None and ((kind, key, path) in page_targets or staged):
             base = current if before_odata is None else before_odata
             step = (
@@ -1457,9 +1452,9 @@ def convert(
                     unregistered: Tag = ("page adapter", path)
                     own = str(record.fields.get("name", "")).lower() if record else ""
                     loads = () if staged else odata_calls((own, *sorted(loaded_names(base, own))))
-                    links[page_rule.id] = ((unregistered,), loads)
+                    links[page_rule.id] = Links((unregistered,), loads)
                     links |= {
-                        r.id: ((), (unregistered,))
+                        r.id: Links(waits=(unregistered,))
                         for r, _, _, ap in steps
                         if ap and r.transform == ODATA_TRANSFORM
                     }
@@ -1571,9 +1566,9 @@ def convert(
         if steps:
             listed = [t.name.lower() for t in form_library_tags(current) or ()]
             broken: tuple[Tag, ...] = (("refused", form.path),) if form.problem else ()
-            links = {r.id: (broken, ()) for r, *_ in steps}
+            links = {r.id: Links(broken) for r, *_ in steps}
             if adapter_rule is not None:
-                links[adapter_rule.id] = (broken, odata_calls(listed))
+                links[adapter_rule.id] = Links(broken, odata_calls(listed))
             emit("form", form.key, form.path, steps, form.source, current, links)
 
     def ribbon_adapter_step(
@@ -1670,9 +1665,9 @@ def convert(
         if steps:
             called = [a.key[0] for a in ribbon.diff.actions if a.in_command] if ribbon.diff else []
             broken = (("refused", ribbon.path),) if ribbon.problem else ()
-            links = {r.id: (broken, ()) for r, *_ in steps}
+            links = {r.id: Links(broken) for r, *_ in steps}
             if ribbon_adapter_rule is not None:
-                links[ribbon_adapter_rule.id] = (broken, odata_calls(called))
+                links[ribbon_adapter_rule.id] = Links(broken, odata_calls(called))
             emit("ribbon_diff", ribbon.key, ribbon.path, steps, ribbon.source, current, links)
     for rel, text in pending:
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -1686,7 +1681,7 @@ def convert(
         (out / pkg / ADAPTER_NAME).write_text(text, encoding="utf-8", newline="")
         adapters[pkg] = {
             "file": f"{pkg}/{ADAPTER_NAME}",
-            "sha256": _hex(text.encode("utf-8")),
+            "sha256": sha256_hex(text.encode("utf-8")),
             "entity_sets": sorted({u.set_name for u in used}),
         }
         if adapter_resource is not None:
@@ -1710,13 +1705,21 @@ def convert(
 
 
 def _name_causes(entries: list[Entry]) -> None:
-    """Set ``caused_by`` on each manual-review entry that only repeats one of its work package."""
+    """Give each manual-review entry an id of its own, and ``caused_by`` where it only repeats
+    another of its work package. A component's entries come in one order in every package, so its
+    ids agree between them.
+    """
     packages: dict[str, list[tuple[Entry, int]]] = {}
     for entry in entries:
         packages.setdefault(entry.package, []).extend(
             (entry, i) for i in range(len(entry.manual_review))
         )
     for places in packages.values():
+        seen: Counter[str] = Counter()
+        for entry, i in places:
+            found = entry.manual_review[i]
+            entry.manual_review[i] = replace(found, repeat=seen[found.id])
+            seen[found.id] += 1
         causes = link_causes([entry.manual_review[i] for entry, i in places])
         for (entry, i), cause in zip(places, causes, strict=True):
             entry.manual_review[i] = replace(entry.manual_review[i], caused_by=cause)
@@ -1856,7 +1859,7 @@ def _plan_project(
         entry.manual_review = list(review)
         entry.notes = plan.notes
         entry.status, entry.edits = "patched", 1
-        entry.original_sha256, entry.patched_sha256 = _hex(source), _hex(patched)
+        entry.original_sha256, entry.patched_sha256 = sha256_hex(source), sha256_hex(patched)
         entry.repo_path = rel
         entry.files = _write_project(out, entry.package, rel, source, patched, text_form(raw))
 

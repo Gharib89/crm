@@ -13,7 +13,6 @@ the source org's code; they are written only under ``--out``.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Iterable
@@ -31,8 +30,10 @@ from crm.core.inventory import (
     Record,
     normalize_text,
     read_inventory,
+    require_made_from,
     require_new_folder,
     require_outside,
+    sha256_hex,
 )
 from crm.core.inventory_applied import ledger_file, read_ledger
 from crm.core.inventory_assess import read_verified
@@ -40,7 +41,7 @@ from crm.core.inventory_convert import LEDGER_NAME
 from crm.core.inventory_form_handlers import form_handler_names, form_handler_tags
 from crm.core.inventory_html import inline_code
 from crm.core.inventory_names import Names
-from crm.core.inventory_odata import target_of
+from crm.core.inventory_odata import LOOKUPS, target_of
 from crm.core.inventory_packages import PackagesOutput, Requirement, read_packages
 from crm.core.inventory_review import is_statement, shape, statement_at
 from crm.core.inventory_ribbon import read_ribbon_diff, ribbon_function_names
@@ -62,14 +63,13 @@ OLD_LEDGER = (
     " in its component's brief: re-run `crm inventory convert` to group them by shape"
 )
 Row = dict[str, Any]
-_LOOKUPS = frozenset(("lookup", "customer", "owner"))
 _V2_SET = re.compile(r"\b(\w+)Set\b")
 _WORD = re.compile(r"\w+")
+_SELECT = re.compile(r"\$select=([\w,/ ]+)")
+_SHAPE = re.compile(r"shape-[0-9a-f]{12}")
+_OPTIONAL = ("id", "shape", "function", "library", "caused_by", "snippet")
+"""The fields of a ledger entry that are a string or absent."""
 _GLOBALS = ("window", "parent", "top", "self")
-
-
-def _hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _utf8(data: bytes | None) -> str:
@@ -135,14 +135,27 @@ class _Code:
             named = named.parent
         return named or function_around(at)
 
-    def statement(self, line: int, key: str | None) -> Node | None:
-        """The statement on *line* whose shape is *key*, else the innermost one there."""
+    def statement(
+        self, line: int, key: str | None, name: str | None, snippet: str | None
+    ) -> Node | None:
+        """The statement on *line* whose shape is *key*, else the innermost one there. Of several,
+        as on a minified line, the one in the function *name* that reads as *snippet* does.
+        """
         inner = statement_at(self.root, line)
-        if key is None or (inner is not None and shape(inner) == key):
+        if key is None:
             return inner
+        homes = [self.whole(f) for f in self.functions.get(name or "", ())]
+        start = snippet.removesuffix("...") if snippet else ""
+
+        def rank(n: Node) -> tuple[bool, bool, int]:
+            home = any(h.start_byte <= n.start_byte and n.end_byte <= h.end_byte for h in homes)
+            if name is None:
+                home = self.owner(n) is None
+            return not home, not self.source(n).startswith(start), n.end_byte - n.start_byte
+
         around = [n for n in self.nodes if n.start_point.row < line <= n.end_point.row + 1]
         same = [n for n in around if is_statement(n) and shape(n) == key]
-        return min(same, key=lambda n: n.end_byte - n.start_byte, default=inner)
+        return min(same, key=rank, default=inner)
 
     def describe(self, fn: Node, name: str | None) -> Row:
         single = fn.child_by_field_name("parameter")
@@ -218,14 +231,16 @@ class _TargetNames:
         self.names = Names(inv, target)
 
     def read(self, node: Node | None, tables: list[str]) -> Row:
-        """The target's tables and columns that *node* spells out. *tables* are those of the forms
-        that register its function.
+        """The tables and columns that *node* spells out: those the target has, and those it lacks
+        that a ``<Table>Set``, a ``$select`` or a ``getAttribute`` names. *tables* are those of the
+        forms that register its function or, with none, its library.
         """
         if node is None:
             return {"status": "not_run", "reason": "the entry has no function", "names": []}
         texts, members, fields = _words(node)
         rows: dict[tuple[str, str, str], Row] = {}
         v2: list[str] = []
+        plain: list[str] = []
         for text in texts:
             for m in _V2_SET.finditer(text):
                 logical = m[1].lower()
@@ -239,12 +254,22 @@ class _TargetNames:
                     rows["table", logical, m[0]] = self._table(m[0], logical)
             if text in self.entities:
                 rows["table", text, text] = self._table(text, text)
-        words = {w for text in texts for w in _WORD.findall(text)} | members
-        for table in v2:
+                plain.append(text)
+        words = {w for text in texts for w in _WORD.findall(text)}
+        spelled_out = list(dict.fromkeys((*v2, *plain)))
+        for table in spelled_out:
             entity = self.entities[table]
+            read = words | members if table in v2 else words
             for logical in entity.attributes:
-                for spelled in {logical, entity.schema_names.get(logical, logical)} & words:
+                for spelled in {logical, entity.schema_names.get(logical, logical)} & read:
                     rows["column", table, spelled] = self._column(spelled, table, logical)
+        absent = any(kind == "table" and not table for kind, table, _ in rows)
+        if len(spelled_out) == 1 and not absent:
+            (table,) = spelled_out
+            selected = {w for t in texts for m in _SELECT.finditer(t) for w in m[1].split(",")}
+            for name in {w.split("/")[0].strip() for w in selected} - {""}:
+                if ("column", table, name) not in rows:
+                    rows["column", table, name] = self._column(name, table, name.lower())
         known = [t for t in dict.fromkeys(tables) if t in self.entities]
         for name in sorted(fields):
             holders = [t for t in known if name in self.entities[t].attributes]
@@ -258,7 +283,7 @@ class _TargetNames:
 
     def _column(self, name: str, table: str, logical: str) -> Row:
         entity = self.entities[table]
-        lookup = entity.attributes.get(logical) in _LOOKUPS
+        lookup = entity.attributes.get(logical) in LOOKUPS
         served = f"_{logical}_value" if lookup else logical
         answer = self.names.column(table, served)
         row: Row = {"name": name, "kind": "column", "state": answer.state, "table": table}
@@ -346,15 +371,15 @@ class _Context:
                 data = ledger_file(self.ledger_path, rel).read_bytes()
             except OSError as exc:
                 raise InventoryError(f"cannot read the patched file {rel}: {exc}") from exc
-            if _hex(data) != patch.get("patched_sha256"):
+            if sha256_hex(data) != patch.get("patched_sha256"):
                 raise InventoryError(
                     f"{rel} does not match the patched_sha256 the ledger records: re-run"
                     " `crm inventory convert` into a new folder"
                 )
-            found = _File({"in": "convert", "path": rel, "sha256": _hex(data), **repo}, data)
+            found = _File({"in": "convert", "path": rel, "sha256": sha256_hex(data), **repo}, data)
         elif record is not None and record.artifacts and record.artifacts[0].path == path:
             data = self._extracted(record)
-            sha = _hex(data) if data is not None else None
+            sha = sha256_hex(data) if data is not None else None
             found = _File({"in": "inventory", "path": path, "sha256": sha, **repo}, data)
         else:
             found = _File({"in": "repository", "path": path, "sha256": None}, None)
@@ -377,8 +402,9 @@ class _Context:
         }
         tags = form_handler_tags(text)
         if tags is None:
+            unread = {"enabled": None, "passes_execution_context": None, "line": None}
             for key in form_handler_names(text):
-                self._registered.setdefault(key, []).append({**base, "line": None})
+                self._registered.setdefault(key, []).append({**base, **unread})
             return
         for t in tags:
             row = {
@@ -434,6 +460,13 @@ class _Context:
                     rows += self._ribbon(record).get(key, ())
         return rows
 
+    def forms(self, library: str) -> list[Row]:
+        """The form events that call any function of *library*."""
+        rows = [
+            r for (name, _), found in self._registered.items() if name == library for r in found
+        ]
+        return [r for r in rows if r["kind"] == "form"]
+
     def callers(self, library: str, function: str) -> list[Row]:
         """Each use of *function* in the inventory's scripts and pages. A script that defines a
         function of that name itself calls its own.
@@ -484,12 +517,20 @@ class _Context:
             found = self.packages.requirements.get(package, ())
             own = [r for r in found if r.member == f"{kind}:{key}"]
             if kind in ("plugin_assembly", "project"):
-                own = [r for r in found if r.kind == "plugin_step"]
+                own = [r for r in found if r.kind == "plugin_step" and self._runs(r, kind, key)]
             exact = [r for r in found if self._names_function(r, library, function)]
             loads = [r for r in found if library and library in _web_resources(r)]
             for r in own or exact or loads:
                 out.append({"package": package, **r.to_dict()})
         return out
+
+    def _runs(self, r: Requirement, kind: str, key: str) -> bool:
+        """Whether the step of *r* runs the assembly *key*. A library project's step is not known,
+        so each of its package counts.
+        """
+        step = self.records.get(("step", r.member.split(":", 1)[1]))
+        plugin = self.records.get(("plugin_type", step.fields["plugin_type"])) if step else None
+        return kind == "project" or plugin is None or plugin.fields["assembly"] == key
 
     def _names_function(self, r: Requirement, library: str, function: str | None) -> bool:
         if function is None or library not in _web_resources(r):
@@ -548,9 +589,9 @@ class _Review:
     def group(self) -> tuple[str, str | None]:
         """The brief it belongs to and that brief's shape."""
         found = self.data.get("shape")
-        if isinstance(found, str) and self.data.get("line") is not None:
+        if found is not None and self.data.get("line") is not None:
             return found, found
-        return f"component-{_hex(f'{self.kind}:{self.key}'.encode())[:12]}", None
+        return f"component-{sha256_hex(f'{self.kind}:{self.key}'.encode())[:12]}", None
 
 
 def _reviews(path: Path, entries: list[Row]) -> tuple[list[_Review], bool]:
@@ -570,12 +611,17 @@ def _reviews(path: Path, entries: list[Row]) -> tuple[list[_Review], bool]:
                 line is None or type(line) is int
             ):
                 raise InventoryError(f"{path}: malformed manual-review entry of {e['key']!r}")
-            rid: object = data.get("id")
-            if not isinstance(rid, str):
+            if any(not isinstance(data.get(k), str | None) for k in _OPTIONAL) or (
+                data.get("shape") is not None and not _SHAPE.fullmatch(data["shape"])
+            ):
+                raise InventoryError(f"{path}: malformed manual-review entry of {e['key']!r}")
+            rid = data.get("id")
+            if rid is None:
                 old = True
-                rid = f"mr-{_hex(repr((e['kind'], e['key'], e.get('rule'), i)).encode())[:12]}"
-            cause: object = data.get("caused_by")
-            cause = cause if isinstance(cause, str) else None
+                rid = (
+                    f"mr-{sha256_hex(repr((e['kind'], e['key'], e.get('rule'), i)).encode())[:12]}"
+                )
+            cause = data.get("caused_by")
             seen = found.get(rid)
             packages = (*(seen.packages if seen else ()), e["package"])
             if seen is not None and seen.caused_by is None:
@@ -626,7 +672,7 @@ class _Builder:
     def _library(self, r: _Review) -> str:
         """The lowercase name of the web resource whose function the entry is about, or ""."""
         library = r.data.get("library")
-        if isinstance(library, str):
+        if library is not None:
             return library
         return self._own(r).lower() if r.kind == "web_resource" else ""
 
@@ -638,7 +684,10 @@ class _Builder:
         if script is None or (line is None and name is None):
             return _Place(name)
         code = script.code
-        statement = code.statement(line, r.data.get("shape")) if line is not None else None
+        statement = None
+        if line is not None:
+            keys = ("shape", "function", "snippet")
+            statement = code.statement(line, *(r.data.get(k) for k in keys))
         fn = code.function(name, line, statement)
         node = fn if fn is not None else statement
         if node is None:
@@ -666,7 +715,8 @@ class _Builder:
         at, library = self._place(r), self._library(r)
         name = at.name
         registered = self.ctx.registrations(library, name) if name else []
-        tables = [str(x["entity"]) for x in registered if x["kind"] == "form"]
+        forms = [x for x in registered if x["kind"] == "form"] or self.ctx.forms(library)
+        tables = [str(x["entity"]) for x in forms]
         return {
             **self._head(r),
             "edit_file": self.ctx.file(r.kind, r.key, r.data["file"]).location,
@@ -805,22 +855,12 @@ def build_briefs(
             require_outside(out, source)
     require_new_folder(out)
     inv = read_inventory(inventory)
-    manifest = _hex((inventory / MANIFEST_NAME).read_bytes())
+    manifest = sha256_hex((inventory / MANIFEST_NAME).read_bytes())
     ledger_path = convert_out / LEDGER_NAME
     ledger = read_ledger(ledger_path)
     packages = read_packages(packages_dir)
-    for what, made_from, verb in (
-        ("convert output", ledger.get("inventory"), "convert"),
-        ("packages folder", packages.index.get("inventory"), "packages"),
-    ):
-        if (
-            cast(Row, made_from if isinstance(made_from, dict) else {}).get("manifest_sha256")
-            != manifest
-        ):
-            raise InventoryError(
-                f"the {what} was made from another inventory (its manifest_sha256 differs);"
-                f" re-run `crm inventory {verb}` on this one"
-            )
+    require_made_from("convert output", ledger.get("inventory"), manifest, "convert")
+    require_made_from("packages folder", packages.index.get("inventory"), manifest, "packages")
     entries = cast(list[Row], ledger["entries"])
     reviews, old = _reviews(ledger_path, entries)
     target = read_inventory(target_inventory) if target_inventory is not None else None
@@ -830,7 +870,7 @@ def build_briefs(
     index: Row = {
         "schema_version": SCHEMA_VERSION,
         "inventory": {"manifest_sha256": manifest},
-        "ledger_sha256": _hex(ledger_path.read_bytes()),
+        "ledger_sha256": sha256_hex(ledger_path.read_bytes()),
         "packages_sha256": packages.sha256,
         "note": NOTE,
         "narrowed_to": {"shape": wanted_shape, "rule": wanted_rule},
@@ -873,8 +913,12 @@ def _registration_line(r: Row) -> str:
     where = f"line {r['line']}" if r["line"] is not None else "line not known"
     if r["kind"] == "form":
         event = " ".join(filter(None, (r.get("event"), r.get("attribute"))))
-        passes = "" if r.get("passes_execution_context") else ", without the execution context"
-        off = "" if r.get("enabled", True) else ", disabled"
+        passes = {
+            True: "",
+            False: ", without the execution context",
+            None: ", execution context not known",
+        }[r["passes_execution_context"]]
+        off = ", disabled" if r["enabled"] is False else ""
         extra = f", parameters `{r['parameters']}`" if r.get("parameters") else ""
         return (
             f"form {r['entity']} / {r['form']}: {event or 'event not known'}"
@@ -882,7 +926,8 @@ def _registration_line(r: Row) -> str:
         )
     entity = r["entity"] or "the application"
     if "rule" in r:
-        return f"ribbon of {entity}: rule {r['rule']} of {', '.join(r['commands'])} ({where})"
+        used = ", ".join(r["commands"]) or "no command in this diff"
+        return f"ribbon of {entity}: rule {r['rule'] or 'with no id'} of {used} ({where})"
     extra = f", parameters {', '.join(r['parameters'])}" if r.get("parameters") else ""
     return f"ribbon of {entity}: command {r.get('command') or 'not known'}{extra} ({where})"
 
@@ -902,7 +947,7 @@ def _bullets(title: str, rows: Iterable[str], none: str = "none found") -> list[
 
 
 def render_markdown(brief: Row) -> str:
-    """One brief as a page to read: the same facts as its JSON."""
+    """One brief as a shorter page to read; its JSON has every field."""
     out = [f"# Review brief: {brief['shape'] or brief['component']}", ""]
     out += [
         f"{brief['unblocks']} entries: {len(brief['sites'])} to decide, the others only"
@@ -931,7 +976,10 @@ def render_markdown(brief: Row) -> str:
         if s.get("replacement"):
             out += [f"- replacement: {s['replacement']}"]
         edit = s["edit_file"]
-        out += [f"- file to edit: `{edit['path']}` ({edit['in']})", ""]
+        out += [f"- file of the entry: `{edit['path']}` ({edit['in']})"]
+        if s["range"] and s["range"]["path"] != edit["path"]:
+            out += [f"- file of the function: `{s['range']['path']}` ({s['range']['in']})"]
+        out += [""]
         if fn := s["function"]:
             key = (str(s["range"]["path"]), fn["start_line"])
             lines = f"lines {fn['start_line']} to {fn['end_line']}"

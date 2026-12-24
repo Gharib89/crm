@@ -11,13 +11,21 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
 Tag = tuple[str, ...]
 """What one entry reports and another may wait on, such as a function that was not rewritten."""
+
+
+class Links(NamedTuple):
+    """What an entry *gives* another to wait on, and what it *waits* on itself."""
+
+    gives: tuple[Tag, ...] = ()
+    waits: tuple[Tag, ...] = ()
+
 
 SNIPPET_MAX = 240
 """The most characters of a manual-review entry's ``snippet``, its closing ``...`` included."""
@@ -32,6 +40,9 @@ class ManualReview:
     the statement's *shape*, the named *function* the site is in or registers, the *library* web
     resource (lowercase) that function lives in when it is not the entry's own file, and
     *caused_by*, the id of the entry this one only repeats.
+
+    *repeat* tells apart the entries of one component that agree on everything their id reads,
+    such as two registrations of one function on one line of XML.
 
     *gives* and *waits* are not written: they are what `link_causes` finds *caused_by* from.
     """
@@ -48,13 +59,14 @@ class ManualReview:
     library: str | None = None
     column: int | None = None
     caused_by: str | None = None
+    repeat: int = 0
     gives: tuple[Tag, ...] = field(default=(), compare=False)
     waits: tuple[Tag, ...] = field(default=(), compare=False)
 
     @property
     def id(self) -> str:
         """The same in every work package that holds the component. *file* names the component."""
-        parts = (self.file, self.rule, self.line, self.column, self.reason)
+        parts = (self.file, self.rule, self.line, self.column, self.reason, self.repeat)
         return f"mr-{_hash(repr(parts))}"
 
     def to_dict(self) -> dict[str, Any]:
