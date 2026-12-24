@@ -50,7 +50,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="crm",
-    version="1.137.0",
+    version="1.137.1",
     description=(
         "Stateful CLI harness for Microsoft Dynamics 365 Customer Engagement — on-prem "
         "v9.x (NTLM) or Dataverse online (OAuth), over the Web API"

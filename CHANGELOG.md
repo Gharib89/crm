@@ -9,6 +9,39 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.137.1 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Bound an unbalanced value's reference to the bracket's line
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: End a webresourceName value at the quote that closes an attribute
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: Graph sees a page opened through webresourceName
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: Keep an unbalanced webresourceName value dynamic
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: Read a webresourceName that ends at a page's script or attribute
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: Read the webresourceName shapes the self-review found
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+- **inventory**: See a page opened through navigateTo webresourceName
+  ([#1468](https://github.com/Gharib89/crm/pull/1468),
+  [`6fc44e8`](https://github.com/Gharib89/crm/commit/6fc44e8a757cd330885e7d54cb665be7509d81ff))
+
+
 ## v1.137.0 (2026-12-24)
 
 ### Bug Fixes
