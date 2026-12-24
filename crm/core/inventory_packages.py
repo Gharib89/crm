@@ -93,7 +93,7 @@ The object may be built away from the call, so the name is read wherever it is g
 _JS_TOKEN = re.compile(
     r"""(?P<quoted>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)"""
     r"|(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))"
-    r"|(?P<open>[(\[{])|(?P<close>[)\]}])|(?P<end>[,;])|(?P<newline>\n)|."
+    r"|(?P<open>[(\[{])|(?P<close>[)\]}])|(?P<end>[,;]|</script)|(?P<newline>\n)|."
 )
 _CONTINUES = re.compile(r"(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*+(?!\+\+|--|//|/\*)[-+*/%?:&|.=<>]")
 """Text that carries the expression on the line above it further."""
@@ -695,7 +695,11 @@ def _form(refs: _Refs, source: str, record: Record, texts: list[tuple[str, str]]
 
 
 def _value(text: str, start: int) -> str:
-    """The JavaScript expression that starts at *start*, without its comments."""
+    """The JavaScript expression that starts at *start*, without its comments.
+
+    A page holds script too: ``</script``, or a quote right after a whole literal (the one
+    that closes an event attribute), ends the expression.
+    """
     parts: list[str] = []
     depth = 0
     for match in _JS_TOKEN.finditer(text, start):
@@ -710,6 +714,8 @@ def _value(text: str, start: int) -> str:
                 break
             depth -= 1
         elif not depth and kind == "end":
+            break
+        elif not depth and kind == "quoted" and _LITERAL.fullmatch("".join(parts).strip()):
             break
         elif not depth and kind == "newline":
             so_far = "".join(parts).rstrip()

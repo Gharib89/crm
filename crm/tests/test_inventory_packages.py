@@ -1348,6 +1348,9 @@ def _script_edges(tmp_path: Path, script: str) -> set[Edge]:
         f'p.webresourceName = "{_PAGE}";\nnavigateTo(p);',
         f'p.webresourceName = "{_PAGE}"\nnavigateTo(p)',
         f'p["webresourceName"] = "{_PAGE}";',
+        f'<script>p.webresourceName = "{_PAGE}"</script>',
+        f'<script>\np.webresourceName = "{_PAGE}"\n</script>',
+        f"<a onclick=\"p.webresourceName = '{_PAGE}'\">open</a>",
     ],
 )
 def test_a_literal_webresource_name_opens_the_page(tmp_path, script):
