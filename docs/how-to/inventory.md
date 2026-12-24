@@ -665,7 +665,8 @@ The graph's edges come from:
 
 - **The inventory**: platform dependencies; form libraries, event handlers and Url
   controls (read from each form's XML); ribbon, ribbon diff and sitemap `$webresource:`
-  references and URLs; a web resource's `src`, `href`, `openWebResource` and `/WebResources/`
+  references and URLs; a web resource's `src`, `href`, `openWebResource`, `webresourceName`
+  (a `navigateTo` page input: an object property or a member assignment) and `/WebResources/`
   strings; a step to its plug-in type and assembly, an image to its step; a process
   to its activities.
 - **The source map**: a component to its files and C# projects, and a plug-in
@@ -678,7 +679,7 @@ web resource), in `unattached_unknowns` (an `out_of_scope` one in `unattached_ou
 
 | Reason | Meaning |
 |---|---|
-| `dynamic` | the name is built at run time (`openWebResource(name)`, a `$webresource:` concatenation, a `{` placeholder in a URL) |
+| `dynamic` | the name is built at run time (`openWebResource(name)`, `webresourceName: name`, a `$webresource:` concatenation, a `{` placeholder in a URL) |
 | `isv_page` | an `/ISV/` page: a custom ASP.NET page outside the inventory |
 | `external_url` | a URL on a host other than the inventory's org |
 | `unresolved_url` | a URL on the org's host, or a relative ribbon or sitemap URL, that names no web resource or ISV page (a custom page beside the CRM server, say); a URL under a folder the server ships (`/_root/`, `/tools/`, `/main.aspx` and the like, after an on-prem `/<org>` prefix) is skipped |
@@ -1528,7 +1529,7 @@ In a script a qualified call is rewritten wherever the script loads. In a page f
   opener of it, because Microsoft documents `parent.Xrm` as working only in a form container. A
   page a dashboard, the site map, a ribbon or another web resource opens keeps a manual-review entry
   that names the opener, and one no form holds keeps an entry that says so. The graph does not see a
-  page opened through `navigateTo` or by a name built at run time, or one opened from a component a
+  page opened by a name built at run time, or one opened from a component a
   narrowed extract left out (a default one leaves out managed components; `--include-system` keeps
   them), so check for those before you apply the patch. No page's
   qualified calls are rewritten while the evidence is incomplete, and the entry's reason names what

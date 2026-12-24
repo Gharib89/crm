@@ -16,7 +16,13 @@ from click.testing import CliRunner
 from crm.cli import cli
 from crm.core import inventory as inv
 from crm.core.inventory_assess import assess, dump_findings, read_findings
-from crm.core.inventory_packages import build_packages, read_packages, write_packages
+from crm.core.inventory_packages import (
+    Edge,
+    build_packages,
+    read_packages,
+    reference_edges,
+    write_packages,
+)
 from crm.core.inventory_source_map import (
     dump_source_map,
     map_source,
@@ -1310,3 +1316,110 @@ def test_convert_writes_no_ledger_entry_for_a_process_only_package(tmp_path):
     entries = json.loads((dest / "ledger.json").read_text(encoding="utf-8"))["entries"]
     keys = {inv.component_key("process", f) for f in ISOLATED.values()}
     assert not [e for e in entries if e["kind"] == "process" and e["key"] in keys]
+
+
+_PAGE = "new_/html/panel.html"
+_OPENED = Edge("web_resource:new_/nav.js", f"web_resource:{_PAGE}", "open_web_resource")
+
+
+def _navigation_inventory(tmp_path: Path, script: str) -> Path:
+    folder = tmp_path / "inv"
+    return _write(
+        folder,
+        [
+            _web_resource("new_/nav.js", script, folder),
+            _web_resource(_PAGE, "<html></html>\n", folder, "htm"),
+        ],
+    )
+
+
+def _script_edges(tmp_path: Path, script: str) -> set[Edge]:
+    folder = _navigation_inventory(tmp_path, script)
+    return reference_edges(inv.read_inventory(folder), folder)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        f'Xrm.Navigation.navigateTo({{pageType: "webresource", webresourceName: "{_PAGE}"}});',
+        f'navigateTo({{"pageType": "webresource", "webresourceName": "{_PAGE}"}});',
+        f"var p = {{\n  webresourceName:\n    '{_PAGE.upper()}' // the panel\n}};\nnavigateTo(p);",
+        f"var p = {{webresourceName: '{_PAGE}' /* the panel */, data: id}};",
+        f'p.webresourceName = "{_PAGE}";\nnavigateTo(p);',
+        f'p.webresourceName = "{_PAGE}"\nnavigateTo(p)',
+        f'p["webresourceName"] = "{_PAGE}";',
+        f'<script>p.webresourceName = "{_PAGE}"</script>',
+        f'<script>\np.webresourceName = "{_PAGE}"\n</script>',
+        f"<a onclick=\"p.webresourceName = '{_PAGE}'\">open</a>",
+        f'navigateTo({{a: 1,\n  // which page?\n  webresourceName: "{_PAGE}"}});',
+        f'<SCRIPT>p.webresourceName = "{_PAGE}"</SCRIPT>',
+        f'<script>p.webresourceName = "{_PAGE}" // done </script>\n<p></p>',
+        f'p.webresourceName = "{_PAGE}"\n++i;',
+        f'p.webresourceName ??= "{_PAGE}";',
+        f'p.webresourceName ||= "{_PAGE}";',
+    ],
+)
+def test_a_literal_webresource_name_opens_the_page(tmp_path, script):
+    assert _script_edges(tmp_path, script) == {_OPENED}
+
+
+@pytest.mark.parametrize(
+    ("script", "expression"),
+    [
+        ("navigateTo({webresourceName: name});", "name"),
+        ('navigateTo({webresourceName: "new_/html/" + n, data: d});', '"new_/html/" + n'),
+        ('p.webresourceName = "new_/html/"\n  + n;', '"new_/html/"\n  + n'),
+        (f'navigateTo({{webresourceName: a ? "{_PAGE}" : b}});', f'a ? "{_PAGE}" : b'),
+        ("p.webresourceName = pick(a, b);", "pick(a, b)"),
+        ('<a onclick="p.webresourceName = name">open</a>', "name"),
+        ('<a onclick="p.webresourceName = pick(a)">open</a>', "pick(a)"),
+        ("<a onclick=\"p.webresourceName = 'new_/' + n\">open</a>", "'new_/' + n"),
+        ('p.webresourceName = typeof "x";', 'typeof "x"'),
+        ('p.webresourceName = "new_/html/" +\n  n;', '"new_/html/" +\n  n'),
+        (f'p.webresourceName = "{_PAGE}"\n// suffix\n+ n;', f'"{_PAGE}"\n \n+ n'),
+        ("p.webresourceName = pick(a;\nrun();\n", "pick(a;"),
+        ('p.webresourceName = "x" + s.replace(/`/g, "");\nrun();\n', '"x" + s.replace(/`/g, "");'),
+        (
+            f'p.webresourceName = "{_PAGE}"\n+ s.replace(/\'/g, "");\r\nrun();\n',
+            f'"{_PAGE}"\n+ s.replace(/\'/g, "");',
+        ),
+        ("p.webresourceName = `new_/html/${n}`;", "`new_/html/${n}`"),
+    ],
+)
+def test_a_built_webresource_name_is_a_dynamic_unknown(tmp_path, script, expression):
+    assert _script_edges(tmp_path, script) == {
+        Edge("web_resource:new_/nav.js", None, "unknown", "dynamic", expression)
+    }
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        f'if (p.webresourceName === "{_PAGE}") {{}}',
+        f'if (p.webresourceName == "{_PAGE}") {{}}',
+        f'if (p["webresourceName"] !== "{_PAGE}") {{}}',
+        "var x = ok ? webresourceName : fallback;",
+        "var x = ok ? p.webresourceName : fallback;",
+        f'var x = p.webresourceName ? p.webresourceName : "{_PAGE}";',
+    ],
+)
+def test_reading_a_webresource_name_opens_nothing(tmp_path, script):
+    assert _script_edges(tmp_path, script) == set()
+
+
+def test_a_missing_webresource_name_is_the_open_web_resource_unknown(tmp_path):
+    name = "new_/gone.html"
+    navigated = _script_edges(tmp_path / "a", f'navigateTo({{webresourceName: "{name}"}});')
+    opened = _script_edges(tmp_path / "b", f'Xrm.Navigation.openWebResource("{name}");')
+    assert navigated == opened
+    assert {(e.reason, e.reference) for e in navigated} == {("not_in_inventory", name)}
+
+
+def test_a_navigated_page_joins_the_package_of_its_caller(tmp_path):
+    script = f'navigateTo({{pageType: "webresource", webresourceName: "{_PAGE}"}});'
+    folder = _navigation_inventory(tmp_path, script)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "nav.js").write_bytes(script.encode("utf-8"))
+    (package,) = build_packages(folder, map_source(folder, repo)).packages
+    assert package.members == (f"web_resource:{_PAGE}", "web_resource:new_/nav.js")
