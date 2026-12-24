@@ -618,7 +618,8 @@ def test_legacy_code_dropped_from_markup_is_not_run(judge):
     button = '<button onclick="Xrm.Page.ui.close();">x</button>'
     original = f"{head}{ORIGINAL}</script></head><body>\n{button}\n</body></html>\n"
     edited = original.replace(button, "<button>x</button>")
-    site = _made_site(original, button, "x", button) | {"function": None}
+    site = _made_site(original, button, "x", button)
+    site["function"] = None
     site["range"]["web_resource_type"] = 1
     found = _checks(judge.run(original, edited, [site], "--no-run"))["no_dropped_code"]
     assert found["status"] == "not_run" and "line 10" in found["reasons"][0]
