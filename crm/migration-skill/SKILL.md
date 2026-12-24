@@ -136,7 +136,7 @@ is missing stays open.
    patch, compare its behavior with the original, apply it, then
    `crm inventory check-applied`. Done when the user has accepted each
    `different` function the comparison found, each site of a review
-   brief passed `check-edit` or is with a person, `check-applied`
+   brief passed `check-edit`, is with a person or is a recorded unknown, `check-applied`
    exits 0 with `checked` above 0 (or, with no application repository, you
    recorded that nothing was proven, per `reference/remediation.md`) and
    the repository's own builds and checks pass on the patched tree.

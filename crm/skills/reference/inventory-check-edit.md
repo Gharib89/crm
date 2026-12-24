@@ -27,7 +27,7 @@ the file its `in` names, the edited one or the original. These checks need more 
   to the user as its own task: correcting it here fails `in_range`.
 - `no_dropped_code`: put the working replacement in, and delete legacy code you left in a comment. Where
   the statement has no use and deleting it is the whole fix, no edit passes this check: hand the site to
-  the user with that reason.
+  the user with that reason. Keep one call per removed call: calls joined in a loop fail it.
 - `same_behavior`: fix the code until the function reads the same. Where the difference is right, the
   user decides, through `intended_change` in the brief (`reference/inventory-briefs.md`).
 

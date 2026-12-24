@@ -1838,7 +1838,7 @@ gets a state.
 | `functions` | one row per function: `name`, `state`, `effects`, `first_difference` or `reason`, and `stopped` and `stubbed` when they apply |
 | `only_in_edited` | functions the original does not have, so there is nothing to compare |
 | `share_run` | the share of each version's statements that ran, 0 to 1 |
-| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file, which holds the recorded effects and, under `unreached`, the offset of each statement that never ran |
+| `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file, which holds the recorded effects and, under `unreached`, the ranges of each version that never ran, as UTF-16 offsets |
 
 `--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
 script, `behavior.json` and one file per script under `evidence/`. A
@@ -1923,6 +1923,9 @@ What to expect of the fixed rules:
 - `no_dropped_code` counts the statements a rule matches, and the calls that replace them. It fails a
   deletion that is the whole fix, which a person accepts. It does not judge whether the new code does the same
   work: `same_behavior` does, for the inputs it tries.
+- `same_behavior` compares addresses as text. A `getServerUrl()` address made relative reads `different`,
+  since on-premises the server address holds the organization's name: use `getClientUrl()`, or declare the
+  change.
 
 Exit **0** when no check fails, `not_run` ones included (each warns on stderr); **1** when one fails or
 an input cannot be read, a brief or an original that do not belong together included; **2** for a

@@ -867,16 +867,26 @@ async function compare(original, edited, keys, known) {
   return { row, runs, names, stubs, added: added.filter((n) => !names.some((m) => same(m, n))) };
 }
 
-/* The statements that never ran, by their start; null without coverage. */
-function unreached(statements, coverage) {
+/* The ranges of the script that never ran, as start and end offsets; null without coverage. */
+function unreached(coverage) {
   if (!coverage) return null;
   const ranges = coverage.functions.flatMap((f) => f.ranges).sort((a, b) => (a.endOffset - a.startOffset) - (b.endOffset - b.startOffset));
-  return statements.filter((at) => { const r = ranges.find((x) => x.startOffset <= at && at < x.endOffset); return !r || !r.count; });
+  const edges = [...new Set(ranges.flatMap((r) => [r.startOffset, r.endOffset]))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const r = ranges.find((x) => x.startOffset <= edges[i] && edges[i] < x.endOffset);
+    if (r && r.count) continue;
+    const last = out[out.length - 1];
+    if (last && last[1] === edges[i]) last[1] = edges[i + 1];
+    else out.push([edges[i], edges[i + 1]]);
+  }
+  return out;
 }
 
 function share(statements, missed) {
   if (!statements.length || !missed) return null;
-  return Math.round(((statements.length - missed.length) / statements.length) * 1000) / 1000;
+  const ran = statements.filter((at) => !missed.some(([low, high]) => low <= at && at < high));
+  return Math.round((ran.length / statements.length) * 1000) / 1000;
 }
 
 async function one(item) {
@@ -899,8 +909,8 @@ async function one(item) {
   const rows = [load].filter((r) => r.row.reason !== "no effect recorded");
   for (const keys of load.names) rows.push(await compare(original, edited, keys, load.stubs));
   const taken = post("Profiler.takePreciseCoverage").result;
-  const missed = (side, item) => unreached(item.statements, taken.find((s) => s.url === side.file));
-  const never = { original: missed(original, item.original), edited: missed(edited, item.edited) };
+  const missed = (side) => unreached(taken.find((s) => s.url === side.file));
+  const never = { original: missed(original), edited: missed(edited) };
   return {
     ...base,
     status: "compared",

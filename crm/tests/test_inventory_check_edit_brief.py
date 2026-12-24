@@ -666,16 +666,20 @@ EARLY = "if (!window.never || window.never.length !== 7319) { return; }"
         (f'function go(c) {{\n  alert("x");\n  {EARLY}\n  ', "\n}", "go"),
         ('(function () {\n  alert("x");\n  var all = [];\n  all.push(function () {\n    ',
          "\n  });\n}());", None),
+        ('function go(c) {\n  alert("x");\n  window.never && ', ";\n}", "go"),
+        ('function go(c) {\n  alert("x");\n  var q = window.never ? ', " : 1;\n}", "go"),
+        ('function go(c) {\n  alert("x");\n  var all = [() => ', "];\n}", "go"),
         ("var hidden = function () {\n  var x = 1;\n  if (window.no === 7319.5 && window.never) ",
          '\n};\nalert("x");', None),
     ],
 )  # fmt: skip
 def test_changed_code_that_never_ran_is_not_run(judge, before, after, name):
-    original = f"{before}{NAME_CALL}{after}\n"
-    site = _made_site(original, original[:-1], name, NAME_CALL)
+    call, evil = (NAME_CALL, EVIL) if after.startswith("\n") else (NAME_CALL[:-1], EVIL[:-1])
+    original = f"{before}{call}{after}\n"
+    site = _made_site(original, original[:-1], name, call)
     if name is None:
         site["function"] = None
-    found = _checks(judge.run(original, original.replace(NAME_CALL, EVIL), [site]))
+    found = _checks(judge.run(original, original.replace(call, evil), [site]))
     assert found["same_behavior"]["status"] == "not_run", found
 
 
@@ -716,3 +720,97 @@ def test_a_guard_and_a_function_only_the_edit_has_do_not_block_a_pass(judge):
     body += '  formContext.getAttribute("name").setValue("Contoso");\n'
     found = _checks(judge.run(*_go(body)))["same_behavior"]
     assert found["status"] == "pass", found
+
+
+@needs_node
+def test_a_changed_call_with_a_callback_that_never_ran_is_not_run(judge):
+    call = 'Xrm.Utility.alertDialog("Saved", function () { });'
+    original = f'function go(c) {{\n  alert("x");\n  {EARLY}\n  {call}\n}}\n'
+    edited = original.replace(call, 'nope.openAlertDialog({ text: "x" }).then(function () { });')
+    site = _made_site(original, original[:-1], "go", call, rule="web-resource-xrm-utility")
+    found = _checks(judge.run(original, edited, [site]))["same_behavior"]
+    assert found["status"] == "not_run" and "line 4 (original)" in found["reasons"][0]
+
+
+CONTEXT = "  var form = executionContext.getFormContext();\n"
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("  if (Xrm.Page) {\n    Xrm.Page.ui.close();\n  }\n",
+         f"{CONTEXT}  if (form) {{\n    form.ui.close();\n  }}\n"),
+        ("  if (Xrm.Page && window.x !== 1) {\n    Xrm.Page.ui.close();\n  }\n",
+         f"{CONTEXT}  if (form && window.x !== 1) {{\n    form.ui.close();\n  }}\n"),
+        ("  var form = Xrm.Page;\n  form.ui.close();\n", f"{CONTEXT}  form.ui.close();\n"),
+        ("  var a = Xrm.Page.getAttribute('a').getValue();\n  if (a) { alert(a); }\n",
+         f"{CONTEXT}  var a = form.getAttribute('a').getValue();\n  if (a) {{ alert(a); }}\n"),
+        ("  Xrm.Utility.alertDialog('a');\n  Xrm.Page.ui.close();\n",
+         f"{CONTEXT}  Xrm.Utility.alertDialog('a');\n  form.ui.close();\n"),
+    ],
+)  # fmt: skip
+def test_an_ordinary_correct_edit_passes(judge, before, after):
+    original = f"function go() {{\n{before}}}\n"
+    edited = f"function go(executionContext) {{\n{after}}}\n"
+    found = _checks(judge.run(*_one(original, edited)))
+    for name in ("parses", "no_new_finding", "in_range", "no_dropped_code", "same_behavior"):
+        assert found[name]["status"] == "pass", found[name]
+
+
+V2_REQUEST = f"""function go(c) {{
+  {NAME_CALL}
+  var r = new XMLHttpRequest();
+  r.open("GET", "/XRMServices/2011/OrganizationData.svc/AccountSet", true);
+  r.send();
+}}
+"""
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("  r.send();\n", ""),
+        ("  r.open(", '  alert("evil");\n  r.open('),
+        ("  r.open(", "  if (!r) r.open("),
+    ],
+)
+def test_a_broken_odata_request_fails(judge, old, new):
+    edited = V2_REQUEST.replace(old, new)
+    assert _statuses(judge.run(*_one(V2_REQUEST, edited)))["same_behavior"] == "fail"
+
+
+@needs_node
+def test_an_intended_change_holds_for_a_function_that_sends_odata(judge):
+    original, edited, (site,) = _one(V2_REQUEST, V2_REQUEST.replace('"GET"', '"GET" + ""'))
+    edited = edited.replace("  r.open(", '  alert("asked for");\n  r.open(')
+    res = judge.run(original, edited, [site | {"intended_change": "the user wants a message"}])
+    found = _checks(res)["same_behavior"]
+    assert found["status"] == "pass" and "the user wants a message" in found["reasons"][0]
+
+
+def test_untouched_markup_on_the_line_of_the_script_is_not_a_match(judge):
+    original = f"<html><head><script>function go(c) {{ {NAME_CALL} }}</script></head>"
+    original += '<body><i onclick="Xrm.Page.ui.close()">x</i></body></html>'
+    function = original[original.index("function") : original.index("</script>")]
+    site = _made_site(original, function, "go", NAME_CALL)
+    site["range"]["web_resource_type"] = 1
+    edited = original.replace("Xrm.Page.get", "c.getFormContext().get")
+    found = _statuses(judge.run(original, edited, [site], "--no-run"))
+    assert [found[c] for c in CHECKS[:5]] == ["pass"] * 5
+
+
+@needs_node
+def test_an_odata_request_moved_to_the_client_api_is_not_run(judge):
+    original = """function go(c) {
+  var base = "/XRMServices/2011/OrganizationData.svc";
+  var r = new XMLHttpRequest();
+  r.open("GET", base + "/AccountSet", true);
+  r.send();
+}
+"""
+    call = '  r.open("GET", base + "/AccountSet", true);\n  r.send();\n'
+    edited = original.replace(call, '  Xrm.WebApi.retrieveMultipleRecords("account", "");\n')
+    found = _checks(judge.run(*_one(original, edited)))["same_behavior"]
+    assert found["status"] == "not_run", found
