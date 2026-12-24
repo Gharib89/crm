@@ -1,23 +1,36 @@
 # Migration inventory: review briefs for what convert left (`crm inventory briefs`)
 
-Run `crm inventory briefs` on the convert output (`reference/inventory-convert.md`) and finish the `manual-review` entries from it.
-Give it the target inventory convert had, so each site lists the target's names. Start with the
-first brief in `index.json`: it settles the most entries.
+Run `crm inventory briefs` on the convert output (`reference/inventory-convert.md`) and finish from it
+every `manual-review` entry and every open `manual_review` item of a `patched` one. Give it the target
+inventory convert had, so each site lists the target's names. Start with the first brief in
+`index.json`: it settles the most entries. Read the brief's JSON: the Markdown leaves fields out.
 
 - **A brief groups sites by the shape of their statement, not by their fix.** Decide each site
   from its own function, callers and registrations, then carry a decision to the next site only
   where those agree.
-- **`caused` entries** only repeat their site. Fix the site, then look at each one: a helper listed
-  there with a `function` of its own can need the same change, and a form or ribbon entry
-  says in `reason` what its registration still waits for.
-- **Edit `edit_file`**, inside `range`. A change that needs an edit outside it (a new parameter,
-  a function that becomes asynchronous) goes to every row of `callers` too: `reference`, `text`
-  and `markup` rows are uses a search for calls misses.
-- **`callers` is found by name.** Empty `callers` and `registrations` mean nothing in the
-  inventory names the function, which is not proof that it is dead: check for a name built at run time.
-- **`target_names`** rows that read `unknown` or `not_answered` are resolved as `check-edit`'s are
-  (`reference/inventory-convert.md`).
-- **`converted_example`** shows how convert rewrote a function registered the same way. Match its form.
-- **A `component-...` brief** holds entries with no statement: read each `reason`.
+- **`range`** is the file and lines of the function to change. On a form or ribbon site it is the
+  function in the script, and `edit_file` is the XML that registers it: the fix can need both.
+- **Edit a copy, or the repository's file once convert's patch is applied there.** Later verbs check
+  the inventory and the convert output by hash, so leave both folders as written.
+- **A change that reaches outside `range`** (a new parameter, a function that becomes asynchronous)
+  goes to every row of `callers` and `registrations` too. `reference` and `text` rows pass the
+  function on or name it in a string: read how each one ends up calling it.
+- **`callers` is found by name.** Empty `callers` and `registrations` do not prove a function dead:
+  check for a name built at run time. Both are always empty on a site with no named function, and a
+  script that defines its own function of the same name is left out.
+- **`caused` entries** repeat their site. Fix the site, then decide each one: a helper with a
+  `function` of its own can need the same change, and a form, ribbon or page entry can still need its
+  registration or its adapter.
+- **`target_names`** gives the Web API spelling of the names the target has. Resolve an `unknown` or
+  `not_answered` row as `check-edit`'s are (`reference/inventory-convert.md`). The list can miss a name
+  the target lacks, so only `check-edit` on the edited script proves its names.
+- **`converted_example`**, where there is one, is a function convert rewrote with the same kind of
+  registration. Match how it takes and passes its context.
+- **A `component-...` brief** holds entries with no statement (XML, page markup, a whole file, a
+  project file): decide each from its `reason`.
+
+Done when every site and every `caused` entry is fixed or reported as an unknown with its `reason`, and
+each script you edited went through `compare-behavior` and `check-edit`
+(`reference/inventory-convert.md`).
 
 The briefs hold the org's code: keep them out of the repository and out of issues.

@@ -46,9 +46,10 @@ package folder:
 
 A task missing a field names it as an unknown.
 
-For code convert left to you, the review brief is the task (below): it already holds the source,
-the consumers, the reason and the requirement ids. Add only the proposed transformation and
-the confidence, per site, since the same shape does not mean the same fix.
+For the code convert left, the review brief is the task (below). It gives each site's code, callers,
+reason and requirement ids. Add the rest per site, since the same shape does not mean the same fix:
+the package's `source` and `consumers`, the finding's Microsoft Learn link, the proposed transformation
+and the confidence.
 
 ## Patch small, build, then deploy
 
@@ -75,11 +76,12 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
 - **A `patched` entry is a proposal** until the package's verification
   requirements pass. Review it, apply it and prove the tree carries it (below),
   then build.
-- **Each review brief is a task.** Run `crm inventory briefs` on the convert output, the packages
-  and the target inventory: it covers every `manual-review` entry and every `manual_review` item of a
-  `patched` entry, one brief per code shape, the ones that unblock most first. None is
-  dropped, and none is patched by guessing. The `crm` skill's briefs page
-  (`inventory-briefs.md`) says how to work one.
+- **Each review brief is a task.** Run `crm inventory briefs` with the target inventory convert had.
+  Its briefs cover every `manual-review` entry and every `manual_review` item of a `patched` entry,
+  by code shape or, with no statement, by component. Work them in `index.json` order, dropping
+  none and patching none by guessing, as the `crm` skill's briefs page (`inventory-briefs.md`) says.
+  Make the hand edits in the repository after step 4 of the loop below: `check-applied` reads an
+  edited file as `diverged`.
 - **Each entry's `notes`** go in the report as a later step: the calls rely on an API
   Microsoft lists as deprecated or does not support.
 - **Each package under `adapters`** needs the adapter uploaded and published
@@ -90,7 +92,7 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
 
 Done when `target_warnings` is empty or each warning is a recorded unknown, every package task, every `unplaced` finding and every unknown edge in
 `index.json` has its six fields or a named unknown, every brief in the briefs' `index.json` has
-each site decided or named as an unknown, and every `residual_sites` row whose `sites` is not 0 has a task.
+each site and each of its `caused` entries decided or named as an unknown, and every `residual_sites` row whose `sites` is not 0 has a task.
 
 ## The loop after convert
 
@@ -128,7 +130,7 @@ stop at the first gate that fails.
 matched to exactly one project, and once each library project those reference (an entry of
 `kind` `project`); apply the `.patched.csproj` by copying it over the project, a library
 together with the projects its `used_by` lists. A project in `used_by` with no patch of its
-own is a task: build it against the retargeted library. Each
-`manual-review` line on an entry (a `Microsoft.Xrm.Client` reference in use, an
-ILMerge step) and each whole-file `manual-review` entry is a task. Builds happen
+own is a task: build it against the retargeted library. The
+`manual-review` lines of a project (a `Microsoft.Xrm.Client` reference in use, an
+ILMerge step, a whole-file entry) are in its `component-...` brief. Builds happen
 outside convert, on the build worker; a failed build is a task on that project.

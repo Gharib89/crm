@@ -1509,7 +1509,7 @@ Under `--out`, per work package and component:
 | `<package id>/<stem>.diff` | unified diff against the extracted text, normalized (no BOM, LF) |
 | `<package id>/<stem>.patched.js` | the patched text |
 | `<package id>/<stem>.repo.diff` | diff against the repository file, only when `--source-map` marks the web resource `matched` by hash |
-| `ledger.json` | `schema_version` 1; one entry per package, component key and rule, and one for each library project a [retargeted project](#plug-in-projects) references, keyed by its path: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `id`, `file`, `line`, `rule`, `reason` and optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `shape`, `function`, `library` and `caused_by`, which [review briefs](#review-briefs) group by; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; an entry whose calls use a [deprecated or unsupported form](#context-calls-through-parentxrm-and-in-html-pages) has `notes`, a list of texts, absent when there are none, as does a retargeted project, which can also have `used_by`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
+| `ledger.json` | `schema_version` 1; one entry per package, component key and rule, and one for each library project a [retargeted project](#plug-in-projects) references, keyed by its path: `status` (`patched` or `manual-review`), `edits`, `original_sha256`, `patched_sha256`, `repo_path`, `files`, `manual_review` (each item has `id`, `file`, `line`, `rule`, `reason` and optional, additive fields, written only when known: `snippet`, the statement holding the call site, trimmed and cut to 240 characters ending in `...`, absent on a whole-file item whose `line` is null; `shape`, `function`, `library` and `caused_by`, which [review briefs](#review-briefs) read; `replacement`, the rule's `fix` text, on every item from a rule in the rules file and none from the C# project retarget; `return_use`, set on every `getUserRoles()` item only: `assigned`, `returned`, `argument`, `member` for a property, method or index read off the result, `discarded` or `other`); a top-level `call_graph` maps each package holding a converted library to its `threaded`, `unreachable` and `boundary` counts; a top-level `adapters` maps each package that needs the OData v2 adapter to its `file`, `sha256` and `entity_sets` (and `web_resource` with `--adapter-resource`); a patched `odata-v2` entry also lists the adapter under `files.adapter`; a `web_resource` entry also has the resource's exact `name` and its `web_resource_type`; an entry whose calls use a [deprecated or unsupported form](#context-calls-through-parentxrm-and-in-html-pages) has `notes`, a list of texts, absent when there are none, as does a retargeted project, which can also have `used_by`; a top-level `residual_sites` lists what each rule still finds in each file ([Residual sites](#residual-sites)); with `--target-inventory`, a top-level `target_warnings` lists the [target inventory warnings](#target-inventory-warnings), empty when there is none |
 
 ### Context calls through `parent.Xrm` and in HTML pages
 
@@ -1693,37 +1693,38 @@ briefs**: one per code shape, with what a person or an agent needs to decide eac
 files only, touches no org and needs no profile. The briefs hold the source org's code, so it
 writes them only under `--out`, which must be new or empty and outside every input.
 
-Convert's ledger carries what it groups by:
+Convert's ledger carries the fields it reads:
 
 - **`shape`** is a hash of the syntax tokens of the full statement at the site, with each name
   and each literal masked. Two sites that differ only in names and literals share one. **The same
   shape does not mean the same fix**: a brief states facts and gives no score.
-- **`caused_by`** is the `id` of the entry this one only repeats, in the same work package. A form's
-  "was not rewritten" entry repeats the entry of the function it registers, and a form with no
-  rewritten library to load the adapter for repeats the library's OData v2 entry. It is listed under
-  that entry and gets no brief.
+- **`caused_by`** is the `id` of the entry this one only repeats, in the same work package. For example, a
+  form's "was not rewritten" entry repeats the entry of the function it registers, where that function has
+  one, and a form, ribbon or page with no rewritten library to load the adapter for repeats a library's
+  OData v2 entry. It is listed under that entry and gets no brief of its own.
 - **`function`** and **`library`** name the function the site is in, or the one a form or ribbon
   entry registers and the web resource that holds it.
 
-An entry with no line, in form or ribbon XML, or in a project file has no statement, so it goes into a brief
-for its component. `--out` holds `index.json` and, per brief, `<id>.json` and `<id>.md` with
-the same facts. Briefs come in order of `unblocks`, the entries each one settles (its sites and
+An entry for a whole file, in form or ribbon XML, in a page's markup or in a project file has no
+statement, so it goes into a brief for its component. `--out` holds `index.json` and, per brief,
+`<id>.json` and `<id>.md`: the Markdown is a shorter page to read, and the JSON has every field. Briefs come in order of `unblocks`, the entries each one settles (its sites and
 what they cause). Each site has:
 
 | Field | Holds |
 |---|---|
-| `id`, `rule`, `reason`, `line`, `replacement` | the ledger entry; `packages` lists every work package that holds it |
-| `edit_file` | the file an edit starts from: the patched file where convert wrote one, else the extracted artifact, or a repository path; with its `sha256` where the file was read |
-| `function`, `range` | the whole function, its parameters and its text; the file and lines it spans, or those of the statement for a site outside any function |
+| `id`, `kind`, `key`, `name`, `rule`, `file`, `line`, `reason`, `library`, `snippet`, `replacement`, `return_use` | the ledger entry and its component, the last four only where the entry has them; `packages` lists every work package that holds it |
+| `edit_file` | the file the entry is in, as an edit starts from it: the patched file where convert wrote one, else the extracted artifact, or a repository path; with its `sha256` where the file was read |
+| `statement`, `function`, `range` | the full statement at the site; the whole function, its parameters and its text; the file and lines it spans, or those of the statement for a site outside any function. On a form or ribbon site, `edit_file` is the XML and `range` is the function in the script it registers. Each is null where there is none |
 | `callers` | each use of the function in the inventory's scripts and pages, with `file`, `line`, the calling `function` and `kind`: `call`, `reference` (passed on or stored), `text` (inside a string) or `markup` (a page attribute) |
-| `registrations` | the form events and ribbon commands that call it, with their parameters; an effective ribbon only where no ribbon diff calls it |
-| `target_names` | the tables and columns the function names, with their Web API spelling and a `state` (`found`, `unknown`, `not_answered`); `status` is `not_run`, with the reason, without `--target-inventory` or where the entry has no code |
-| `requirements` | the `verification` requirements of its packages that cover it |
+| `registrations` | the form events, ribbon commands and ribbon rules that call it, with the parameters of an event or a command; a flag convert could not read is null; an effective ribbon only where no ribbon diff calls it |
+| `target_names` | the tables and columns the function names, with their Web API spelling and a `state` (`found`, `unknown`, `not_answered`). A name the target lacks is listed where a `<Table>Set`, a `$select` on the function's one table or a `getAttribute` spells it, so prove an edited script with [`check-edit`](#check-the-names-in-an-edited-script). `status` is `not_run`, with the reason, without `--target-inventory` or where the entry has no code |
+| `requirements` | the `verification` requirements of its packages that cover it: those of its own component, else those that name its function, else those of every form and ribbon that loads its library |
 | `caused` | the entries that only repeat this one, with their function where it is another one |
 
-`converted_example` shows one function convert already converted that is registered the same way
-(the same form event or a ribbon command first), before and after, or is `null`. Callers are found by
-name, so a call built at run time is not listed.
+`converted_example` shows, before and after, one function convert already converted that has the same
+kind of registration (a form event, the same one if there is one, or a ribbon), or is `null`. Callers
+are found by name: a call built at run time is not listed, and neither is a use in another script that
+defines a function of the same name itself.
 
 `--shape ID` keeps one brief, by its `shape-...` or `component-...` id, and `--rule ID` the briefs
 that hold an entry of that rule. Each brief kept is still whole. `data` is `index.json` plus `out`.

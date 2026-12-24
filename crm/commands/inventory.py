@@ -1238,13 +1238,14 @@ def inventory_briefs_cmd(
     Reads INVENTORY, the --convert ledger and the --packages folder, touches no org and writes only
     under --out: `index.json`, and each brief as JSON and Markdown. Sites whose statements differ
     only in names and literals share a shape and a brief; an entry that only repeats another is
-    listed under that one; an entry with no line, in XML or in a project file goes into its
-    component's brief. The same shape does not mean the same fix.
+    listed under that one; an entry with no statement (a whole file, XML, page markup, a project
+    file) goes into its component's brief. The same shape does not mean the same fix.
 
-    Each site has the file and lines to edit, the whole function with its parameters, its callers
-    with file and line, its form and ribbon registrations, the target names it uses (needs
-    --target-inventory) and the verification requirements that cover it. A brief also shows one
-    function convert already converted that has the same kind of registration, when there is one.
+    Each site has the file it is in, the whole function with its parameters, file and lines (for a
+    form or ribbon entry, the function it registers), its callers with file and line,
+    its form and ribbon registrations, the target names it uses (needs --target-inventory) and the
+    verification requirements that cover it. A brief also shows one function convert already
+    converted that has the same kind of registration, when there is one.
     Briefs that unblock the most entries come first; --shape and --rule keep only the briefs they
     name, each still whole.
 

@@ -58,13 +58,13 @@ Read `ledger.json`:
 
 - **`patched`** entries carry a diff per component: a proposal to review and apply,
   never proof the component works.
-- **`manual-review`** entries (finish them from their review briefs, `reference/inventory-briefs.md`;
-  file, line, rule, reason; `snippet`, `replacement` and
+- **`manual-review`** entries (file, line, rule, reason; `snippet`, `replacement` and
   `return_use` where known) are code the transform could not prove equivalent: an
   alias, a getUserRoles call, form access from an HTML page, a page whose rule only
   reads scripts (one whole-file entry), or a rewrite the emit gate rejected. `snippet`
-  is the statement at the site, `replacement` the rule's documented fix, so finish the
-  edit from them rather than rediscovering the constraint. In an HTML page follow
+  is the statement at the site, `replacement` the rule's documented fix. Finish the edits from
+  the entries' review briefs (`reference/inventory-briefs.md`), which add each site's callers
+  and registrations. In an HTML page follow
   `reason` instead: the `Xrm.Page` rule's `replacement` describes form handlers and
   ribbon commands, which a page has none of. On a `getUserRoles()` entry, `return_use` says how the
   list is read: `assigned`, `returned` and `argument` need the value's later reads
