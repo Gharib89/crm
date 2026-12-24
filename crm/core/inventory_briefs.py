@@ -3,8 +3,8 @@
 A **review brief** holds one shape's sites with what a person or an agent needs to decide the
 fix: the whole function, who calls it, what registers it, the target's names it uses and the
 verification requirements that cover it. An entry that only repeats another is listed under the
-one it repeats. An entry with no statement (a whole file, XML, a project file) goes into its
-component's brief. Every text shown is the one an edit starts from: the patched file where
+one it repeats. An entry with no statement (a whole file, XML, page markup, a project file) goes
+into its component's brief. Every text shown is the one an edit starts from: the patched file where
 convert wrote one, else the extracted artifact, each checked against its recorded hash.
 
 The same shape does not mean the same fix, so a brief states facts and gives no score. Briefs hold
@@ -65,7 +65,8 @@ OLD_LEDGER = (
 Row = dict[str, Any]
 _V2_SET = re.compile(r"\b(\w+)Set\b")
 _WORD = re.compile(r"\w+")
-_SELECT = re.compile(r"\$select=([\w,/ ]+)")
+_SELECT = re.compile(r"\b(\w+)Set\?(?:[^$]*&)?\$select=([\w,/ ]+)")
+"""An OData v2 table and the columns its own ``$select`` names. v2 nests no ``$select``."""
 _SHAPE = re.compile(r"shape-[0-9a-f]{12}")
 _OPTIONAL = ("id", "shape", "function", "library", "caused_by", "snippet")
 """The fields of a ledger entry that are a string or absent."""
@@ -232,8 +233,8 @@ class _TargetNames:
 
     def read(self, node: Node | None, tables: list[str]) -> Row:
         """The tables and columns that *node* spells out: those the target has, and those it lacks
-        that a ``<Table>Set``, a ``$select`` or a ``getAttribute`` names. *tables* are those of the
-        forms that register its function or, with none, its library.
+        where the code says which table they are of. *tables* are those of the forms and ribbons
+        that register its function or, with none, of the forms that register its library's.
         """
         if node is None:
             return {"status": "not_run", "reason": "the entry has no function", "names": []}
@@ -256,24 +257,22 @@ class _TargetNames:
                 rows["table", text, text] = self._table(text, text)
                 plain.append(text)
         words = {w for text in texts for w in _WORD.findall(text)}
-        spelled_out = list(dict.fromkeys((*v2, *plain)))
-        for table in spelled_out:
+        for table in dict.fromkeys((*v2, *plain)):
             entity = self.entities[table]
             read = words | members if table in v2 else words
             for logical in entity.attributes:
                 for spelled in {logical, entity.schema_names.get(logical, logical)} & read:
                     rows["column", table, spelled] = self._column(spelled, table, logical)
-        absent = any(kind == "table" and not table for kind, table, _ in rows)
-        if len(spelled_out) == 1 and not absent:
-            (table,) = spelled_out
-            selected = {w for t in texts for m in _SELECT.finditer(t) for w in m[1].split(",")}
-            for name in {w.split("/")[0].strip() for w in selected} - {""}:
-                if ("column", table, name) not in rows:
+        for m in (m for text in texts for m in _SELECT.finditer(text)):
+            table = m[1].lower()
+            for name in map(str.strip, m[2].split(",")):
+                new = name and "/" not in name and ("column", table, name) not in rows
+                if new and table in self.entities:
                     rows["column", table, name] = self._column(name, table, name.lower())
         known = [t for t in dict.fromkeys(tables) if t in self.entities]
         for name in sorted(fields):
             holders = [t for t in known if name in self.entities[t].attributes]
-            for table in holders or known[:1]:
+            for table in holders or (known if len(known) == 1 else ()):
                 rows["column", table, name] = self._column(name, table, name)
         return {"status": "read", "names": [rows[k] for k in sorted(rows)]}
 
@@ -607,12 +606,11 @@ def _reviews(path: Path, entries: list[Row]) -> tuple[list[_Review], bool]:
         for i, item in enumerate(cast(list[Any], items)):
             data = cast(Row, item) if isinstance(item, dict) else {}
             line = data.get("line")
-            if not all(isinstance(data.get(k), str) for k in ("file", "rule", "reason")) or not (
-                line is None or type(line) is int
-            ):
-                raise InventoryError(f"{path}: malformed manual-review entry of {e['key']!r}")
-            if any(not isinstance(data.get(k), str | None) for k in _OPTIONAL) or (
-                data.get("shape") is not None and not _SHAPE.fullmatch(data["shape"])
+            if not (
+                all(isinstance(data.get(k), str) for k in ("file", "rule", "reason"))
+                and (line is None or type(line) is int)
+                and all(isinstance(data.get(k), str | None) for k in _OPTIONAL)
+                and (data.get("shape") is None or _SHAPE.fullmatch(data["shape"]))
             ):
                 raise InventoryError(f"{path}: malformed manual-review entry of {e['key']!r}")
             rid = data.get("id")
@@ -715,8 +713,7 @@ class _Builder:
         at, library = self._place(r), self._library(r)
         name = at.name
         registered = self.ctx.registrations(library, name) if name else []
-        forms = [x for x in registered if x["kind"] == "form"] or self.ctx.forms(library)
-        tables = [str(x["entity"]) for x in forms]
+        tables = [str(x["entity"]) for x in registered or self.ctx.forms(library)]
         return {
             **self._head(r),
             "edit_file": self.ctx.file(r.kind, r.key, r.data["file"]).location,

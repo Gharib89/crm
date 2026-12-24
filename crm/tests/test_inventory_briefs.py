@@ -468,35 +468,59 @@ def test_a_handler_that_cannot_be_placed_leaves_its_flags_unknown(tmp_path):
     assert "execution context not known" in page and "without the execution context" not in page
 
 
-def test_names_the_target_lacks_are_listed(tmp_path):
-    """``not_answered`` and not ``unknown``: the made-up target does not hold all of `account`."""
-    js = (
-        "function helper() {\n"
-        f'  var u = "{SVC}/AccountSet?$select=Name,new_Gone&$filter=" + x;\n'
-        "}\n"
-        "function plain() {\n"
-        '  Xrm.Page.getAttribute("new_missing").setValue(1);\n'
-        '  Xrm.WebApi.retrieveRecord("account", id, "?$select=name,new_lost");\n'
-        "  setTimeout(function () { Xrm.Page.getAttribute('name'); }, 1);\n"
-        "}\n"
-        "function onLoad() { plain.call(this); }\n"
-    )
-    _pipeline(tmp_path, js, {}, forms={"Main": _xml(_event("onload", _handler("onLoad")))})
+def _against_target(tmp_path: Path) -> dict:
     kinds = ("entity", "attribute", "relationship")
     _write(tmp_path / "target", "onprem", _target_records(), kinds)
-    found = _briefs(tmp_path, tmp_path / "b", "--target-inventory", str(tmp_path / "target"))
+    return _briefs(tmp_path, tmp_path / "b", "--target-inventory", str(tmp_path / "target"))
 
-    def states(function: str, rule: str) -> dict:
-        rows = _site(found, function, rule)["target_names"]["names"]
-        return {n["name"]: n["state"] for n in rows}
 
-    assert states("helper", ODATA_RULE) == {
+def test_a_selected_column_the_target_lacks_is_listed(tmp_path):
+    """``not_answered`` and not ``unknown``: the made-up target does not hold all of `account`."""
+    js = f'function helper() {{\n  var u = "{SVC}/AccountSet?$select=Name,new_Gone";\n}}\n'
+    _pipeline(tmp_path, js, {})
+    rows = _site(_against_target(tmp_path), "helper", ODATA_RULE)["target_names"]["names"]
+    assert {n["name"]: n["state"] for n in rows} == {
         "AccountSet": "found", "Name": "found", "new_Gone": "not_answered"
     }  # fmt: skip
-    assert states("plain", FORM_RULE) == {
-        "account": "found", "name": "found", "new_lost": "not_answered",
-        "new_missing": "not_answered",
-    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'get("/api/data/v9.0/contacts?$select=fullname"); open("account");',
+        'Xrm.WebApi.retrieveRecord("account", id, "?$expand=primarycontactid($select=fullname)");',
+        f'get("{SVC}/AccountSet?$select=new_nav/FullName&$expand=new_nav");',
+    ],
+)
+def test_a_name_of_another_table_is_not_reported_against_this_one(tmp_path, code):
+    js = f"function helper() {{\n  {code}\n  return Xrm.Page.context.getUserRoles();\n}}\n"
+    _pipeline(tmp_path, js, {})
+    found = _against_target(tmp_path)
+    rows = _site(found, "helper", ROLES_RULE)["target_names"]["names"]
+    assert "account" in {n.get("logical_name") for n in rows}
+    assert {n["name"].lower() for n in rows}.isdisjoint({"fullname", "new_nav"})
+
+
+@pytest.mark.parametrize(
+    ("diffs", "table"),
+    [
+        ({}, "account"),
+        ({"lead": _diff_xml({"cmd.act": _call("act", "FirstPrimaryItemId")})}, "lead"),
+    ],
+)
+def test_a_form_column_is_looked_up_in_the_table_of_its_registration(tmp_path, diffs, table):
+    """A helper no event names takes the table of its library's forms; a ribbon's is its own."""
+    js = (
+        "function onLoad() { Xrm.Page.getAttribute('name'); }\n"
+        "function act() {\n"
+        "  Xrm.Page.getAttribute('new_missing').setValue(1);\n"
+        "  return Xrm.Page.context.getUserRoles();\n}\n"
+    )
+    forms = {"Main": _xml(_event("onload", _handler("onLoad")))}
+    _pipeline(tmp_path, js, diffs, forms=forms)
+    found = _against_target(tmp_path)
+    (row,) = _site(found, "act", ROLES_RULE)["target_names"]["names"]
+    assert (row["name"], row["table"]) == ("new_missing", table)
 
 
 def test_a_form_site_names_the_script_that_holds_its_function(tmp_path):
