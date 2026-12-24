@@ -358,8 +358,9 @@ __ODATA__
   const trimmed = (list) => { while (list.length && list[list.length - 1] === undefined) list.pop(); return list; };
   const opened = (name, id, parameters, options) => record("dialog", "open form", trimmed([name, id, parameters]).concat(options));
   const failure = () => Promise.reject({ message: "stand-in failure", errorCode: 1 });
-  /* An Xrm.WebApi call on a table as the Web API request it sends, null when it is not one. */
-  function clientApi(label, name, args) {
+  /* An Xrm.WebApi call on a table as the Web API request it sends, null when it is not one.
+     *other* gives the answer to a request the stand-in server cannot read. */
+  function clientApi(label, name, args, other) {
     const method = { createRecord: "POST", updateRecord: "PATCH", deleteRecord: "DELETE", retrieveRecord: "GET", retrieveMultipleRecords: "GET" }[name];
     if (!odata || !method || label !== "Xrm.WebApi" || typeof args[0] !== "string") return null;
     const [table] = args, keyed = !["createRecord", "retrieveMultipleRecords"].includes(name), read = method === "GET";
@@ -371,7 +372,8 @@ __ODATA__
     const { effect, reply } = odata.serve(method, target, headers, read ? undefined : stringify(args[keyed ? 2 : 1]), true, [label + "." + name, args]);
     delete effect.args[0].server;
     keep(effect);
-    if (!reply || reply.status >= 400) return failure();
+    if (!reply) return other();
+    if (reply.status >= 400) return failure();
     if (!read) return settled({ id: keyed ? String(args[1]) : guid("created"), entityType: table });
     const body = JSON.parse(reply.text);
     return settled(keyed ? body : { entities: body.value });
@@ -389,10 +391,11 @@ __ODATA__
     };
     for (const name of Object.keys(answer)) {
       api[name] = (...args) => {
-        const served = clientApi(label, name, args);
+        const other = () => (set.absent ? failure() : settled(answer[name]()));
+        const served = clientApi(label, name, args, other);
         if (served) return served;
         record("request", label + "." + name, args);
-        return set.absent ? failure() : settled(answer[name]());
+        return other();
       };
     }
     return api;
@@ -576,12 +579,12 @@ __ODATA__
       const given = options || {}, headers = {};
       for (const k of Object.keys(given.headers || {})) headers[k.toLowerCase()] = given.headers[k];
       const served = odata && odata.serve(given.method || "GET", String(target), headers, given.body, true);
-      if (served) {
-        keep(served.effect);
-        const { status, statusText, text, headers: back } = served.reply || { status: 500, statusText: "Error", text: "{}", headers: {} };
+      if (served) keep(served.effect);
+      if (served && served.reply) {
+        const { status, statusText, text, headers: back } = served.reply;
         return settled({ ok: status < 400, status, statusText, headers: { get: (k) => back[String(k).toLowerCase()] || null }, json: () => settled(text).then(JSON.parse), text: () => settled(text) });
       }
-      record("request", "fetch " + String(target), options === undefined ? [] : [options]);
+      if (!served) record("request", "fetch " + String(target), options === undefined ? [] : [options]);
       const body = { value: set.kind === "empty" ? [] : [{}] };
       return settled({ ok: !set.absent, status: set.absent ? 500 : 200, headers: { get: () => null }, json: () => settled(body), text: () => settled(stringify(body)) });
     },
@@ -784,7 +787,7 @@ class Side {
   async fresh(set, stubs, keys, original, ms) {
     const context = vm.createContext({}, { microtaskMode: "afterEvaluate" });
     const api = vm.runInContext("(" + standIn.toString() + ")", context)(set, {
-      effects: MAX_EFFECTS, depth: MAX_DEPTH, model: this.names.model, adapter: this.names.adapter && (() => this.names.adapter.runInContext(context)),
+      effects: MAX_EFFECTS, depth: MAX_DEPTH, model: this.names.model, madeUp: this.names.madeUp, adapter: this.names.adapter && (() => this.names.adapter.runInContext(context)),
     });
     stubs.forEach(api.stub);
     const global = vm.runInContext("globalThis", context);
@@ -894,7 +897,9 @@ function weigh(x, y, sources, model) {
   }
   if (p.protocol === q.protocol) return verdict;
   if (p.what && q.what && p.what !== q.what) return verdict;
-  if (p.state === "unread") return q.misnamed ? verdict : { how: "lacks", why: p.why };
+  /* A column the original names too is one the target inventory lacks, not a wrong one. */
+  const named = (n) => new RegExp("\\b" + n.replace(/^_(\w+)_value$/, "$1").replace(/\W/g, ".") + "\\b", "i").test(text(p.raw));
+  if (p.state === "unread") return p.what && q.misnamed && !q.misnamed.every(named) ? verdict : { how: "lacks", why: p.why };
   if (p.state === "passed" && !p.asks) return { how: "lacks", why: PASSED };
   if (q.wrong.length || q.state === "refused") return verdict;
   if (q.state === "unread") return { how: "lacks", why: q.why };
@@ -952,9 +957,9 @@ async function compare(original, edited, keys, known, quick) {
       const longest = a.late ? Math.min(kept(a), kept(b)) : Math.max(a.effects.length, b.effects.length);
       for (let i = 0; i < longest && !differs; i++) {
         const x = a.effects[i] || null, y = b.effects[i] || null;
-        const { how, why, unsure } = weigh(x, y, sources, model), at = x && x.odata && x.odata.at;
-        const call = at + "#" + (sent.get(at) || 0);
-        if (at !== undefined) sent.set(at, (sent.get(at) || 0) + 1);
+        const { how, why, unsure } = weigh(x, y, sources, model), key = x && x.odata && x.odata.call;
+        const call = key + "#" + (sent.get(key) || 0);
+        if (key) sent.set(key, (sent.get(key) || 0) + 1);
         if (how === "same") {
           if (unsure) refused.push({ call, why: unsure }); else judged.add(call);
           continue;
@@ -1090,6 +1095,7 @@ function named(cases, item) {
   const text = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
   return {
     model: cases.target ? JSON.parse(text(cases.target)) : null,
+    madeUp: Boolean(item.adapter_made_up),
     adapter: item.adapter ? new vm.Script(text(item.adapter), { filename: "adapter.js" }) : null,
   };
 }

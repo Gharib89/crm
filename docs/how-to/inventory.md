@@ -1844,7 +1844,8 @@ converted read is `equal` only when the code that reads the answer also does the
   because the adapter refuses its body.
 - **The converted request may select more columns** than the original, not fewer. An original without a
   `$select` asks for every column, so an edit that adds one reads `different`. Headers that belong to
-  either protocol are not compared, except a page size; any other header is.
+  either protocol are not compared, except a page size; any other header is. An `X-HTTP-Method` header on the
+  converted request, or a Web API version other than 8 or 9, reads `different`.
 - **A record id in braces reads `different`** in the key of a Web API address, because the target answers 400 to
   it (seen on Dataverse online). `getId()` returns braces and OData v2 takes them. The adapter and
   `Xrm.WebApi` remove them, a hand edit has to.
@@ -1857,7 +1858,7 @@ converted read is `equal` only when the code that reads the answer also does the
 - **A request the run cannot judge** leaves its function `not_exercised`, with the reason and both requests
   in `first_difference`. That is an address given to other code (such as `$.ajax`), a query option it does
   not read (such as `$expand`), a body another script builds, or a table or column the target inventory
-  lacks. A wrong name in the converted request still reads `different`. A call of the adapter that both versions
+  lacks. A wrong column in the converted request that the original does not name still reads `different`. A call of the adapter that both versions
   hold and the run cannot answer is `not_exercised` too, without a `first_difference`.
 - **An input v2 itself refuses** compares nothing, such as a text where the script puts a record's id.
   `stopped` counts these. A request that v2 refuses with every input set leaves its function
@@ -1874,7 +1875,7 @@ out. For each it runs the comparison again and looks whether a function reads `d
 only in the harness's memory, so neither the convert output nor `--out` holds a faulty script.
 
 Each script's `faults` holds `planted`, `caught`, their `share`, how many were `not_tried` (the time
-limit is two minutes a script) and `missed`: the `line`, the `kind`, the `code`, the `fault` put there and
+limit is two minutes a script, and a fault that makes the script fail to load is skipped) and `missed`: the `line`, the `kind`, the `code`, the `fault` put there and
 `why` it was missed. Read each missed line as code this run does not check, and test it another
 way. Some faults change nothing that matters, such as an `Accept` header the Web API does not need. A script
 where a function already reads `different` gets no faults, and `reason` says so. A missed fault does not

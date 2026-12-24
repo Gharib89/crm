@@ -71,6 +71,8 @@ class Pair:
     not_covered: str | None = None
     adapter: str | None = None
     """The generated adapter's text, for a script that calls it."""
+    made_up: bool = False
+    """Whether *adapter* was made for this run, and is not one `convert` wrote."""
 
 
 def effect_text(effect: object) -> str:
@@ -211,7 +213,7 @@ def read_file_pair(original: Path, edited: Path, target: Target | None = None) -
         InventoryError: a file cannot be read.
     """
     a, b = normalize_text(_read(original)), normalize_text(_read(edited))
-    adapter, why = None, _odata_edit(a, b, target)
+    adapter, made_up, why = None, False, _odata_edit(a, b, target)
     if why is None and target is not None and ADAPTER_GLOBAL.encode() in a + b:
         paths = {f.parent.resolve() / ADAPTER_NAME for f in (original, edited)}
         found = {_read(p).decode("utf-8", "replace") for p in paths if p.is_file()}
@@ -220,8 +222,8 @@ def read_file_pair(original: Path, edited: Path, target: Target | None = None) -
         elif found:
             (adapter,) = found
         else:
-            why, adapter = unspelled(a + b, target), whole_adapter(target)
-    return [Pair(str(original), a, b, why, adapter)]
+            why, adapter, made_up = unspelled(a + b, target), whole_adapter(target), True
+    return [Pair(str(original), a, b, why, adapter, made_up)]
 
 
 def _ledger_adapter(ledger_path: Path, ledger: dict[str, Any], package: object) -> str:
@@ -359,6 +361,7 @@ def _case(out: Path, n: int, pair: Pair, faults: bool) -> dict[str, Any]:
         (out / rel).write_bytes(text)
         case[label] = {"file": rel, **_side(text)}
     if why is None and pair.adapter is not None:
+        case["adapter_made_up"] = pair.made_up
         case["adapter"] = f"scripts/{n:03}/{ADAPTER_NAME}"
         (out / case["adapter"]).write_text(pair.adapter, encoding="utf-8", newline="")
     if why is None and faults:

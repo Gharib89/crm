@@ -30,7 +30,8 @@ the file its `in` names, the edited one or the original. These checks need more 
   the user with that reason. Keep one call per removed call: calls joined in a loop fail it.
 - `same_behavior`: fix the code until the function reads the same. It judges a converted OData call only
   with the target inventory; where `reasons` still says the run cannot judge a request, compare the two
-  requests it shows by hand and report the check as unproven. Where the difference is right, the
+  requests it shows by hand and report the check as unproven. In a request moved to the Web API by hand,
+  strip the braces that `getId()` puts around a record id: the Web API answers 400 to them. Where the difference is right, the
   user decides, through `intended_change` in the brief (`reference/inventory-briefs.md`).
 
 Done when `result` is `pass`, the names are resolved as below, and each other `not_run` check is

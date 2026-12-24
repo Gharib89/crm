@@ -780,3 +780,87 @@ def test_another_spelling_of_the_same_request_reads_equal(tmp_path, old, new):
     server = 'Xrm.Page.context.getClientUrl() + "'
     original, edited = (_sent("GET", a).replace('"GET", "', f'"GET", {server}') for a in (old, new))
     assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+def _then(call: str, shows: str) -> str:
+    return f"function f() {{ {call}.then(function (r) {{ alert({shows}); }}, function () {{}}); }}"
+
+
+@needs_node
+@pytest.mark.parametrize(
+    "call",
+    [
+        'Xrm.WebApi.retrieveMultipleRecords("account", "?fetchXml=<fetch/>")',
+        f'fetch("{API}/accounts?$expand=x")',
+    ],
+    ids=["client-api", "fetch"],
+)
+def test_the_callback_of_an_unchanged_request_the_run_cannot_read_still_runs(tmp_path, call):
+    res = _by_hand(
+        tmp_path, _then(call, 'r.ok !== false && "a"'), _then(call, 'r.ok !== false && "b"')
+    )
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}
+
+
+@needs_node
+@pytest.mark.parametrize("second", ["LeadSet", "AccountSet"])
+def test_a_refused_request_is_not_hidden_by_another_one_from_the_same_line(tmp_path, second):
+    choice = f"""function f() {{
+  var all = Xrm.Page.getAttribute("name").getValue() === null;
+  var r = new XMLHttpRequest();
+  var one = "{SVC}/{second}(guid'x')?$select=Name";
+  r.open("GET", all ? "{SVC}/AccountSet?$select=Name" : one, true);
+  r.send();
+  alert(all ? "all" : "one");
+}}"""
+    edited = choice.replace(f"{SVC}/AccountSet?$select=Name", f"{API}/accounts?$select=name")
+    edited = edited.replace(f"{SVC}/{second}(guid'x')", f"{API}/nothing(x)").replace(
+        '"one"', '"two"'
+    )
+    (row,) = _one(_by_hand(tmp_path, choice, edited))["functions"]
+    assert row["state"] == "not_exercised" and "holds no id" in row["reason"], row
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("AccountSet?$select=new_Foo", "accounts?$select=new_foo"), ("ContactSet", "contacts")],
+    ids=["column", "table"],
+)
+def test_a_name_that_only_the_target_inventory_lacks_is_not_exercised(tmp_path, old, new):
+    original, edited = _sent("GET", f"{SVC}/{old}"), _sent("GET", f"{API}/{new}")
+    (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
+    assert row["state"] == "not_exercised" and "target inventory" in row["reason"], row
+
+
+@needs_node
+@pytest.mark.parametrize("name", ["statuscode", "nam"])
+def test_a_wrong_filter_column_reads_different_when_the_original_cannot_be_read(tmp_path, name):
+    original = _sent("GET", f"{SVC}/AccountSet?$expand=x&$filter=StatusCode/Value eq 1")
+    edited = _sent("GET", f"{API}/accounts?$filter={name} eq 1")
+    state = {"statuscode": "not_exercised", "nam": "different"}[name]
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": state}
+
+
+@needs_node
+def test_a_wrong_column_in_a_body_reads_different_when_the_original_cannot_be_read(tmp_path):
+    original = _sent("POST", f"{SVC}/AccountSet", body='\'{"Name": "a", "Other": 1}\'')
+    edited = _sent("POST", f"{API}/accounts", body='\'{"nam": "a", "other": 1}\'')
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "different"}
+
+
+@needs_node
+def test_the_adapter_that_convert_wrote_answers_a_table_with_no_schema_names(run, tmp_path):
+    shutil.copy(next(run["out"].rglob("crm-odata-v2-adapter.js")), tmp_path)
+    original = _sent("GET", f"{SVC}/LeadSet?$select=Subject")
+    edited = _sent("GET", f"{API}/leads?$select=subject", call="CrmODataV2.open(r, ")
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+@needs_node
+def test_a_customer_cleared_through_both_navigation_properties_reads_equal(tmp_path):
+    cleared = '\'{"pc_account@odata.bind": null, "pc_lead@odata.bind": null}\''
+    original = _sent("POST", f"{SVC}/AccountSet", body="'{\"ParentCustomerId\": null}'")
+    prefer = '"Prefer", "return=representation"'
+    edited = _sent("POST", f"{API}/accounts", prefer, body=cleared)
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
