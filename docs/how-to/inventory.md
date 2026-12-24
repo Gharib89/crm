@@ -1374,7 +1374,8 @@ synchronous when it was not), so only `req.open(` becomes `CrmODataV2.open(req, 
 once per work package next to the patched files, defines `CrmODataV2` and an instance-level `responseText` getter that
 returns the v4 body in the v2 shape: `d.results`, `d.__count` (a string), `{Value}` for option sets and money (money as a
 string), `/Date(ms)/` dates, lookups as `{Id, LogicalName, Name}` (an empty option set, money or lookup keeps its object with null members, as v2 sent it), and an error as `{message: {lang, value}}`. It also sets the
-`OData-MaxVersion` and `OData-Version` headers and asks for the annotations the lookups need. A v2 reply carried `d.__next` for the next page; the adapter does not map `@odata.nextLink`, so a caller that follows pages sees the first one only. Entity set and attribute names
+`OData-MaxVersion` and `OData-Version` headers and asks for the annotations the lookups need, and it removes the braces from a record id in the
+address, which `getId()` returns, OData v2 took and the Web API answers 400 to. A v2 reply carried `d.__next` for the next page; the adapter does not map `@odata.nextLink`, so a caller that follows pages sees the first one only. Entity set and attribute names
 come from the target inventory (`--target-inventory DIR`, a v9 extract made with `--include-system`: see [Target inventory warnings](#target-inventory-warnings)), never from pluralising a name, and a `$select` is
 required because the v2 attribute spelling comes from it. A URL held in a variable converts the same way: convert follows each
 name in the `open` URL to its one assignment, in the call's own function or a function around it in the same file, and
@@ -1772,7 +1773,7 @@ it still writes only under `--out`, and applying a patch stays your `git apply`.
 ## Compare a script's behaviour before and after an edit
 
 ```bash
-crm --json inventory compare-behavior ./inventory --convert ./patches --out ./behaviour
+crm --json inventory compare-behavior ./inventory --convert ./patches --target-inventory ./target-inv --out ./behaviour
 crm inventory compare-behavior --original ./old/account.js --edited ./new/account.js --out ./behaviour-account
 ```
 
@@ -1794,15 +1795,15 @@ Each function reads one state:
 |---|---|
 | `equal` | it had at least one recorded effect, and both versions had the same ones |
 | `different` | an effect differs; `first_difference` holds the input set and what each version did |
-| `not_exercised` | no effect was recorded, so nothing was compared; `reason` says why |
+| `not_exercised` | nothing was compared: no effect was recorded, or the run [cannot judge a request](#compare-converted-odata-calls); `reason` says why |
 
 **`equal` proves no change in behaviour for the inputs that were tried, not that a conversion
 is complete.** A leftover `Xrm.Page` site reads `equal`, because the stand-in answers it in both
 versions. `crm inventory assess` is what finds a leftover site. `equal` is not proof on a form
 either: the stand-in is not the target.
 
-The inputs are eight fixed sets (text, a lookup, a number, yes, no, a date, an empty form and a
-form whose fields are absent), plus up to eight literals that each version compares a value
+The inputs are eight fixed sets, nine with a target inventory (text, a lookup, a number, yes, no, a date, an empty form, a
+form whose fields are absent, and values of each column's own type), plus up to eight literals that each version compares a value
 with. A branch none of them reaches is not compared, and `share_run` shows how much ran.
 Top-level code is the row `(load)`. A name another script defines is replaced by a stub that
 records calls, and the function's `stubbed` lists it.
@@ -1825,9 +1826,61 @@ context wherever it stands, and the other parameters get the original's values b
 run does not read the form or the ribbon, so it cannot tell whether the registration passes that
 context.
 
-**Not covered yet:** a script with an OData edit (its requests change by design) and an HTML
-page. Each is listed with the status `not_covered` and a reason, and none of its functions
-gets a state.
+**Not covered:** an HTML page, and a script with an OData edit when there is no
+`--target-inventory` or the one given records no entity set names. Each is listed with the status
+`not_covered` and a reason, and none of its functions gets a state.
+
+### Compare converted OData calls
+
+A call moved from OData v2 to the Web API sends another URL and another body by design. With
+`--target-inventory`, the same extract that `convert` takes, the run compares what the two requests
+ask for: the table, the key, the query (`$select`, `$filter`, `$orderby`, `$top`, a count) and, for a
+create, an update or a delete, the change to the record. One stand-in server answers both versions
+from the same made-up rows, the v2 request in the v2 shape and the Web API request in its own. So a
+converted read is `equal` only when the code that reads the answer also does the same.
+
+- **A name the target does not have reads `different`**: a table, a column, a query option or a
+  navigation property of the converted request. So does a request that a converted write can no longer send,
+  because the adapter refuses its body.
+- **The converted request may select more columns** than the original, not fewer. An original without a
+  `$select` asks for every column, so an edit that adds one reads `different`. Headers that belong to
+  either protocol are not compared, except a page size; any other header is. The options of a `fetch` are compared too, except one that states the browser's default. An `X-HTTP-Method` header on the
+  converted request, or a Web API version other than 8 or 9, reads `different`.
+- **A record id in braces reads `different`** in the key of a Web API address, because the target answers 400 to
+  it (seen on Dataverse online). `getId()` returns braces and OData v2 takes them. The adapter and
+  `Xrm.WebApi` remove them, a hand edit has to.
+- **Two Web API requests are compared as they were sent**, a target inventory or not: only a call that moved from
+  one protocol to the other is read by what it asks for.
+- **A filter keeps its parentheses.** `(Name eq 'a')` and `name eq 'a'` read `different`.
+- **It covers** `XMLHttpRequest`, with or without the adapter `convert` generates, `fetch` and
+  `Xrm.WebApi`, but not `Xrm.WebApi.offline`. With `--original` and `--edited` the adapter file beside either script is
+  used, and one made from the target inventory when there is none. Two that differ leave the script `not_covered`.
+- **A request the run cannot judge** leaves its function `not_exercised`, with the reason and both requests
+  in `first_difference`. That is an address given to other code (such as `$.ajax`), a query option it does
+  not read (such as `$expand`), a body another script builds, or a table or column the target inventory
+  lacks. A wrong column in the converted request still reads `different`, unless the original
+  names it too and the target inventory does not hold it. A call of the adapter that both versions
+  hold and the run cannot answer is `not_exercised` too, without a `first_difference`.
+- **An input v2 itself refuses** compares nothing, such as a text where the script puts a record's id.
+  `stopped` counts these. A request that v2 refuses with every input set leaves its function
+  `not_exercised`. The ninth input set gives each form column, and each parameter named like a column, a value
+  of its own type, so a write built from them has one body that v2 accepts.
+- **The made-up rows hold the selected columns only.** The primary key and the `@odata` annotations that
+  the Web API adds, and v2's `__metadata`, are not in them, so code that reads one of these is not proven.
+
+### Measure what a comparison would catch
+
+`--plant-faults` shows how much an `equal` is worth for a script. It plants up to 25 small wrong edits in
+the edited version, one at a time: a wrong column name, another text or number, an opposite condition, a call left
+out. For each it runs the comparison again and looks whether a function reads `different`. The faults exist
+only in the harness's memory, so neither the convert output nor `--out` holds a faulty script.
+
+Each script's `faults` holds `planted`, `caught`, their `share`, how many were `not_tried` (the time
+limit is two minutes a script, and a fault that makes the script fail to load is skipped) and `missed`: the `line`, the `kind`, the `code`, the `fault` put there and
+`why` it was missed. Read each missed line as code this run does not check, and test it another
+way. Some faults change nothing that matters, such as an `Accept` header the Web API does not need. A script
+where a function already reads `different` gets no faults, and `reason` says so. A missed fault does not
+change the exit code.
 
 `data` holds `ran`, `command`, `note`, `counts` per state, `out` and one `scripts` entry each:
 
@@ -1836,12 +1889,13 @@ gets a state.
 | `name`, `original_sha256`, `edited_sha256` | the script and the hash of each version |
 | `status`, `reason` | `compared`, `not_covered` or `not_run` |
 | `functions` | one row per function: `name`, `state`, `effects`, `first_difference` or `reason`, and `stopped` and `stubbed` when they apply |
+| `faults` | with `--plant-faults`, the [planted faults](#measure-what-a-comparison-would-catch), else `null`; `data.faults` holds the totals |
 | `only_in_edited` | functions the original does not have, so there is nothing to compare |
 | `share_run` | the share of each version's statements that ran, 0 to 1 |
 | `evidence` | `path` (relative to `--out`) and `sha256` of the script's evidence file, which holds the recorded effects and, under `unreached`, the ranges of each version that never ran, as UTF-16 offsets |
 
 `--out` must be new or empty. It gets `harness.cjs`, `cases.json`, both versions of each
-script, `behavior.json` and one file per script under `evidence/`. A
+script (with its adapter, and `target.json` when there is a target inventory), `behavior.json` and one file per script under `evidence/`. A
 [verification result](#record-verification-results) cites an evidence file:
 `crm inventory results record --evidence` copies it beside the results file and stores its hash.
 
@@ -1900,7 +1954,8 @@ failed.
 **A check that lacks what it needs reads `not_run`, never `pass`:**
 
 - `same_behavior` without Node.js, on an HTML page, on an OData edit or a function that calls the OData
-  adapter, and where the run did not reach or exercise a site's function or a statement the edit changed;
+  adapter without `--target-inventory`, on an OData request [the run cannot
+  judge](#compare-converted-odata-calls), and where the run did not reach or exercise a site's function or a statement the edit changed;
 - `web_api_names` without `--target-inventory`, on an HTML page, where the file spells out no name, or where
   the target inventory cannot answer;
 - `finding_gone` on a form or ribbon site, since its finding is in XML this command does not read, and
@@ -1910,7 +1965,7 @@ failed.
 - `parses` where the original has syntax errors too and the edited file's are not the same ones.
 
 **Declare an intended behaviour change in the brief.** Each site has an `intended_change`, `null` as
-written. Put the reason there as text, and the function of that site alone may read `different`. The
+written. Put the reason there as text, and the function of that site alone may read `different`. It does not cover a request the run cannot judge. The
 output repeats the reason beside the difference.
 
 What to expect of the fixed rules:
@@ -1923,7 +1978,8 @@ What to expect of the fixed rules:
 - `no_dropped_code` counts the statements a rule matches, and the calls that replace them. It fails a
   deletion that is the whole fix, which a person accepts. It does not judge whether the new code does the same
   work: `same_behavior` does, for the inputs it tries.
-- `same_behavior` compares addresses as text. A `getServerUrl()` address made relative reads `different`,
+- `same_behavior` compares addresses as text, except where a call moved
+  [from OData v2 to the Web API](#compare-converted-odata-calls). In both, a `getServerUrl()` address made relative reads `different`,
   since on-premises the server address holds the organization's name: use `getClientUrl()`, or declare the
   change.
 

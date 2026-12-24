@@ -20,7 +20,7 @@ from crm.cli import cli
 from crm.tests.test_inventory_briefs import ODATA_RULE, _briefs, _site
 from crm.tests.test_inventory_briefs import org as org
 from crm.tests.test_inventory_check_edit import KINDS, RELATIONS, TABLES
-from crm.tests.test_inventory_convert_odata import _write
+from crm.tests.test_inventory_convert_odata import _target_records, _write
 
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 PAGE_RULE = "web-resource-xrm-page"
@@ -907,3 +907,115 @@ def test_a_fallback_for_the_page_object_is_replaced_by_the_form_context(judge):
     edited = f"function go(executionContext) {{\n{CONTEXT}}}\n"
     found = _statuses(judge.run(*_one(original, edited), "--no-run"))
     assert found["no_dropped_code"] == "pass"
+
+
+ASK = """function ask(id) {
+  var r = new XMLHttpRequest();
+  r.open("GET",
+    "/XRMServices/2011/OrganizationData.svc/AccountSet(guid'" + id + "')?$select=Name", true);
+  r.setRequestHeader("Accept", "application/json");
+  r.onreadystatechange = function () {
+    if (r.readyState === 4) { alert(JSON.parse(r.responseText).d.Name); }
+  };
+  r.send();
+}
+"""
+ASK_CLIENT_API = """function ask(id) {
+  Xrm.WebApi.retrieveRecord("account", id, "?$select=name").then(
+    function (row) { alert(row.name); }, function (e) { alert(undefined); });
+}
+"""
+ASK_ADAPTER = ASK.replace("r.open(", "CrmODataV2.open(r, ").replace(
+    "/XRMServices/2011/OrganizationData.svc/AccountSet(guid'\" + id + \"')?$select=Name",
+    '/api/data/v9.0/accounts(" + id + ")?$select=name',
+)
+
+
+def _asked(judge, original: str, edited: str, *flags: str) -> dict:
+    target = judge.root / "target"
+    _write(target, "cloud", _target_records(), KINDS, None)
+    res = judge.run(*_one(original, edited), "--target-inventory", str(target), *flags)
+    return _checks(res)["same_behavior"]
+
+
+@needs_node
+@pytest.mark.parametrize("edited", [ASK_CLIENT_API, ASK_ADAPTER], ids=["client-api", "adapter"])
+def test_a_right_odata_edit_passes_with_a_target_inventory(judge, edited):
+    original = ASK.replace(
+        "alert(JSON.parse(r.responseText).d.Name)",
+        "alert(r.status === 200 ? JSON.parse(r.responseText).d.Name : undefined)",
+    )
+    if edited is ASK_ADAPTER:
+        edited = edited.replace(
+            "alert(JSON.parse(r.responseText).d.Name)",
+            "alert(r.status === 200 ? JSON.parse(r.responseText).d.Name : undefined)",
+        )
+    found = _asked(judge, original, edited)
+    assert found["status"] == "pass", found
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("edited", "old", "new"),
+    [
+        (ASK_CLIENT_API, "=name", "=nam"),
+        (ASK_CLIENT_API, "row.name", "row.Name"),
+        (ASK_ADAPTER, "=name", "=nam"),
+        (ASK_ADAPTER, "accounts(", "account("),
+    ],
+    ids=["column", "row", "adapter-column", "adapter-set"],
+)
+def test_a_wrong_name_in_a_converted_odata_call_fails_with_a_target_inventory(
+    judge, edited, old, new
+):
+    assert old in edited
+    found = _asked(judge, ASK, edited.replace(old, new))
+    assert found["status"] == "fail" and "ask reads different" in found["failures"][0]["reason"]
+
+
+@needs_node
+def test_a_site_in_a_function_that_calls_the_adapter_is_judged_with_a_target_inventory(judge):
+    """The adapter beside --original answers it, so its callback runs."""
+    right = ASK_ADAPTER.replace("  var r", "  Xrm.Page.ui.close();\n  var r")
+    edited = right.replace("ask(id)", "ask(id, formContext)").replace("Xrm.Page", "formContext")
+    assert _asked(judge, right, edited)["status"] == "pass"
+    wrong = _asked(judge, right, edited.replace("d.Name", "d.Other"))
+    assert wrong["status"] == "fail", wrong
+
+
+@needs_node
+def test_an_odata_request_the_run_cannot_read_is_not_run_with_the_reason(judge):
+    original = ASK.replace("$select=Name", "$expand=Account_Contacts")
+    found = _asked(judge, original, ASK_CLIENT_API)
+    assert found["status"] == "not_run" and "$expand" in found["reasons"][0], found
+
+
+@needs_node
+def test_an_intended_change_does_not_cover_a_request_the_run_cannot_judge(judge):
+    """The declaration allows a difference the run saw, and this run saw none it can judge."""
+    original = ASK.replace("$select=Name", "$expand=Account_Contacts")
+    original, edited, (site,) = _one(original, ASK_CLIENT_API)
+    target = judge.root / "target"
+    _write(target, "cloud", _target_records(), KINDS, None)
+    sites = [site | {"intended_change": "it moves to the client API"}]
+    found = _checks(judge.run(original, edited, sites, "--target-inventory", str(target)))
+    reasons = " ".join(found["same_behavior"]["reasons"])
+    assert found["same_behavior"]["status"] == "not_run" and "cannot judge" in reasons, found
+    assert "reads different" not in reasons
+
+
+@needs_node
+def test_the_ranges_that_never_ran_do_not_move_when_the_adapter_loads(judge):
+    """The adapter is a script of its own: a shifted offset would name another line."""
+    hidden = "  if (window.never) { alert(1); }\n"
+    right = ASK_ADAPTER.replace("  r.send();\n", "  r.send();\n" + hidden)
+    found = _asked(judge, right, right.replace("alert(1)", "alert(nope.nope)"))
+    assert found["status"] == "not_run"
+    line = right[: right.index("window.never")].count("\n") + 1
+    assert f"did not compare: line {line} (original)" in " ".join(found["reasons"]), found
+
+
+@needs_node
+@pytest.mark.parametrize("change", [("  r.send();\n", ""), ("  r.open(", "  if (!r) r.open(")])
+def test_a_broken_odata_request_fails_with_a_target_inventory(judge, change):
+    assert _asked(judge, V2_REQUEST, V2_REQUEST.replace(*change))["status"] == "fail"

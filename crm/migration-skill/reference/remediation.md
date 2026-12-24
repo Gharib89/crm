@@ -101,7 +101,7 @@ an org: the steps that do are yours, each behind its gate. Do them in order and
 stop at the first gate that fails.
 
 1. Review each diff. Gate: you read it.
-2. `crm inventory compare-behavior` on the convert output, once the user agrees to run
+2. `crm inventory compare-behavior` on the convert output, with the target inventory convert took, once the user agrees to run
    the scripts' code on this machine. Gate: each `different` function is explained and
    the user accepts it. A `not_exercised` function and a `not_covered` or `not_run`
    script prove nothing: note them for the tests in step 6 and go on. Do the same when

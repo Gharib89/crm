@@ -20,7 +20,7 @@ from crm.core.inventory_applied import STATUSES as APPLIED_STATUSES
 from crm.core.inventory_applied import check_applied
 from crm.core.inventory_assess import CLASSES, TARGETS, assess, dump_findings, read_findings
 from crm.core.inventory_behavior import NOTE as BEHAVIOR_NOTE
-from crm.core.inventory_behavior import compare_behavior, read_convert_pairs, read_file_pair
+from crm.core.inventory_behavior import Pair, compare_behavior, read_convert_pairs, read_file_pair
 from crm.core.inventory_briefs import NOTE as BRIEFS_NOTE
 from crm.core.inventory_briefs import build_briefs
 from crm.core.inventory_convert import convert
@@ -28,6 +28,7 @@ from crm.core.inventory_diff import VERDICTS, diff_inventories, dump_diff, read_
 from crm.core.inventory_edit_check import check_edit
 from crm.core.inventory_edit_judge import judge_edit
 from crm.core.inventory_extract import Progress
+from crm.core.inventory_odata import read_target
 from crm.core.inventory_packages import (
     COMPAT_CLASSES,
     build_packages,
@@ -1354,6 +1355,18 @@ def inventory_check_applied_cmd(ctx: CLIContext, convert_out: Path, repo: Path):
     help="The same script after the edit; needs --original.",
 )
 @click.option(
+    "--target-inventory",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="A `crm inventory extract --include-system` folder of the v9 or Dataverse target org:"
+    " needed to compare an OData edit.",
+)
+@click.option(
+    "--plant-faults",
+    is_flag=True,
+    help="Also plant wrong edits in each edited script, one at a time and only in memory, and"
+    " report how many the comparison catches.",
+)
+@click.option(
     "--out",
     "out_dir",
     required=True,
@@ -1367,6 +1380,8 @@ def inventory_compare_behavior_cmd(
     convert_out: Path | None,
     original: Path | None,
     edited: Path | None,
+    target_inventory: Path | None,
+    plant_faults: bool,
     out_dir: Path,
 ):
     """Run original and edited scripts side by side and compare what they do: offline.
@@ -1377,12 +1392,24 @@ def inventory_compare_behavior_cmd(
     touched. Every function reachable from the page's global scope is called with the same inputs
     in both versions, and its field writes, saves, dialogs, requests, other recorded calls and
     return value are compared in order. A function reads `equal` (at least one recorded effect, all
-    the same), `different` (with its first differing effect) or `not_exercised` (no effect, with
-    the reason); `stopped` names what was not compared: the rest of a call that threw, did not end
-    or left too many delayed calls, and a returned function. `equal` proves no change in behaviour
-    for the inputs that were tried, not that a conversion is complete: a leftover `Xrm.Page` site
-    reads `equal`, and a value left in a script's own variables is not compared. A script with an
-    OData edit is `not_covered` yet.
+    the same), `different` (with its first differing effect) or `not_exercised` (no effect, or a
+    request the run cannot judge, with the reason); `stopped` names what was not compared: the rest
+    of a call that threw, did not end or left too many delayed calls, and a returned function.
+    `equal` proves no change in behaviour for the inputs that were tried, not that a conversion is
+    complete: a leftover `Xrm.Page` site reads `equal`, and a value left in a script's own variables
+    is not compared.
+
+    A script with an OData edit (a call moved from OData v2 to the Web API) is `not_covered`
+    without --target-inventory. With it, one stand-in server answers the requests of both versions
+    from the same made-up rows, each in its protocol's shape, and the requests are compared by
+    their table, key, query and record change, not by URL or body text. A name the target does
+    not have reads `different`. A request the run cannot judge leaves its function
+    `not_exercised`, with the reason and the two requests in `first_difference`.
+
+    With --plant-faults each script's `faults` holds how many wrong edits were `planted` and
+    `caught`, their `share`, the ones `not_tried`, and in `missed` each one no function read
+    `different` for, with its `line`, `kind`, `code`, the `fault` put there and `why`. A missed
+    fault does not change the exit code. No faulty script is written to a file.
 
     --out gets `harness.cjs`, `cases.json`, the scripts, `behavior.json` and one evidence file
     per script, returned as `evidence` (path relative to --out, and sha256) in the form a
@@ -1396,12 +1423,16 @@ def inventory_compare_behavior_cmd(
     given = sum(value is not None for value in (inventory, convert_out, original, edited))
     if given != 2 or not (by_convert or by_file):
         raise click.UsageError("Give INVENTORY with --convert, or --original with --edited.")
+    pairs: list[Pair] = []
+    sources = [target_inventory] if target_inventory is not None else []
     try:
+        target = read_target(target_inventory) if target_inventory is not None else None
         if inventory is not None and convert_out is not None:
-            pairs, sources = read_convert_pairs(inventory, convert_out), [inventory, convert_out]
+            pairs = read_convert_pairs(inventory, convert_out, target)
+            sources += [inventory, convert_out]
         elif original is not None and edited is not None:
-            pairs, sources = read_file_pair(original, edited), []
-        report = compare_behavior(pairs, out_dir, sources)
+            pairs = read_file_pair(original, edited, target)
+        report = compare_behavior(pairs, out_dir, sources, target, faults=plant_faults)
     except (InventoryError, OSError) as exc:
         ctx.emit(False, error=str(exc))
         return
@@ -1415,9 +1446,15 @@ def inventory_compare_behavior_cmd(
         )
         return
     rows, differences = report.table()
+    faults = report.faults
     meta = {
         **differences,
         "counts": ", ".join(f"{state} {n}" for state, n in report.counts.items()),
+        **(
+            {"planted faults": f"{faults['caught']} of {faults['planted']} caught"}
+            if faults
+            else {}
+        ),
         "note": BEHAVIOR_NOTE,
         "command": report.command,
         "out": str(out_dir),
@@ -1486,9 +1523,10 @@ def inventory_check_edit_cmd(
     `range` changed. `no_dropped_code`: no legacy statement was commented out, or deleted with
     nothing in its place. `web_api_names`: see below; needs --target-inventory. `same_behavior`:
     the side-by-side run of `compare-behavior` shows no function `different`, except the function
-    of a site whose `intended_change` in the brief says why. That run needs Node.js and RUNS THE
-    CODE of both files on this machine, with no security boundary: run only code you trust, or
-    give --no-run.
+    of a site whose `intended_change` in the brief says why. It judges an OData v2 call moved to
+    the Web API only with --target-inventory: without, it reads not_run. That run needs Node.js
+    and RUNS THE CODE of both files on this machine, with no security boundary: run only code you
+    trust, or give --no-run.
 
     `web_api_names`, the only check without --brief: each table, entity set, column and navigation
     property the script spells out in a Web API URL, in `$select`, `$filter`, `$orderby` and

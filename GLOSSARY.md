@@ -668,10 +668,17 @@ _Avoid_: leftover, remaining issue, manual-review entry (a site a transform refu
 Running an original script and its edited version, offline, against the same recording
 stand-in with the same inputs, and comparing what each function did
 ([ADR 0039](docs/adr/0039-node-is-an-optional-external-tool.md)). A function reads `equal`
-(at least one recorded effect, all the same), `different` or `not_exercised` (no effect).
+(at least one recorded effect, all the same), `different` or `not_exercised` (no effect, or a request the run cannot judge).
 `equal` proves no change in behaviour for the inputs tried, never that a code conversion is
-complete: a leftover `Xrm.Page` site reads `equal`.
+complete: a leftover `Xrm.Page` site reads `equal`. An OData v2 request and the Web API request that
+took its place are compared by what they ask for, which needs a target inventory.
 _Avoid_: regression test, simulation, parity check.
+
+**Planted fault**:
+A small wrong edit the side-by-side run puts in its own copy of an edited script, in memory, to see whether
+the comparison notices. A caught fault makes a function read `different`; a missed one shows
+code that an `equal` does not cover.
+_Avoid_: mutation, mutant, injected bug.
 
 **Edit check**:
 Judging one file that a person or an agent edited, offline, without writing code or giving a score

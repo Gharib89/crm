@@ -181,12 +181,14 @@ held a patch (a warning on stderr names the reason counts).
 
 Run it on a convert output before applying the patches, and on a script you finished by hand without a
 review brief: `check-edit --brief` runs the same comparison for the others.
-**It runs the scripts' code with the user's rights:** get the user's agreement first.
+**It runs the scripts' code with the user's rights:** get the user's agreement first. Give it the target
+inventory convert took: a script with a converted OData call is not compared without one.
 
 Exit 0 can mean nothing was compared. Read each script's `status` first, since `counts` leaves
 out a script that was not compared, then each function's `state`:
 
-- `status` `not_covered` (an OData edit, an HTML page): it needs another test.
+- `status` `not_covered`: `reason` says whether a target inventory is missing. An HTML page needs
+  another test.
 - `status` `not_run`: `reason` says why. When `ran` is `false`, copy the `--out` folder to a
   machine with Node.js 18 or later and run `node harness.cjs` in it, then read `behavior.json`
   there. An older Node.js on this machine fails the command (exit 1) instead.
@@ -195,10 +197,14 @@ out a script that was not compared, then each function's `state`:
   reached, and `stopped` for the part of a call that was not compared. A value
   left in the script's own variables is not compared: read an edit to one by hand. It does
   not show that the script works on a form; `assess` finds the legacy calls still in it.
-- `not_exercised`: report it as unproven, with its `reason`.
+- `not_exercised`: report it as unproven, with its `reason`. One with a `first_difference` sends an OData
+  request the run cannot judge: compare the two requests there by hand.
 - An added context parameter gets the context wherever it stands: check the form or ribbon
   registration passes it.
 - `only_in_edited` names functions that had no original to compare with.
+
+Before you rest a claim on `equal`, run it again with `--plant-faults` and a new `--out`. Each `missed`
+row names a line the comparison does not check: read that line by hand, or report it as unproven.
 
 To cite a script's `evidence` in a verification result, pass the file to
 `crm inventory results record --evidence` (`reference/inventory-packages.md`).
