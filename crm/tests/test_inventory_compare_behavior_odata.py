@@ -944,3 +944,30 @@ def test_the_terminal_output_gives_the_reason_a_request_was_not_judged(tmp_path)
     res = CliRunner().invoke(cli, [*args, "--target-inventory", _target(tmp_path / "target")])
     assert "the query option $expand is not one this run reads" in res.stdout, res.output
     assert "OData read of account" in res.stdout, res.output
+
+
+def _fetched(address: str, options: str) -> str:
+    return f'function f() {{ fetch("{address}", {{ {options} }}); }}'
+
+
+@needs_node
+@pytest.mark.parametrize("old", [f"{API}/accounts?$select=name", f"{SVC}/AccountSet?$select=Name"])
+@pytest.mark.parametrize(
+    ("options", "changed", "state"),
+    [
+        ('credentials: "include"', 'credentials: "omit"', "different"),
+        ("", "keepalive: true", "different"),
+        ("", 'credentials: "same-origin"', "equal"),
+        (
+            'headers: new Headers({ "X-A": "1" })',
+            'headers: new Headers({ "X-A": "2" })',
+            "different",
+        ),
+        ('headers: [["X-A", "1"]]', 'headers: [["X-A", "2"]]', "different"),
+    ],
+    ids=["credentials", "keepalive", "default", "headers", "pairs"],
+)
+def test_the_options_of_a_fetch_are_compared(tmp_path, old, options, changed, state):
+    edited = _fetched(f"{API}/accounts?$select=name", changed)
+    res = _by_hand(tmp_path, _fetched(old, options), edited)
+    assert _states(_one(res)) == {"f": state}, res.output
