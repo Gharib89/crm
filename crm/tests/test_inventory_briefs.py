@@ -296,8 +296,10 @@ def test_a_ribbon_that_cannot_be_read_in_full_keeps_its_requirement(tmp_path, br
         "account": _diff_xml({"cmd.run": _call("run", "FirstPrimaryItemId")}),
         "contact": _diff_xml({"cmd.save": _call("onSave", "FirstPrimaryItemId")}),
     }
-    more = {"contact": f"{diffs['contact']}<"} if broken == "malformed" else None
-    run = _pipeline(tmp_path, ACCOUNT_JS, diffs, effective=more)
+    effective = dict(diffs)
+    if broken == "malformed":
+        effective["contact"] += "<"
+    run = _pipeline(tmp_path, ACCOUNT_JS, diffs, effective=effective)
     if broken == "missing":
         (record,) = [r for r in run["records"] if (r.kind, r.key) == ("ribbon", "contact")]
         (tmp_path / "inv" / record.artifacts[0].path).unlink()
