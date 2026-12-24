@@ -19,6 +19,7 @@ plug-in does not bridge two groups. Everything here reads files and touches no o
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import posixpath
 import re
@@ -81,7 +82,10 @@ _WR_TOKEN = re.compile(r"\$webresource:([^\"'<>\s&?#]+)", re.IGNORECASE)
 _WR_PATH = re.compile(r"[\"'][^\"'\s]*?/WebResources/([^\"'?#\s]+)[\"']", re.IGNORECASE)
 _WR_DYNAMIC = re.compile(r"(?:\$webresource:|/WebResources/)[\"']\s*\+", re.IGNORECASE)
 _OPEN_WR = re.compile(r"openWebResource\s*\(\s*([^,)]*)")
-_LITERAL = re.compile(r"([\"'])([^\"']+)\1")
+_LITERAL = re.compile(r"([\"'`])((?:(?!\$\{)[^\"'`])+)\1")
+"""A string or template literal without ``${``, which in any quotes means a run-time name."""
+_QUOTE_REF = re.compile(r"&(?:quot|apos|#34|#39|#x22|#x27);")
+"""A character reference for a quote, which an HTML event attribute's script may use."""
 _NAVIGATE_WR = re.compile(
     r"""(?<![\w$.])(["']?)webresourceName\1\s*:"""
     r"""|(?:\.\s*webresourceName|\[\s*(["'])webresourceName\2\s*\])\s*(?:\?\?|\|\||&&)?=(?![=>])"""
@@ -580,7 +584,7 @@ class _Refs:
         """Link the web resource a script opens by *expression*: a literal names it."""
         literal = _LITERAL.fullmatch(expression)
         if literal:
-            self.link_name(source, literal.group(2), "open_web_resource")
+            self.link_name(source, literal[2], "open_web_resource")
         else:
             self.unknown(source, "dynamic", expression)
 
@@ -746,12 +750,14 @@ def _web_resource(refs: _Refs, source: str, key: str, text: str) -> None:
     A relative ``src`` or ``href`` resolves against the web resource's own folder; an
     anchor, an absolute path or an ``.aspx`` platform page (``ClientGlobalContext.js.aspx``)
     names none. A ``webresourceName`` right after ``?`` is a ternary's variable, not a property.
+    Only the two opener scans read quote references as quotes; the others read the text as stored.
     """
-    for match in _OPEN_WR.finditer(text):
+    script = _QUOTE_REF.sub(lambda match: html.unescape(match[0]), text)
+    for match in _OPEN_WR.finditer(script):
         refs.open_name(source, match.group(1).strip())
-    for match in _NAVIGATE_WR.finditer(text):
-        if not text[: match.start()].rstrip(" \t").endswith("?"):
-            refs.open_name(source, _js_expression(text, match.end()))
+    for match in _NAVIGATE_WR.finditer(script):
+        if not script[: match.start()].rstrip(" \t").endswith("?"):
+            refs.open_name(source, _js_expression(script, match.end()))
     for match in _WR_DYNAMIC.finditer(text):
         refs.unknown(source, "dynamic", match.group(0))
     for name in _WR_PATH.findall(text):

@@ -1407,6 +1407,56 @@ def test_reading_a_webresource_name_opens_nothing(tmp_path, script):
     assert _script_edges(tmp_path, script) == set()
 
 
+_QUOTES = ["&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;"]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        f"openWebResource(`{_PAGE}`);",
+        f"Xrm.Navigation.openWebResource(`{_PAGE.upper()}`, null, {{width: 1}});",
+        f"navigateTo({{webresourceName: `{_PAGE}`, data: id}});",
+        f"p.webresourceName = `{_PAGE}`;",
+        *(f'<a onclick="openWebResource({q}{_PAGE}{q})">x</a>' for q in _QUOTES),
+        *(f'<a onclick="openWebResource({q}{_PAGE}{q}, d); run();">x</a>' for q in _QUOTES),
+        *(f'<a onclick="navigateTo({{webresourceName: {q}{_PAGE}{q}}})">x</a>' for q in _QUOTES),
+        *(
+            f'<a onclick="navigateTo({{webresourceName: {q}{_PAGE}{q}, data: id}})">x</a>'
+            for q in _QUOTES
+        ),
+        *(f'<a onclick="p.webresourceName = {q}{_PAGE}{q}; run();">x</a>' for q in _QUOTES),
+        *(
+            f'<a onclick="navigateTo({{{q}webresourceName{q}: {q}{_PAGE}{q}}})">x</a>'
+            for q in _QUOTES
+        ),
+    ],
+)
+def test_a_template_or_entity_quoted_name_opens_the_page(tmp_path, script):
+    assert _script_edges(tmp_path, script) == {_OPENED}
+
+
+@pytest.mark.parametrize(
+    ("script", "expression"),
+    [
+        ("openWebResource(`new_/html/${n}`);", "`new_/html/${n}`"),
+        ("navigateTo({webresourceName: `new_/html/${n}`});", "`new_/html/${n}`"),
+        ('<a onclick="openWebResource(&quot;new_/html/&quot; + n)">x</a>', '"new_/html/" + n'),
+        (
+            '<a onclick="navigateTo({webresourceName: &quot;new_/html/&quot; + n})">x</a>',
+            '"new_/html/" + n',
+        ),
+        ('s = `<a onclick="openWebResource(&quot;${page}&quot;)">x</a>`;', '"${page}"'),
+        ('s = `<a onclick="navigateTo({webresourceName: &#39;${page}&#39;})">x</a>`;', "'${page}'"),
+    ],
+)
+def test_a_built_template_or_entity_quoted_name_is_one_dynamic_unknown(
+    tmp_path, script, expression
+):
+    assert _script_edges(tmp_path, script) == {
+        Edge("web_resource:new_/nav.js", None, "unknown", "dynamic", expression)
+    }
+
+
 def test_a_missing_webresource_name_is_the_open_web_resource_unknown(tmp_path):
     name = "new_/gone.html"
     navigated = _script_edges(tmp_path / "a", f'navigateTo({{webresourceName: "{name}"}});')
