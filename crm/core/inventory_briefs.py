@@ -395,12 +395,10 @@ class _Context:
         return found
 
     def _read_form(self, record: Record) -> None:
-        self._unread.add((record.kind, record.key))
-        if not record.artifacts:
-            return
-        path = record.artifacts[0].path
-        text = self.file(record.kind, record.key, path).data
+        path = record.artifacts[0].path if record.artifacts else None
+        text = self.file(record.kind, record.key, path).data if path is not None else None
         if text is None:
+            self._unread.add((record.kind, record.key))
             return
         base: Row = {
             "kind": "form",
@@ -411,11 +409,11 @@ class _Context:
         }
         tags = form_handler_tags(text)
         if tags is None:
+            self._unread.add((record.kind, record.key))
             unread = {"enabled": None, "passes_execution_context": None, "line": None}
             for key in form_handler_names(text):
                 self._registered.setdefault(key, []).append({**base, **unread})
             return
-        self._unread.discard((record.kind, record.key))
         for t in tags:
             row = {
                 **base,
