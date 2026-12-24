@@ -9,6 +9,19 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.137.2 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Keep a substitution in any quotes a dynamic opener name
+  ([#1469](https://github.com/Gharib89/crm/pull/1469),
+  [`7600e8d`](https://github.com/Gharib89/crm/commit/7600e8d07e2050d91f8ae045f5f9b35abacbb2f6))
+
+- **inventory**: Read a template-literal or entity-quoted opener name as a literal
+  ([#1469](https://github.com/Gharib89/crm/pull/1469),
+  [`7600e8d`](https://github.com/Gharib89/crm/commit/7600e8d07e2050d91f8ae045f5f9b35abacbb2f6))
+
+
 ## v1.137.1 (2026-12-24)
 
 ### Bug Fixes
