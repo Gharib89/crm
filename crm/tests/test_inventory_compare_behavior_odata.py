@@ -456,6 +456,20 @@ def test_a_changed_adapter_is_refused(run, tmp_path):
     assert "crm-odata-v2-adapter.js does not match" in json.loads(res.stdout)["error"]
 
 
+@pytest.mark.parametrize("package", [[], {}, None, "other"])
+def test_a_ledger_entry_with_no_usable_package_is_refused(run, tmp_path, package):
+    out = tmp_path / "convert"
+    shutil.copytree(run["out"], out)
+    ledger = json.loads((out / "ledger.json").read_text(encoding="utf-8"))
+    for entry in ledger["entries"]:
+        entry["package"] = package
+    (out / "ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+    flags = ("--target-inventory", run["target"])
+    res = _compare(run, tmp_path / "out", *flags, convert_out=out)
+    assert res.exit_code == 1, res.output
+    assert "no adapter for the package" in json.loads(res.stdout)["error"]
+
+
 @needs_node
 def test_the_folder_runs_on_another_machine_with_its_target_and_adapter(run, tmp_path):
     _compare(run, tmp_path / "out", "--target-inventory", run["target"])

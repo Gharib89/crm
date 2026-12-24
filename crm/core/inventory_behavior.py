@@ -229,7 +229,8 @@ def read_file_pair(original: Path, edited: Path, target: Target | None = None) -
 def _ledger_adapter(ledger_path: Path, ledger: dict[str, Any], package: object) -> str:
     """The text of *package*'s adapter, checked against the hash the ledger records."""
     adapters = ledger.get("adapters")
-    entry = cast(dict[object, Any], adapters).get(package) if isinstance(adapters, dict) else None
+    known = cast(dict[str, Any], adapters) if isinstance(adapters, dict) else {}
+    entry = known.get(package) if isinstance(package, str) else None
     found = cast(dict[str, Any], entry) if isinstance(entry, dict) else {}
     rel = found.get("file")
     if not isinstance(rel, str):
