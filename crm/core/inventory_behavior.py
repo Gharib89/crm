@@ -6,8 +6,9 @@ machine it runs the harness, which writes ``behavior.json`` and one evidence fil
 without it the folder and the command are the whole result, and the same command on another
 machine writes the same files. The harness does the comparing, so both ways give one answer.
 
-A script holding an OData edit is listed as not covered: its requests change by design, and
-comparing them needs the generated adapter and the target's names.
+An OData edit changes the requests by design, so comparing them needs the target inventory's names
+(`inventory_behavior_odata`) and the generated adapter; without a target such a script is listed as
+not covered.
 """
 
 from __future__ import annotations
@@ -38,9 +39,11 @@ from crm.core.inventory import (
     sha256_hex,
 )
 from crm.core.inventory_applied import ledger_file, read_ledger
+from crm.core.inventory_behavior_faults import plant
 from crm.core.inventory_behavior_harness import HARNESS
+from crm.core.inventory_behavior_odata import target_model
 from crm.core.inventory_convert import LEDGER_NAME
-from crm.core.inventory_odata import ADAPTER_GLOBAL
+from crm.core.inventory_odata import ADAPTER_GLOBAL, ADAPTER_NAME, Target, unspelled, whole_adapter
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -66,6 +69,8 @@ class Pair:
     original: bytes
     edited: bytes
     not_covered: str | None = None
+    adapter: str | None = None
+    """The generated adapter's text, for a script that calls it."""
 
 
 def effect_text(effect: object) -> str:
@@ -93,6 +98,18 @@ class BehaviorReport:
     def ok(self) -> bool:
         return self.counts["different"] == 0
 
+    @property
+    def faults(self) -> dict[str, Any] | None:
+        """The planted faults of every script together, None when none were asked for."""
+        found = [cast(dict[str, Any], s["faults"]) for s in self.scripts if s["faults"]]
+        if not found:
+            return None
+        planted, caught, left = (
+            sum(f[k] for f in found) for k in ("planted", "caught", "not_tried")
+        )
+        share = round(caught / planted, 3) if planted else None
+        return {"planted": planted, "caught": caught, "share": share, "not_tried": left}
+
     def warning(self) -> str | None:
         """What to say on stderr when part of the run, or all of it, compared nothing."""
         if self.node is None:
@@ -107,7 +124,9 @@ class BehaviorReport:
         return None
 
     def table(self) -> tuple[list[list[str]], dict[str, str]]:
-        """Return one terminal row per function, and each first difference by its function."""
+        """Return one terminal row per function and per missed fault, and the full text of each
+        first difference and missed fault by where it is.
+        """
         rows: list[list[str]] = []
         differences: dict[str, str] = {}
         for script in self.scripts:
@@ -130,6 +149,16 @@ class BehaviorReport:
                 rows.append([f["state"], name, f["name"], ran, "; ".join(filter(None, notes))])
             for added in script["only_in_edited"]:
                 rows.append(["only_in_edited", name, added, ran, "nothing to compare it with"])
+            if faults := script["faults"]:
+                told = f"{faults['caught']} of {faults['planted']} planted faults caught"
+                notes = [told, faults.get("reason") or ""]
+                if faults["not_tried"]:
+                    notes.append(f"{faults['not_tried']} not tried")
+                rows.append(["faults", name, "", ran, "; ".join(filter(None, notes))])
+                for m in faults["missed"]:
+                    where = f"line {m['line']}, {m['kind']}"
+                    rows.append(["missed_fault", name, "", ran, where])
+                    differences[f"{name} {where} {m['code']}"] = f"now {m['fault']}: {m['why']}"
         return rows, differences
 
     def summary(self) -> dict[str, Any]:
@@ -138,6 +167,7 @@ class BehaviorReport:
             "command": self.command,
             "note": NOTE,
             "counts": self.counts,
+            "faults": self.faults,
             "scripts": list(self.scripts),
         }
 
@@ -149,31 +179,64 @@ def _read(path: Path) -> bytes:
         raise InventoryError(f"cannot read {path}: {exc.strerror or exc}") from exc
 
 
-def _odata_edit(original: bytes, edited: bytes) -> str | None:
-    """Why the pair holds an OData edit, or None.
+def _odata_edit(original: bytes, edited: bytes, target: Target | None) -> str | None:
+    """Why the pair's OData edit cannot be compared, or None when it can or there is none.
 
     Either convert routed a call through the adapter, or a hand edit changed how often the
     script names the v2 endpoint.
     """
     adapter = ADAPTER_GLOBAL.encode()
     if edited.count(adapter) != original.count(adapter):
-        return "an OData edit: a call goes through the generated adapter"
-    if len(V2_ENDPOINT.findall(edited)) != len(V2_ENDPOINT.findall(original)):
-        return "an OData edit: the number of OData v2 endpoint uses changed"
+        why = "an OData edit: a call goes through the generated adapter"
+    elif len(V2_ENDPOINT.findall(edited)) != len(V2_ENDPOINT.findall(original)):
+        why = "an OData edit: the number of OData v2 endpoint uses changed"
+    else:
+        return None
+    if target is None:
+        return f"{why}, and comparing it needs --target-inventory"
+    if target.unnamed or not target.entities:
+        return f"{why}, and the target inventory records no entity set names: extract it again"
     return None
 
 
-def read_file_pair(original: Path, edited: Path) -> list[Pair]:
+def read_file_pair(original: Path, edited: Path, target: Target | None = None) -> list[Pair]:
     """The one pair of a hand edit, named by the original's path.
+
+    A script that calls the adapter gets the one beside *original*, as `convert` lays it out, else
+    one made for every table of *target*.
 
     Raises:
         InventoryError: a file cannot be read.
     """
     a, b = normalize_text(_read(original)), normalize_text(_read(edited))
-    return [Pair(str(original), a, b, _odata_edit(a, b))]
+    adapter, why = None, _odata_edit(a, b, target)
+    if why is None and target is not None and ADAPTER_GLOBAL.encode() in a + b:
+        beside = original.parent / ADAPTER_NAME
+        if beside.is_file():
+            adapter = _read(beside).decode("utf-8", "replace")
+        else:
+            why, adapter = unspelled(a + b, target), whole_adapter(target)
+    return [Pair(str(original), a, b, why, adapter)]
 
 
-def read_convert_pairs(inventory: Path, convert_out: Path) -> list[Pair]:
+def _ledger_adapter(ledger_path: Path, ledger: dict[str, Any], package: object) -> str:
+    """The text of *package*'s adapter, checked against the hash the ledger records."""
+    adapters = ledger.get("adapters")
+    entry = cast(dict[object, Any], adapters).get(package) if isinstance(adapters, dict) else None
+    found = cast(dict[str, Any], entry) if isinstance(entry, dict) else {}
+    rel = found.get("file")
+    if not isinstance(rel, str):
+        raise InventoryError(f"{ledger_path}: it records no adapter for the package {package!r}")
+    path = ledger_file(ledger_path, rel)
+    text = _read(path)
+    if sha256_hex(text) != found.get("sha256"):
+        raise InventoryError(f"{path} does not match the sha256 the ledger records")
+    return text.decode("utf-8", "replace")
+
+
+def read_convert_pairs(
+    inventory: Path, convert_out: Path, target: Target | None = None
+) -> list[Pair]:
     r"""Each web resource *convert_out* patched, beside its text in *inventory*.
 
     A component patched in several work packages appears once per distinct patched text.
@@ -208,9 +271,14 @@ def read_convert_pairs(inventory: Path, convert_out: Path) -> list[Pair]:
             if sha256_hex(text) != entry.get(name):
                 raise InventoryError(f"{path} does not match the {name} the ledger records")
         page = record.fields.get("web_resource_type") != SCRIPT
-        why = "an HTML page, not a script" if page else _odata_edit(original, edited)
+        why = "an HTML page, not a script" if page else _odata_edit(original, edited, target)
+        adapter = None
+        if why is None and target is not None and ADAPTER_GLOBAL.encode() in edited:
+            adapter = _ledger_adapter(ledger_path, ledger, entry.get("package"))
         name = str(record.fields.get("name") or record.key)
-        pairs.setdefault((record.key, sha256_hex(edited)), Pair(name, original, edited, why))
+        pairs.setdefault(
+            (record.key, sha256_hex(edited)), Pair(name, original, edited, why, adapter)
+        )
     return list(pairs.values())
 
 
@@ -234,6 +302,13 @@ def _bound(pattern: Node | None) -> list[str]:
     return [name for child in pattern.named_children for name in _bound(child)]
 
 
+def _widths(text: bytes) -> list[int]:
+    """The UTF-16 offset of each byte offset of *text*, and of its end."""
+    return list(
+        accumulate((0 if b & 0xC0 == 0x80 else 2 if b >= 0xF0 else 1 for b in text), initial=0)
+    )
+
+
 def _side(text: bytes) -> dict[str, Any]:
     """What the harness needs of one version: its statements and its top-level lexical names.
 
@@ -242,9 +317,7 @@ def _side(text: bytes) -> dict[str, Any]:
     global object, so the harness cannot find it there.
     """
     root = parse("javascript", text)
-    width = list(
-        accumulate((0 if b & 0xC0 == 0x80 else 2 if b >= 0xF0 else 1 for b in text), initial=0)
-    )
+    width = _widths(text)
     starts: list[int] = []
     stack = [root]
     while stack:
@@ -262,7 +335,7 @@ def _side(text: bytes) -> dict[str, Any]:
     return {"sha256": sha256_hex(text), "statements": sorted(starts), "lexical": lexical}
 
 
-def _case(out: Path, n: int, pair: Pair) -> dict[str, Any]:
+def _case(out: Path, n: int, pair: Pair, faults: bool) -> dict[str, Any]:
     """Write one pair's scripts and return its case. The numbered folder keeps names apart."""
     why = pair.not_covered
     if why is None:
@@ -280,15 +353,29 @@ def _case(out: Path, n: int, pair: Pair) -> dict[str, Any]:
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
         (out / rel).write_bytes(text)
         case[label] = {"file": rel, **_side(text)}
+    if why is None and pair.adapter is not None:
+        case["adapter"] = f"scripts/{n:03}/{ADAPTER_NAME}"
+        (out / case["adapter"]).write_text(pair.adapter, encoding="utf-8", newline="")
+    if why is None and faults:
+        case["faults"] = plant(pair.edited, _widths(pair.edited))
     slug = re.sub(r"[^A-Za-z0-9.-]+", "_", Path(pair.name).name)[-60:]
     case["evidence"] = f"evidence/{n:03}-{slug}.json"
     return case
 
 
-def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) -> BehaviorReport:
+def compare_behavior(
+    pairs: Sequence[Pair],
+    out: Path,
+    sources: Sequence[Path],
+    target: Target | None = None,
+    *,
+    faults: bool = False,
+) -> BehaviorReport:
     """Write the harness and *pairs* under *out*, run it when Node is there, and read its report.
 
-    *sources* are the input folders, which *out* may not sit in.
+    *sources* are the input folders, which *out* may not sit in. *target* gives the names that an
+    OData edit is compared by; read the pairs with the same one. *faults* also plants wrong
+    edits in each edited script, in the harness's memory only, and counts the ones it catches.
 
     Raises:
         InventoryError: *out* is not empty or is inside a source, there is no pair, or the
@@ -300,8 +387,11 @@ def compare_behavior(pairs: Sequence[Pair], out: Path, sources: Sequence[Path]) 
     if not pairs:
         raise InventoryError("the convert output patches no web resource: nothing to compare")
     out.mkdir(parents=True, exist_ok=True)
-    cases = [_case(out, n, pair) for n, pair in enumerate(pairs, 1)]
-    body = {"schema_version": SCHEMA_VERSION, "note": NOTE, "scripts": cases}
+    cases = [_case(out, n, pair, faults) for n, pair in enumerate(pairs, 1)]
+    body: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "note": NOTE, "scripts": cases}
+    if target is not None:
+        body["target"] = "target.json"
+        (out / "target.json").write_text(json.dumps(target_model(target)), encoding="utf-8")
     (out / "cases.json").write_text(json.dumps(body, indent=1) + "\n", encoding="utf-8")
     harness = out / "harness.cjs"
     harness.write_text(HARNESS, encoding="utf-8", newline="")
@@ -340,4 +430,5 @@ def _unrun(case: dict[str, Any]) -> dict[str, Any]:
         "only_in_edited": [],
         "share_run": None,
         "evidence": None,
+        "faults": None,
     }

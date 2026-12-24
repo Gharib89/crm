@@ -1595,6 +1595,21 @@ _WRITE_KINDS = {
 """The adapter's write kind for each attribute type; any other type is "none" and throws."""
 
 
+def whole_adapter(target: Target) -> str:
+    """The adapter for every table of *target* that `unspelled` does not name."""
+    named = [e for e in target.entities.values() if e.set_name and e.unwritable is None]
+    return render_adapter({u for e in named for u in _written(e, target)}, target.clears_lookups)
+
+
+def unspelled(text: bytes, target: Target) -> str | None:
+    """Why no adapter can be made for the Web API addresses *text* spells out, or None."""
+    called = {m.decode() for m in re.findall(rb"/api/data/v[\d.]+/(\w+)", text)}
+    for e in target.entities.values():
+        if e.set_name in called and e.unwritable is not None:
+            return e.unwritable
+    return None
+
+
 def render_adapter(used: set[Used], clears_lookups: bool = False) -> str:
     """The adapter module for the attributes *used* by a work package's rewritten calls;
     *clears_lookups* is `Target.clears_lookups`.

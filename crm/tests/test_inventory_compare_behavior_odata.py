@@ -1,0 +1,451 @@
+"""`crm inventory compare-behavior` over converted OData v2 calls, and its planted faults.
+
+The scripts are made up. The converted ones come from the real `assess`, `packages` and `convert`
+pipeline, so the harness loads the adapter convert wrote. Every case asserts on the command's
+JSON output and on the files it wrote.
+"""
+
+# pyright: basic
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from crm.cli import cli
+from crm.core import inventory_assess as assess
+from crm.core.inventory_packages import build_packages, write_packages
+from crm.core.inventory_source_map import map_source
+from crm.tests.test_inventory_convert import _record
+from crm.tests.test_inventory_convert_odata import SVC, _target_records, _write
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+KINDS = ("entity", "attribute", "relationship")
+API = "/api/data/v9.0"
+READ = f"""function load() {{
+  var req = new XMLHttpRequest();
+  req.open("GET", "{SVC}/AccountSet?$select=Name,Revenue,StatusCode,ParentCustomerId,CreatedOn"
+    + "&$filter=substringof('a', Name) and StatusCode/Value eq 1&$orderby=Name desc&$top=2", false);
+  req.setRequestHeader("Accept", "application/json");
+  req.send();
+  var rows = JSON.parse(req.responseText).d.results;
+  for (var i = 0; i < rows.length; i++) {{
+    alert(rows[i].Name + rows[i].Revenue.Value + rows[i].StatusCode.Value + rows[i].CreatedOn);
+    if (rows[i].ParentCustomerId.Id) {{ alert(rows[i].ParentCustomerId.Name); }}
+  }}
+}}
+"""
+BY_KEY = f"""function one() {{
+  var id = Xrm.Page.data.entity.getId();
+  var req = new XMLHttpRequest();
+  req.open("GET", "{SVC}/AccountSet(guid'" + id + "')?$select=Name", true);
+  req.onreadystatechange = function () {{
+    if (req.readyState !== 4 || req.status !== 200) {{ return; }}
+    alert(JSON.parse(req.responseText).d.Name);
+  }};
+  req.send();
+}}
+"""
+WRITES = f"""var body = {{ Name: "Acme", Revenue: {{ Value: "10.5" }}, StatusCode: {{ Value: 2 }},
+  ParentCustomerId: {{ Id: "11111111-1111-1111-1111-111111111111", LogicalName: "account" }},
+  new_OpenDate: "/Date(1577836800000)/" }};
+function add() {{
+  var req = new XMLHttpRequest();
+  req.open("POST", "{SVC}/AccountSet", false);
+  req.setRequestHeader("Accept", "application/json");
+  req.send(JSON.stringify(body));
+  if (req.status === 201) {{ alert(JSON.parse(req.responseText).d.AccountId); }}
+}}
+function change() {{
+  var req = new XMLHttpRequest();
+  req.open("POST", "{SVC}/AccountSet(guid'" + Xrm.Page.data.entity.getId() + "')", false);
+  req.setRequestHeader("X-HTTP-Method", "MERGE");
+  req.send(JSON.stringify(body));
+  if (req.status === 204) {{ alert("changed"); }}
+}}
+function remove() {{
+  var req = new XMLHttpRequest();
+  req.open("POST", "{SVC}/AccountSet(guid'" + Xrm.Page.data.entity.getId() + "')", false);
+  req.setRequestHeader("X-HTTP-Method", "DELETE");
+  req.send();
+  alert(req.status);
+}}
+"""
+SCRIPTS = {"new_/read.js": READ, "new_/one.js": BY_KEY, "new_/writes.js": WRITES}
+
+
+def _target(folder: Path, platform: str = "cloud", records=None) -> str:
+    _write(folder, platform, _target_records() if records is None else records, KINDS)
+    return str(folder)
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    """The output of the real pipeline over `SCRIPTS`."""
+    root = tmp_path_factory.mktemp("odata-behavior")
+    folder = root / "inv"
+    folder.mkdir()
+    records = [_record(name, text, folder) for name, text in SCRIPTS.items()]
+    _write(folder, "crm2011", records, ("web_resource",))
+    target = _target(root / "target")
+    (root / "findings.json").write_text(
+        assess.dump_findings(assess.assess(folder, "online")), encoding="utf-8"
+    )
+    (root / "repo").mkdir()
+    findings = assess.read_findings(root / "findings.json")
+    built = build_packages(folder, map_source(folder, root / "repo"), None, findings)
+    write_packages(built, root / "packages")
+    args = ["--json", "inventory", "convert", str(folder), "--target-inventory", target]
+    args += ["--findings", str(root / "findings.json"), "--packages", str(root / "packages")]
+    res = CliRunner().invoke(cli, [*args, "--out", str(root / "out")])
+    assert res.exit_code == 0, res.output
+    ledger = json.loads((root / "out" / "ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in ledger["entries"]} == {"patched"}
+    return {"root": root, "folder": folder, "out": root / "out", "target": target, "ledger": ledger}
+
+
+def _compare(run: dict, out: Path, *flags: str, convert_out: Path | None = None):
+    args = ["--json", "inventory", "compare-behavior", str(run["folder"])]
+    args += ["--convert", str(convert_out or run["out"]), "--out", str(out), *flags]
+    return CliRunner().invoke(cli, args)
+
+
+def _scripts(res) -> dict[str, dict]:
+    return {s["name"]: s for s in json.loads(res.stdout)["data"]["scripts"]}
+
+
+def _states(script: dict) -> dict[str, str]:
+    return {f["name"]: f["state"] for f in script["functions"]}
+
+
+def _by_hand(root: Path, original: str, edited: str, *flags: str, target: str | None = "cloud"):
+    """Compare two texts; *target* is the platform of the made-up target inventory."""
+    (root / "a.js").write_text(original, encoding="utf-8")
+    (root / "b.js").write_text(edited, encoding="utf-8")
+    args = ["--json", "inventory", "compare-behavior", "--original", str(root / "a.js")]
+    args += ["--edited", str(root / "b.js"), "--out", str(root / "out")]
+    if target is not None:
+        args += ["--target-inventory", _target(root / "target", target)]
+    return CliRunner().invoke(cli, [*args, *flags])
+
+
+def _one(res) -> dict:
+    (script,) = _scripts(res).values()
+    return script
+
+
+@needs_node
+def test_a_converted_read_whose_caller_sees_the_same_shape_reads_equal(run, tmp_path):
+    res = _compare(run, tmp_path / "out", "--target-inventory", run["target"])
+    assert res.exit_code == 0, res.output
+    scripts = _scripts(res)
+    assert _states(scripts["new_/read.js"]) == {"load": "equal"}, scripts["new_/read.js"]
+    assert _states(scripts["new_/one.js"]) == {"one": "equal"}, scripts["new_/one.js"]
+
+
+@needs_node
+def test_converted_writes_are_compared_by_the_record_change(run, tmp_path):
+    res = _compare(run, tmp_path / "out", "--target-inventory", run["target"])
+    script = _scripts(res)["new_/writes.js"]
+    assert _states(script) == {"add": "equal", "change": "equal", "remove": "equal"}, script
+    evidence = json.loads((tmp_path / "out" / script["evidence"]["path"]).read_text("utf-8"))
+    runs = {t["name"]: t["runs"][0] for t in evidence["traces"]}
+    changes = {"name": "Acme", "revenue": 10.5, "statuscode": 2, "new_opendate": "2020-01-01"}
+    for name, what in (("add", "OData create of account"), ("change", "OData update of account")):
+        for side in ("original", "edited"):
+            effect = runs[name][side][0]
+            assert effect["what"] == what
+            assert effect["args"][0]["change"].items() >= changes.items()
+    assert runs["remove"]["edited"][0]["what"] == "OData delete of account"
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("$select=name,", "$select=nam,"),
+        ("$select=name,revenue", "$select=name"),
+        ("contains(name", "contains(createdon"),
+        ("$orderby=name desc", "$orderby=name asc"),
+        ("statuscode eq 1", "statuscode eq 2"),
+        ("$top=2", "$top=1"),
+        ("/accounts?", "/leads?"),
+        ("/accounts?", "/account?"),
+        ("CrmODataV2.open(req, ", "req.open("),
+        ("rows[i].Name +", "rows[i].name +"),
+    ],
+)
+def test_a_wrong_name_or_option_in_the_converted_read_reads_different(run, tmp_path, old, new):
+    entry = next(e for e in run["ledger"]["entries"] if e["name"] == "new_/read.js")
+    patched = run["out"] / entry["files"]["patched"]
+    text = patched.read_text(encoding="utf-8")
+    assert old in text
+    shutil.copy(patched.parent / "crm-odata-v2-adapter.js", tmp_path)
+    res = _by_hand(tmp_path, READ, text.replace(old, new))
+    assert res.exit_code == 1, res.output
+    assert _states(_one(res)) == {"load": "different"}
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('Name: "Acme"', 'Name: "Acne"'),
+        ('"10.5"', '"10.6"'),
+        ("Value: 2", "Value: 3"),
+        ("111111111111", "111111111112"),
+        ('LogicalName: "account"', 'LogicalName: "lead"'),
+        ("1577836800000", "1577923200000"),
+        ("  Name:", "  Bogus:"),
+        ('"PATCH"', '"POST"'),
+    ],
+)
+def test_a_wrong_change_in_the_converted_write_reads_different(run, tmp_path, old, new):
+    entry = next(e for e in run["ledger"]["entries"] if e["name"] == "new_/writes.js")
+    patched = run["out"] / entry["files"]["patched"]
+    text = patched.read_text(encoding="utf-8").replace("{ Name:", "{\n  Name:")
+    assert old in text
+    shutil.copy(patched.parent / "crm-odata-v2-adapter.js", tmp_path)
+    res = _by_hand(tmp_path, WRITES, text.replace(old, new))
+    assert res.exit_code == 1, res.output
+    assert "different" in _states(_one(res)).values()
+
+
+def test_without_a_target_inventory_an_odata_edit_is_not_covered(run, tmp_path):
+    scripts = _scripts(_compare(run, tmp_path / "out"))
+    for script in scripts.values():
+        assert script["status"] == "not_covered" and script["functions"] == []
+        assert "OData" in script["reason"] and "--target-inventory" in script["reason"]
+
+
+def test_a_target_with_no_entity_set_names_leaves_an_odata_edit_not_covered(tmp_path):
+    records = _target_records()
+    for r in records:
+        r.fields.pop("entity_set_name", None)
+    target = _target(tmp_path / "bare", records=records)
+    edited = READ.replace("req.open(", "CrmODataV2.open(req, ")
+    res = _by_hand(tmp_path, READ, edited, "--target-inventory", target, target=None)
+    script = _one(res)
+    assert script["status"] == "not_covered" and "no entity set names" in script["reason"]
+
+
+KEYED = f"{SVC}/AccountSet(guid'\" + id + \"')?$select=Name"
+XHR = f"""function f(id) {{
+  var r = new XMLHttpRequest();
+  r.open("GET", "{KEYED}", true);
+  r.onreadystatechange = function () {{
+    if (r.readyState === 4 && r.status === 200) {{ alert(JSON.parse(r.responseText).d.Name); }}
+  }};
+  r.send();
+}}"""
+CLIENT_API = """function f(id) {
+  Xrm.WebApi.retrieveRecord("account", id, "?$select=name").then(
+    function (row) { alert(row.name); }, function () {});
+}"""
+FETCH = f"""function f(id) {{
+  fetch("https://internalcrm.contoso.local/Contoso{API}/accounts(" + id + ")?$select=name")
+    .then(function (r) {{ if (!r.ok) {{ throw r; }} return r.json(); }})
+    .then(function (row) {{ alert(row.name); }}, function () {{}});
+}}"""
+
+
+@needs_node
+@pytest.mark.parametrize("edited", [CLIENT_API, FETCH.replace("+ id", "+ id.slice(1, -1)")])
+def test_a_request_moved_by_hand_to_another_api_is_compared(tmp_path, edited):
+    script = _one(_by_hand(tmp_path, XHR, edited))
+    assert _states(script) == {"f": "equal"}, script
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("=name", "=nam"), ("row.name", "row.Name"), ('"account"', '"accounts"'), (" id,", ' "1",')],
+)
+def test_a_wrong_name_in_a_client_api_call_reads_different(tmp_path, old, new):
+    assert old in CLIENT_API
+    res = _by_hand(tmp_path, XHR, CLIENT_API.replace(old, new))
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}
+
+
+AJAX = f"""function f(id) {{
+  $.ajax({{ url: "{KEYED}", success: function (d) {{ alert("done"); }} }});
+}}"""
+AJAX_NOW = AJAX.replace(KEYED, f'{API}/accounts(" + id + ")?$select=name')
+FROM_ELSEWHERE = f"""function f() {{
+  var r = new XMLHttpRequest();
+  r.open("POST", "{SVC}/AccountSet", true);
+  r.send(JSON.stringify(theBodyOfAnotherScript));
+}}"""
+FROM_ELSEWHERE_NOW = FROM_ELSEWHERE.replace(
+    f'r.open("POST", "{SVC}/AccountSet"', f'CrmODataV2.open(r, "POST", "{API}/accounts"'
+)
+EXPAND = XHR.replace("=Name", "=Name&$expand=Account_Contacts")
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("original", "edited", "why"),
+    [
+        (FROM_ELSEWHERE, FROM_ELSEWHERE_NOW, "the body is not a JSON object"),
+        (AJAX, AJAX_NOW, "to other code, whose answer the run does not give"),
+        (EXPAND, CLIENT_API, "the query option $expand is not one this run reads"),
+        (XHR.replace("=Name", "=Bogus"), CLIENT_API, "Bogus is not a column of account"),
+        (XHR.replace("AccountSet", "FooSet"), CLIENT_API, "FooSet is not a table"),
+        (
+            XHR.replace("AccountSet(guid'\" + id", "AccountSet(guid'x\" + id"),
+            CLIENT_API,
+            "holds no id",
+        ),
+    ],
+    ids=["unknown-body", "other-code", "option", "column", "table", "never-valid"],
+)
+def test_a_request_the_run_cannot_judge_is_not_exercised_with_the_reason(
+    tmp_path, original, edited, why
+):
+    res = _by_hand(tmp_path, original, edited)
+    (row,) = _one(res)["functions"]
+    assert res.exit_code == 0 and row["state"] == "not_exercised", row
+    assert why in row["reason"]
+
+
+@needs_node
+def test_a_wrong_name_in_an_address_other_code_gets_reads_different(tmp_path):
+    res = _by_hand(tmp_path, AJAX, AJAX_NOW.replace("=name", "=nam"))
+    assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}
+
+
+FORM_WRITE = f"""function save() {{
+  var form = Xrm.Page;
+  var body = {{
+    Name: form.getAttribute("name").getValue(),
+    StatusCode: {{ Value: form.getAttribute("statuscode").getValue() }}
+  }};
+  var r = new XMLHttpRequest();
+  r.open("POST", "{SVC}/AccountSet", false);
+  r.send(JSON.stringify(body));
+  alert(r.status);
+}}"""
+
+
+@needs_node
+def test_a_write_of_form_values_is_compared_with_values_of_each_columns_type(tmp_path):
+    """The input sets that give every column one kind of value never make a body v2 accepts."""
+    edited = FORM_WRITE.replace(
+        f'r.open("POST", "{SVC}/AccountSet"', f'CrmODataV2.open(r, "POST", "{API}/accounts"'
+    )
+    (row,) = _one(_by_hand(tmp_path, FORM_WRITE, edited))["functions"]
+    assert row["state"] == "equal" and "is no status" in row["stopped"], row
+
+
+@needs_node
+def test_the_adapter_shifts_no_offset_of_the_code_that_never_ran(run, tmp_path):
+    script = _scripts(_compare(run, tmp_path / "out", "--target-inventory", run["target"]))
+    evidence = tmp_path / "out" / script["new_/read.js"]["evidence"]["path"]
+    never = json.loads(evidence.read_text(encoding="utf-8"))["unreached"]
+    assert never == {"original": [], "edited": []}
+
+
+def _tree(folder: Path) -> dict[str, str]:
+    files = (p for p in sorted(folder.rglob("*")) if p.is_file())
+    return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+
+
+@needs_node
+def test_planted_faults_are_counted_per_script_and_never_written(run, tmp_path):
+    before = _tree(run["out"])
+    out = tmp_path / "out"
+    res = _compare(run, out, "--target-inventory", run["target"], "--plant-faults")
+    assert res.exit_code == 0, res.output
+    scripts = _scripts(res)
+    for script in scripts.values():
+        faults = script["faults"]
+        assert faults["planted"] == faults["caught"] + len(faults["missed"]) > 5
+        assert faults["share"] == round(faults["caught"] / faults["planted"], 3)
+        for missed in faults["missed"]:
+            assert missed["line"] and missed["kind"] and missed["code"] and missed["why"]
+        assert "equal" in _states(script).values()
+    total = json.loads(res.stdout)["data"]["faults"]
+    assert total["planted"] == sum(s["faults"]["planted"] for s in scripts.values())
+    assert _tree(run["out"]) == before
+    for edited in out.rglob("edited.js"):
+        assert hashlib.sha256(edited.read_bytes()).hexdigest() in {
+            s["edited_sha256"] for s in scripts.values()
+        }
+    kinds = {f["kind"] for c in json.loads((out / "cases.json").read_text("utf-8"))["scripts"]
+             for f in c["faults"]}  # fmt: skip
+    assert {"wrong name", "changed text", "changed number", "call left out"} <= kinds
+
+
+@needs_node
+def test_a_missed_fault_is_listed_with_its_line_and_the_reason(tmp_path):
+    text = """function f() {
+  alert("said");
+  if (window.never === "é𝒳") { alert("unsaid"); }
+  var unused = 5;
+  console.log("quiet");
+}"""
+    res = _by_hand(tmp_path, text, text, "--plant-faults", target=None)
+    faults = _one(res)["faults"]
+    assert res.exit_code == 0 and faults["not_tried"] == 0
+    missed = {(m["line"], m["kind"], m["code"]): m["why"] for m in faults["missed"]}
+    assert missed == {
+        (3, "changed text", '"é𝒳"'): "no recorded effect changed",
+        (3, "changed text", '"unsaid"'): "this code never ran",
+        (3, "call left out", 'alert("unsaid")'): "this code never ran",
+        (4, "changed number", "5"): "no recorded effect changed",
+    }
+    assert faults["caught"] == 3
+
+
+@needs_node
+def test_no_fault_is_planted_where_a_function_already_reads_different(tmp_path):
+    res = _by_hand(tmp_path, "function f() { alert(1); }", "function f() { alert(2); }",
+                   "--plant-faults", target=None)  # fmt: skip
+    faults = _one(res)["faults"]
+    assert res.exit_code == 1 and faults["planted"] == 0 and faults["not_tried"] == 2
+    assert "reads different" in faults["reason"]
+
+
+@needs_node
+def test_the_table_lists_the_missed_faults(tmp_path):
+    (tmp_path / "a.js").write_text("function f() { alert(1); var b = 5; }", encoding="utf-8")
+    args = ["inventory", "compare-behavior", "--original", str(tmp_path / "a.js")]
+    args += ["--edited", str(tmp_path / "a.js"), "--out", str(tmp_path / "out"), "--plant-faults"]
+    res = CliRunner().invoke(cli, args, env={"COLUMNS": "300"})
+    assert res.exit_code == 0 and "missed_fault" in res.output
+    assert "2 of 3" in res.output and "now (5 + 1): no recorded effect changed" in res.output
+
+
+def test_an_adapter_call_on_a_table_with_no_schema_names_is_not_covered(tmp_path):
+    """Made up from such a target, the adapter would answer with names no caller reads."""
+    original = READ.replace("AccountSet", "LeadSet")
+    edited = f'function load() {{ CrmODataV2.open(req, "GET", "{API}/leads?$select=subject"); }}'
+    script = _one(_by_hand(tmp_path, original, edited))
+    assert script["status"] == "not_covered" and "schema names" in script["reason"]
+
+
+def test_a_changed_adapter_is_refused(run, tmp_path):
+    copy = tmp_path / "convert"
+    shutil.copytree(run["out"], copy)
+    next(copy.rglob("crm-odata-v2-adapter.js")).write_text("changed", encoding="utf-8")
+    out = tmp_path / "out"
+    res = _compare(run, out, "--target-inventory", run["target"], convert_out=copy)
+    assert res.exit_code == 1 and not out.exists()
+    assert "crm-odata-v2-adapter.js does not match" in json.loads(res.stdout)["error"]
+
+
+@needs_node
+def test_the_folder_runs_on_another_machine_with_its_target_and_adapter(run, tmp_path):
+    _compare(run, tmp_path / "out", "--target-inventory", run["target"])
+    first = json.loads((tmp_path / "out" / "behavior.json").read_text(encoding="utf-8"))
+    (tmp_path / "out").rename(tmp_path / "moved")
+    argv = ["node", str(tmp_path / "moved" / "harness.cjs")]
+    done = subprocess.run(argv, check=False, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads((tmp_path / "moved" / "behavior.json").read_text(encoding="utf-8")) == first

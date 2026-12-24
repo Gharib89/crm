@@ -29,7 +29,7 @@ from crm.core.code_parse import error_count, parse
 from crm.core.code_text import HTML, SCRIPT, live_code
 from crm.core.inventory import InventoryError, normalize_text, sha256_hex
 from crm.core.inventory_assess import ContentPattern, Rule, content_rule, load_rules
-from crm.core.inventory_behavior import V2_ENDPOINT, compare_behavior, effect_text, read_file_pair
+from crm.core.inventory_behavior import compare_behavior, effect_text, read_file_pair
 from crm.core.inventory_briefs import SCHEMA_VERSION
 from crm.core.inventory_edit_check import (
     Check,
@@ -40,7 +40,7 @@ from crm.core.inventory_edit_check import (
     web_api_names,
 )
 from crm.core.inventory_html import inline_code, inline_errors
-from crm.core.inventory_odata import ADAPTER_GLOBAL
+from crm.core.inventory_odata import ADAPTER_GLOBAL, read_target
 from crm.core.inventory_review import is_statement
 from crm.core.inventory_transforms import definitions, walk
 
@@ -332,17 +332,6 @@ def _acts(statement: Node) -> bool:
         named = {n.id for n in map(node.child_by_field_name, fields) if n}
         stack.extend(n for n in node.children if n.id not in named)
     return False
-
-
-def _is_converted(original: object, edited: object) -> bool:
-    """Whether two effects are an OData v2 request and the request that took its place."""
-    if not isinstance(original, dict) or not isinstance(edited, dict):
-        return False
-    return (
-        V2_ENDPOINT.search(effect_text(cast(object, original)).encode()) is not None
-        and cast(dict[str, Any], edited)["kind"] in ("request", "call")
-        and re.search(r"/api/data/|\bWebApi\b", effect_text(cast(object, edited))) is not None
-    )
 
 
 def _pick(nodes: Sequence[Node], wanted: Counter[str] | Sequence[Node]) -> list[Node]:
@@ -750,13 +739,14 @@ class _Judge:
                 failures.append(Failure(node.start_point.row + 1, why))
         return failures
 
-    def same_behavior(self, original: Path, edited: Path) -> Check:
+    def same_behavior(self, original: Path, edited: Path, target_inventory: Path | None) -> Check:
         name = "same_behavior"
         with tempfile.TemporaryDirectory(prefix="crm-check-edit-") as folder:
             try:
-                pairs = read_file_pair(original, edited)
+                target = read_target(target_inventory) if target_inventory is not None else None
+                pairs = read_file_pair(original, edited, target)
                 out = Path(folder) / "run"
-                (script,) = compare_behavior(pairs, out, ()).scripts
+                (script,) = compare_behavior(pairs, out, (), target).scripts
                 seen = script["evidence"]
                 trace: dict[str, Any] = (
                     json.loads((out / seen["path"]).read_text("utf-8")) if seen else {}
@@ -783,22 +773,22 @@ class _Judge:
         failures: list[Failure] = []
         unproven: list[str] = []
         for fn, row in rows.items():
-            if row["state"] != "different":
+            diff = row.get("first_difference")
+            if diff is None:
                 continue
-            diff = row["first_difference"]
             what = "; ".join(f"{side}: {effect_text(diff[side])}" for side in _SIDES)
             if fn in declared:
                 notes.append(f"{fn} reads different, as its brief intends ({declared[fn]}): {what}")
-            elif _is_converted(diff["original"], diff["edited"]):
+            elif row["state"] == "not_exercised":
                 unproven.append(
                     f"{fn} sends an OData v2 request in the original and another one now, which the"
-                    f" run cannot judge: {what}"
+                    f" run cannot judge ({row['reason']}): {what}"
                 )
             else:
                 failures.append(Failure(lines.get(fn), f"{fn} reads different: {what}"))
         if failures:
             return Check(name, "fail", tuple(notes), failures=tuple(failures))
-        unproven += self._unwatched(rows, trace) + self._unreached(rows, trace)
+        unproven += self._unwatched(rows, trace, target is not None) + self._unreached(rows, trace)
         named = {(t.function or "").removeprefix("window.") for t in self.targets}
         for fn, row in rows.items():
             if row.get("stopped") and fn in named:
@@ -807,8 +797,12 @@ class _Judge:
             notes.append(f"only the edited file has {', '.join(added)}, so nothing was compared")
         return Check(name, "not_run" if unproven else "pass", tuple(unproven + notes))
 
-    def _unwatched(self, rows: dict[str, dict[str, Any]], trace: dict[str, Any]) -> list[str]:
-        """Why the run says nothing about a site's function."""
+    def _unwatched(
+        self, rows: dict[str, dict[str, Any]], trace: dict[str, Any], adapted: bool
+    ) -> list[str]:
+        """Why the run says nothing about a site's function; *adapted* is whether it loaded the
+        OData adapter.
+        """
         out: list[str] = []
         runs = {t["name"]: t["runs"] for t in trace.get("traces", ())}
         named = [t for t in self.targets if t.function]
@@ -818,8 +812,10 @@ class _Judge:
             if row is None:
                 out.append(f"the run cannot reach {fn}, so its behaviour was not compared")
             elif row["state"] == "not_exercised":
+                if row.get("first_difference"):
+                    continue
                 out.append(f"{fn} was not exercised: {row['reason']}")
-            elif ADAPTER_GLOBAL.encode() in self.before.data[low:high]:
+            elif not adapted and ADAPTER_GLOBAL.encode() in self.before.data[low:high]:
                 out.append(f"{fn} calls the OData adapter, whose answer the run does not give")
             elif row.get("stopped") and all(
                 any(e["kind"] == "throw" for e in r["original"]) for r in runs.get(fn, ())
@@ -848,7 +844,8 @@ class _Judge:
                 if raw_text(node).strip(";") == "return":
                     continue
                 homes = [n for n in text.enclosing(node) if n in rows] or ["(load)"]
-                if any(rows[n]["state"] != "not_exercised" for n in homes if n in rows):
+                seen = [rows[n] for n in homes if n in rows]
+                if any(r["state"] != "not_exercised" or r.get("first_difference") for r in seen):
                     parts = self._missed(text, node, missed)
                 else:
                     own = [node, *_own(node)]
@@ -934,7 +931,7 @@ def judge_edit(
         "no_dropped_code": judge.no_dropped_code,
         "web_api_names": lambda: _names(after, target_inventory),
         "same_behavior": lambda: (
-            judge.same_behavior(original, script)
+            judge.same_behavior(original, script, target_inventory)
             if run
             else Check("same_behavior", "not_run", ("--no-run was given",))
         ),
