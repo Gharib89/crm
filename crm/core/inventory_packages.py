@@ -82,8 +82,8 @@ _WR_TOKEN = re.compile(r"\$webresource:([^\"'<>\s&?#]+)", re.IGNORECASE)
 _WR_PATH = re.compile(r"[\"'][^\"'\s]*?/WebResources/([^\"'?#\s]+)[\"']", re.IGNORECASE)
 _WR_DYNAMIC = re.compile(r"(?:\$webresource:|/WebResources/)[\"']\s*\+", re.IGNORECASE)
 _OPEN_WR = re.compile(r"openWebResource\s*\(\s*([^,)]*)")
-_LITERAL = re.compile(r"([\"'])([^\"']+)\1|`((?:(?!\$\{)[^`])+)`")
-"""A quoted string, or a template literal with no substitution: the name is one of its groups."""
+_LITERAL = re.compile(r"([\"'`])((?:(?!\$\{)[^\"'`])+)\1")
+"""A string or template literal without ``${``, which in any quotes means a run-time name."""
 _QUOTE_REF = re.compile(r"&(?:quot|apos|#34|#39|#x22|#x27);")
 """A character reference for a quote, which an HTML event attribute's script may use."""
 _NAVIGATE_WR = re.compile(
@@ -584,7 +584,7 @@ class _Refs:
         """Link the web resource a script opens by *expression*: a literal names it."""
         literal = _LITERAL.fullmatch(expression)
         if literal:
-            self.link_name(source, literal[2] or literal[3], "open_web_resource")
+            self.link_name(source, literal[2], "open_web_resource")
         else:
             self.unknown(source, "dynamic", expression)
 
@@ -750,6 +750,7 @@ def _web_resource(refs: _Refs, source: str, key: str, text: str) -> None:
     A relative ``src`` or ``href`` resolves against the web resource's own folder; an
     anchor, an absolute path or an ``.aspx`` platform page (``ClientGlobalContext.js.aspx``)
     names none. A ``webresourceName`` right after ``?`` is a ternary's variable, not a property.
+    Only the two opener scans read quote references as quotes; the others read the text as stored.
     """
     script = _QUOTE_REF.sub(lambda match: html.unescape(match[0]), text)
     for match in _OPEN_WR.finditer(script):

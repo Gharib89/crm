@@ -1445,6 +1445,8 @@ def test_a_template_or_entity_quoted_name_opens_the_page(tmp_path, script):
             '<a onclick="navigateTo({webresourceName: &quot;new_/html/&quot; + n})">x</a>',
             '"new_/html/" + n',
         ),
+        ('s = `<a onclick="openWebResource(&quot;${page}&quot;)">x</a>`;', '"${page}"'),
+        ('s = `<a onclick="navigateTo({webresourceName: &#39;${page}&#39;})">x</a>`;', "'${page}'"),
     ],
 )
 def test_a_built_template_or_entity_quoted_name_is_one_dynamic_unknown(
