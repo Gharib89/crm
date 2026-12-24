@@ -9,6 +9,49 @@ Conventional Commit messages; new version sections are inserted below this line.
 
 <!-- version list -->
 
+## v1.134.0 (2026-12-24)
+
+### Bug Fixes
+
+- **inventory**: Check-edit follows an address held in a name the script never declares
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit follows an address on through a second name and reads a shorthand
+  property ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit follows no name through a call that can change it
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit lists an address that gets more text elsewhere and rules no lookup out
+  unread ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit lists run-time text joined to the end of a finished URL part
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit lists what it cannot follow and no longer fails valid scripts
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit reads a version built in pieces and excuses only the key that changes
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+- **inventory**: Check-edit rules no column out from a --solution target and reads later alternate
+  keys ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+### Features
+
+- **inventory**: Check-edit finds Web API names the target does not have
+  ([#1462](https://github.com/Gharib89/crm/pull/1462),
+  [`bb29c0b`](https://github.com/Gharib89/crm/commit/bb29c0b7c8a8ce472f9800d973d97819e2ccf447))
+
+
 ## v1.133.1 (2026-12-23)
 
 ### Bug Fixes
