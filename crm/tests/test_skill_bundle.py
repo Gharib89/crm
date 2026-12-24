@@ -36,6 +36,7 @@ EXPECTED_REFERENCES = {
     "inventory-assess.md",
     "inventory-packages.md",
     "inventory-convert.md",
+    "inventory-briefs.md",
     "customization-lifecycle.md",
     "customizations-as-code.md",
     "dataverse-mcp.md",

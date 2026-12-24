@@ -78,7 +78,8 @@ unknown and keep its `manual-review` entries as tasks. Then work from the ledger
 - **Each review brief is a task.** Run `crm inventory briefs` on the convert output, the packages
   and the target inventory: it covers every `manual-review` entry and every `manual_review` item of a
   `patched` entry, one brief per code shape, the ones that unblock most first. None is
-  dropped, and none is patched by guessing.
+  dropped, and none is patched by guessing. The `crm` skill's briefs page
+  (`inventory-briefs.md`) says how to work one.
 - **Each entry's `notes`** go in the report as a later step: the calls rely on an API
   Microsoft lists as deprecated or does not support.
 - **Each package under `adapters`** needs the adapter uploaded and published
