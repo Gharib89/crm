@@ -27,11 +27,22 @@ The owner approved Node as an optional external tool on 2026-12-23.
   the scripts run with the rights of the user who runs the command. The help, the harness
   header and the docs say to run only code you trust.
 
+- **2026-12-24, OData edits are compared by meaning
+  ([#1440](https://github.com/Gharib89/crm/issues/1440)).** The harness holds a stand-in server that reads an
+  OData v2 request and a Web API request into one form, by the target inventory's names, and answers both
+  from the same made-up rows. Its v2 shapes are written apart from the generated adapter, so
+  a fault in the adapter reads `different` too. A request it cannot read is never `equal`: the
+  function reads `not_exercised` with the reason.
+- **Planted faults stay in the harness's memory.** `cases.json` lists each as a splice, and no faulty script
+  is written, so none can reach a convert output or a repository.
+
 ## Considered options
 
 - **A JavaScript engine as a Python dependency.** Rejected: it changes the PyInstaller bundle
   on every platform, for one verb that most users never run.
 - **A headless browser.** Rejected: a far larger tool to install, and the form API would still
   need a stand-in, because no org is touched.
+- **Comparing the URL and body text of an OData edit.** Rejected: both change by design, so every
+  converted call would read `different`.
 - **Exit 1 without Node.** Rejected: exit 1 means a function reads `different`. A run that
   compared nothing warns instead, as `check-applied` does for `nothing_checked`.

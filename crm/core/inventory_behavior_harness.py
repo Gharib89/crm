@@ -895,13 +895,14 @@ function weigh(x, y, sources, model) {
   const { server: from, select: wanted, ...left } = a.args[0], { server: to, select: given, ...right } = b.args[0];
   const own = (headers) => text(Object.keys(headers || {}).filter((k) => !PROTOCOL_HEADER.test(k)).sort().map((k) => [k, headers[k]]));
   const agree = a.what === b.what && text(sorted(left)) === text(sorted(right))
-    && (!from || !to || inOrg(from) === inOrg(to))
+    && (!from || to === undefined || inOrg(from) === inOrg(to))
     && (!given || (wanted ? wanted.every((c) => given.includes(c)) : true))
     && own(p.headers) === own(q.headers);
   if (!agree) return verdict;
   return passed ? { how: "lacks", why: PASSED } : { how: "same" };
 }
-/* An address without a server is one of the page's own, as is one that spells the page's out. */
+/* The path before the endpoint, which holds the organization on-premises. An original without one
+   may gain it, but not lose it. */
 const inOrg = (server) => server.replace(/^https:\/\/internalcrm\.contoso\.local(?=\/|$)/, "");
 const sorted = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 

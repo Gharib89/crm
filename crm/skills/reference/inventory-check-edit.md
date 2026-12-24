@@ -28,7 +28,9 @@ the file its `in` names, the edited one or the original. These checks need more 
 - `no_dropped_code`: put the working replacement in, and delete legacy code you left in a comment. Where
   the statement has no use and deleting it is the whole fix, no edit passes this check: hand the site to
   the user with that reason. Keep one call per removed call: calls joined in a loop fail it.
-- `same_behavior`: fix the code until the function reads the same. Where the difference is right, the
+- `same_behavior`: fix the code until the function reads the same. It judges a converted OData call only
+  with the target inventory; where `reasons` still says the run cannot judge a request, compare the two
+  requests it shows by hand and report the check as unproven. Where the difference is right, the
   user decides, through `intended_change` in the brief (`reference/inventory-briefs.md`).
 
 Done when `result` is `pass`, the names are resolved as below, and each other `not_run` check is

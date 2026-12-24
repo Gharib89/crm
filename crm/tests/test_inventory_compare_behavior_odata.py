@@ -273,6 +273,20 @@ def test_a_wrong_name_in_a_client_api_call_reads_different(tmp_path, old, new):
     assert res.exit_code == 1 and _states(_one(res)) == {"f": "different"}
 
 
+@needs_node
+def test_an_address_that_loses_the_organization_reads_different(tmp_path):
+    """On-premises the path before the endpoint names it."""
+    server = XHR.replace(f'"{SVC}', f'Xrm.Page.context.getClientUrl() + "{SVC}')
+    kept = server.replace("r.open(", "CrmODataV2.open(r, ").replace(
+        KEYED, f'{API}/accounts(" + id + ")?$select=name'
+    )
+    assert server != XHR and kept != server
+    (tmp_path / "kept").mkdir()
+    assert _states(_one(_by_hand(tmp_path / "kept", server, kept))) == {"f": "equal"}
+    lost = kept.replace("Xrm.Page.context.getClientUrl() + ", "")
+    assert _states(_one(_by_hand(tmp_path, server, lost))) == {"f": "different"}
+
+
 AJAX = f"""function f(id) {{
   $.ajax({{ url: "{KEYED}", success: function (d) {{ alert("done"); }} }});
 }}"""
