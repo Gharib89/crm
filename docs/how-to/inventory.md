@@ -1844,7 +1844,7 @@ converted read is `equal` only when the code that reads the answer also does the
   because the adapter refuses its body.
 - **The converted request may select more columns** than the original, not fewer. An original without a
   `$select` asks for every column, so an edit that adds one reads `different`. Headers that belong to
-  either protocol are not compared, except a page size; any other header is. An `X-HTTP-Method` header on the
+  either protocol are not compared, except a page size; any other header is. The options of a `fetch` are compared too, except one that states the browser's default. An `X-HTTP-Method` header on the
   converted request, or a Web API version other than 8 or 9, reads `different`.
 - **A record id in braces reads `different`** in the key of a Web API address, because the target answers 400 to
   it (seen on Dataverse online). `getId()` returns braces and OData v2 takes them. The adapter and

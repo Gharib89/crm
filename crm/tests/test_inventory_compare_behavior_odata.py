@@ -958,6 +958,7 @@ def _fetched(address: str, options: str) -> str:
         ('credentials: "include"', 'credentials: "omit"', "different"),
         ("", "keepalive: true", "different"),
         ("", 'credentials: "same-origin"', "equal"),
+        ("", 'signal: null, integrity: "", priority: "auto"', "equal"),
         (
             'headers: new Headers({ "X-A": "1" })',
             'headers: new Headers({ "X-A": "2" })',
@@ -965,9 +966,26 @@ def _fetched(address: str, options: str) -> str:
         ),
         ('headers: [["X-A", "1"]]', 'headers: [["X-A", "2"]]', "different"),
     ],
-    ids=["credentials", "keepalive", "default", "headers", "pairs"],
+    ids=["credentials", "keepalive", "default", "empty", "headers", "pairs"],
 )
 def test_the_options_of_a_fetch_are_compared(tmp_path, old, options, changed, state):
     edited = _fetched(f"{API}/accounts?$select=name", changed)
     res = _by_hand(tmp_path, _fetched(old, options), edited)
     assert _states(_one(res)) == {"f": state}, res.output
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("sync", "setting", "option"),
+    [("true", " r.timeout = 5;", "timeout: 5"), ("false", "", "async: false")],
+    ids=["timeout", "async"],
+)
+def test_a_request_setting_that_fetch_ignores_is_no_match(tmp_path, sync, setting, option):
+    address = f"{SVC}/AccountSet?$select=Name"
+    original = f"""function f() {{
+  var r = new XMLHttpRequest();
+  r.open("GET", "{address}", {sync});{setting}
+  r.send();
+}}"""
+    edited = _fetched(f"{API}/accounts?$select=name", option)
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "different"}

@@ -578,10 +578,10 @@ __ODATA__
     fetch(target, options) {
       const given = options || {}, headers = {}, settings = {};
       for (const k of Object.keys(given.headers || {})) headers[k.toLowerCase()] = given.headers[k];
-      const usual = { credentials: "same-origin", mode: "cors", cache: "default", redirect: "follow", keepalive: false };
+      const usual = { credentials: "same-origin", mode: "cors", cache: "default", redirect: "follow", keepalive: false, signal: null, integrity: "", referrer: "about:client", referrerPolicy: "", priority: "auto" };
       for (const k of Object.keys(given)) if (!["method", "headers", "body"].includes(k) && given[k] !== undefined && given[k] !== usual[k]) settings[k] = given[k];
       const served = odata && odata.serve(given.method || "GET", String(target), headers, given.body, true);
-      if (served) { Object.assign(served.effect.args[0], describe(settings, [])); keep(served.effect); }
+      if (served) { if (Object.keys(settings).length) served.effect.args[0].options = describe(settings, []); keep(served.effect); }
       if (served && served.reply) {
         const { status, statusText, text, headers: back } = served.reply;
         return settled({ ok: status < 400, status, statusText, headers: { get: (k) => back[String(k).toLowerCase()] || null }, json: () => settled(text).then(JSON.parse), text: () => settled(text) });
