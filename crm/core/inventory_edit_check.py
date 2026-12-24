@@ -195,14 +195,14 @@ class EditReport:
         ]
 
     def rows(self) -> list[list[Any]]:
-        """One terminal row per check, or per failure of one: check, status, line and reason."""
+        """One terminal row per failure and reason of a check, or one for a check with neither."""
         out: list[list[Any]] = []
         for c in self.checks:
             for f in c.failures:
                 where = "" if f.text == "edited" else f"{f.line} ({f.text})"
                 out.append([c.check, c.status, where or f.line or "", f.reason])
-            if c.reasons or not c.failures:
-                out.append([c.check, c.status, "", "; ".join(c.reasons)])
+            for reason in c.reasons or ([] if c.failures else [""]):
+                out.append([c.check, c.status, "", reason])
         return out
 
     def error(self) -> str | None:

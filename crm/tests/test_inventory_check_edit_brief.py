@@ -507,6 +507,14 @@ def test_the_terminal_output_shows_each_check_and_the_answer(judge):
     assert "not `complete`" in text and "fail" in text
 
 
+@needs_node
+def test_the_terminal_output_shows_a_reason_in_full(judge):
+    res = judge.run(ORIGINAL, EDITED, _on_load_sites())
+    (reason,) = _checks(res)["same_behavior"]["reasons"]
+    res = judge.run(ORIGINAL, EDITED, _on_load_sites(), json_mode=False)
+    assert len(reason) > 40 and reason in res.output
+
+
 def test_nothing_is_written(judge):
     judge.run(ORIGINAL, EDITED, _on_load_sites())
     before = {p.name for p in judge.root.iterdir()}
@@ -533,3 +541,18 @@ def test_a_brief_that_briefs_wrote_is_judged(org, tmp_path):
     found = _statuses(res)
     assert [found[c] for c in CHECKS[:5]] == ["pass"] * 5
     assert found["same_behavior"] == "not_run"
+
+
+def test_an_unmodified_file_never_passes_for_any_site_that_briefs_wrote(org, tmp_path):
+    result = _briefs(org["root"], tmp_path / "briefs")
+    read = {}
+    for brief in result["briefs"]:
+        path = str(tmp_path / "briefs" / f"{brief['id']}.json")
+        for site in brief["sites"]:
+            place = site["range"] or site["edit_file"]
+            file = str(org["out"] / place["path"])
+            args = ["--json", "inventory", "check-edit", file, "--original", file, "--no-run"]
+            res = CliRunner().invoke(cli, [*args, "--brief", path, "--site", site["id"]])
+            assert res.exit_code in (0, 1), res.output
+            read[site["id"]] = _statuses(res)["finding_gone"]
+    assert set(read.values()) == {"fail", "not_run"}

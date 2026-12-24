@@ -1541,9 +1541,8 @@ def inventory_check_edit_cmd(
     }
     headers = ["state", "line", "kind", "name", "looked up on", "reason"]
     if briefs:
-        ctx.emit(
-            True, table={"headers": ["check", "status", "line", "reason"], "rows": report.rows()}
-        )
+        head = ["check", "status", "line", "reason"]
+        ctx.skin.table(head, report.rows(), max_col_width=sys.maxsize)
     if names or not briefs:
         ctx.emit(True, table={"headers": headers, "rows": names})
     meta = {**counts, "result": report.result, "note": report.note}
