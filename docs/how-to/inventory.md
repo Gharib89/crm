@@ -1858,7 +1858,8 @@ converted read is `equal` only when the code that reads the answer also does the
 - **A request the run cannot judge** leaves its function `not_exercised`, with the reason and both requests
   in `first_difference`. That is an address given to other code (such as `$.ajax`), a query option it does
   not read (such as `$expand`), a body another script builds, or a table or column the target inventory
-  lacks. A wrong column in the converted request that the original does not name still reads `different`. A call of the adapter that both versions
+  lacks. A wrong column in the converted request still reads `different`, unless the original
+  names it too and the target inventory does not hold it. A call of the adapter that both versions
   hold and the run cannot answer is `not_exercised` too, without a `first_difference`.
 - **An input v2 itself refuses** compares nothing, such as a text where the script puts a record's id.
   `stopped` counts these. A request that v2 refuses with every input set leaves its function

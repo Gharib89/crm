@@ -64,16 +64,17 @@ SERVICE = r"""
     const iso = (ms) => new RealDate(ms).toISOString();
     const decoded = (text) => { try { return decodeURIComponent(text); } catch (e) { return text; } };
     /* The lines of the script that lead to this request and what it asks without its run-time
-       values, so one call is not taken for another. */
+       values, so one call is not taken for another. A null stays: it is often a branch of its own.
+       A value may hold anything, such as the brackets in the text of a Date. */
     function callOf(headers, sent, body) {
       const most = Error.stackTraceLimit;
       Error.stackTraceLimit = 100;
       const lines = String(new Error().stack).match(/(?:original|edited)\.js:\d+:\d+/g);
       Error.stackTraceLimit = most;
       const [path, query = ""] = decoded(sent).split("?");
-      const asks = query.replace(/'(?:[^']|'')*'/g, "''").replace(/ (eq|ne|gt|ge|lt|le) (?:(?! (?:and|or) |[)&]).)*/g, " $1 ").replace(/(\$top=)[^&]*/g, "$1");
+      const asks = query.replace(/'(?:[^']|'')*'/g, "''").replace(/ (eq|ne|gt|ge|lt|le) (?!null\b)(?:(?! (?:and|or) |&).)*/g, " $1 ").replace(/(\$top=)[^&]*/g, "$1");
       let keys = [];
-      try { keys = Object.keys(JSON.parse(body)).sort(); } catch (e) { /* no JSON object */ }
+      try { const given = JSON.parse(body); keys = Object.keys(given).sort().map((k) => [k, given[k] === null]); } catch (e) { /* no JSON object */ }
       return stringify([lines, sent.split(" ")[0], headers["x-http-method"], path.replace(/\(.*\)/, "()").replace(/^.*\//, ""), asks, keys]);
     }
     const kindOf = (table, column) => tables[table].attrs[column][1];
@@ -139,7 +140,7 @@ SERVICE = r"""
         } else {
           const before = wrong.length;
           out.push(v4Column(table, name, wrong));
-          if (wrong.length > before && /^\s+(eq|ne|gt|ge|lt|le)\s/.test(text.slice(at))) misnamed.push(name);
+          if (wrong.length > before && (/^\s+(eq|ne|gt|ge|lt|le)\s/.test(text.slice(at)) || /\b(contains|startswith|endswith) \($/.test(out.slice(0, -1).join(" ")))) misnamed.push(name);
         }
       }
       if (v2) {
@@ -315,6 +316,7 @@ SERVICE = r"""
           if (!v2 && /[{}]/.test(path[2])) { wrong.push(path[2]); found.args.id = path[2]; }
         }
         if (!found.table) { wrong.push(name); return found; }
+        asked.table = found.table;
         if (adapted && limits.madeUp && tables[found.table].stale) stop("unread", tables[found.table].stale);
         if (found.act === "read") {
           const { names, ...rest } = query(m[5], found.table, v2, wrong, asked.misnamed);

@@ -834,18 +834,19 @@ def test_a_name_that_only_the_target_inventory_lacks_is_not_exercised(tmp_path, 
 
 
 @needs_node
-@pytest.mark.parametrize("name", ["statuscode", "nam"])
+@pytest.mark.parametrize("name", ["statuscode eq 1", "nam eq 1", "contains(nam,'a')"])
 def test_a_wrong_filter_column_reads_different_when_the_original_cannot_be_read(tmp_path, name):
     original = _sent("GET", f"{SVC}/AccountSet?$expand=x&$filter=StatusCode/Value eq 1")
-    edited = _sent("GET", f"{API}/accounts?$filter={name} eq 1")
-    state = {"statuscode": "not_exercised", "nam": "different"}[name]
+    edited = _sent("GET", f"{API}/accounts?$filter={name}")
+    state = {"statuscode eq 1": "not_exercised"}.get(name, "different")
     assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": state}
 
 
 @needs_node
-def test_a_wrong_column_in_a_body_reads_different_when_the_original_cannot_be_read(tmp_path):
+@pytest.mark.parametrize("name", ["nam", "Name"])
+def test_a_wrong_column_in_a_body_reads_different_when_the_original_cannot_be_read(tmp_path, name):
     original = _sent("POST", f"{SVC}/AccountSet", body='\'{"Name": "a", "Other": 1}\'')
-    edited = _sent("POST", f"{API}/accounts", body='\'{"nam": "a", "other": 1}\'')
+    edited = _sent("POST", f"{API}/accounts", body=f'\'{{"{name}": "a", "other": 1}}\'')
     assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "different"}
 
 
@@ -864,3 +865,55 @@ def test_a_customer_cleared_through_both_navigation_properties_reads_equal(tmp_p
     prefer = '"Prefer", "return=representation"'
     edited = _sent("POST", f"{API}/accounts", prefer, body=cleared)
     assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+@needs_node
+@pytest.mark.parametrize("select", ["Name,_parentcustomerid_value", "name,parentcustomerid"])
+def test_a_column_left_in_its_v2_spelling_reads_different(tmp_path, select):
+    original = _sent("GET", f"{SVC}/AccountSet?$expand=x&$select=Name,ParentCustomerId")
+    edited = _sent("GET", f"{API}/accounts?$select={select}")
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "different"}
+
+
+@needs_node
+@pytest.mark.parametrize("more", ["", " and {} ne 7", " or ({} gt 7)"])
+def test_a_filter_on_a_value_of_the_form_reads_equal(tmp_path, more):
+    def text(address: str, column: str) -> str:
+        return f"""function f() {{
+  var v = Xrm.Page.getAttribute("custom").getValue();
+  var r = new XMLHttpRequest();
+  r.open("GET", "{address}&$filter={column} eq " + v + "{more.format(column)}", false);
+  r.send();
+}}"""
+
+    original = text(f"{SVC}/AccountSet?$select=Name", "Revenue/Value")
+    edited = text(f"{API}/accounts?$select=name", "revenue")
+    assert _states(_one(_by_hand(tmp_path, original, edited))) == {"f": "equal"}
+
+
+@needs_node
+@pytest.mark.parametrize("how", ["filter", "body"])
+def test_a_request_with_null_does_not_vouch_for_a_refused_one_with_an_id(tmp_path, how):
+    def text(method: str, address: str, body: str, shows: str) -> str:
+        return f"""function f() {{
+  var id = Xrm.Page.getAttribute("custom").getValue();
+  var r = new XMLHttpRequest();
+  r.open("{method}", {address}, false);
+  r.setRequestHeader("Prefer", "return=representation");
+  r.send({body});
+  alert(id ? "{shows}" : "none");
+}}"""
+
+    if how == "filter":
+        old = f"""id ? "{SVC}/AccountSet?$filter=ParentCustomerId/Id eq guid'" + id + "'" :
+    "{SVC}/AccountSet?$filter=ParentCustomerId/Id eq null\""""
+        new = f"""id ? "{API}/accounts?$filter=nothing eq guid'" + id + "'" :
+    "{API}/accounts?$filter=_parentcustomerid_value eq null\""""
+        original, edited = text("GET", old, "", "a"), text("GET", new, "", "wrong")
+    else:
+        old = 'JSON.stringify({ParentCustomerId: id ? {Id: id, LogicalName: "account"} : null})'
+        new = 'JSON.stringify({"pc_account@odata.bind": id ? "/nothing(" + id + ")" : null})'
+        original = text("POST", f'"{SVC}/AccountSet"', old, "a")
+        edited = text("POST", f'"{API}/accounts"', new, "wrong")
+    (row,) = _one(_by_hand(tmp_path, original, edited))["functions"]
+    assert row["state"] == "not_exercised" and "OData v2 refuses" in row["reason"], row

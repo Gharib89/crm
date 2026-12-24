@@ -897,8 +897,11 @@ function weigh(x, y, sources, model) {
   }
   if (p.protocol === q.protocol) return verdict;
   if (p.what && q.what && p.what !== q.what) return verdict;
-  /* A column the original names too is one the target inventory lacks, not a wrong one. */
-  const named = (n) => new RegExp("\\b" + n.replace(/^_(\w+)_value$/, "$1").replace(/\W/g, ".") + "\\b", "i").test(text(p.raw));
+  /* A column the original names too, and the target inventory lacks in every spelling, is not a wrong one. */
+  const named = (n) => {
+    const column = n.replace(/^_(\w+)_value$/, "$1");
+    return !(column.toLowerCase() in model.entities[q.table].attrs) && new RegExp("\\b" + column.replace(/\W/g, ".") + "\\b", "i").test(text(p.raw));
+  };
   if (p.state === "unread") return p.what && q.misnamed && !q.misnamed.every(named) ? verdict : { how: "lacks", why: p.why };
   if (p.state === "passed" && !p.asks) return { how: "lacks", why: PASSED };
   if (q.wrong.length || q.state === "refused") return verdict;
