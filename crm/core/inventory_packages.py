@@ -699,8 +699,8 @@ def _js_expression(text: str, start: int) -> str:
 
     A page holds script too: ``</script``, or a quote right after a whole literal (the one
     that closes an event attribute), ends the expression. A bracket left open (a regex literal
-    can look like one) ends the expression at its
-    own line, not at the end of the file.
+    can look like one) ends the expression at the
+    bracket's line, not at the end of the file.
     """
     parts: list[str] = []
     opened: list[int] = []
@@ -729,8 +729,8 @@ def _js_expression(text: str, start: int) -> str:
                 break
         parts.append(match.group())
     else:
-        if opened and "\n" in parts[opened[0] :]:
-            del parts[parts.index("\n", opened[0]) :]
+        if opened:
+            parts[opened[0] :] = "".join(parts[opened[0] :]).split("\n", 1)[:1]
     return "".join(parts).strip()
 
 
