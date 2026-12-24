@@ -94,6 +94,24 @@ Done when `target_warnings` is empty or each warning is a recorded unknown, ever
 `index.json` has its six fields or a named unknown, every brief in the briefs' `index.json` has
 each site and each of its `caused` entries decided or named as an unknown, and every `residual_sites` row whose `sites` is not 0 has a task.
 
+## The loop for one brief: at most three tries
+
+Get the user's agreement to run the scripts' code on this machine once, before the first try; when they
+decline, add `--no-run` and `same_behavior` stays a recorded unknown.
+
+1. **Take** the first open brief in `index.json`, and one file of it.
+2. **Edit** that file inside each site's `range`, from the site's own facts.
+3. **Check** with `crm inventory check-edit <edited file> --brief <brief> --original <file>
+   --target-inventory <target>`. The `crm` skill's edit check page (`inventory-check-edit.md`) says how
+   to read each check.
+4. On `fail`, fix what the `failures` name and check again. **Each run of step 3 is one try, and the
+   third `fail` ends the loop:** restore the file and hand the site to a person, with the brief, the
+   three attempts and the last output. Hand over at once a fix that needs a change outside `range` or
+   a behaviour change: only the user writes a site's `intended_change`.
+
+Done when `result` is `pass` and each `not_run` check is a recorded unknown, or a person has the site.
+A pass is not `complete`: that comes from `reference/verification.md`.
+
 ## The loop after convert
 
 Convert, `briefs`, `compare-behavior`, `check-edit` and `check-applied` never write to the repository or
@@ -106,8 +124,7 @@ stop at the first gate that fails.
    the user accepts it. A `not_exercised` function and a `not_covered` or `not_run`
    script prove nothing: note them for the tests in step 6 and go on. Do the same when
    the user declines. Skip the step when convert patched no web resource (the command
-   exits 1 and says so). A script you finish by hand gets the same comparison and gate
-   against its original, before step 5.
+   exits 1 and says so).
 3. `git apply --check`, then `git apply`, in the repository. Gate: the check
    passes; a failed check means re-run `map-source` and convert again, or edit by hand.
 4. `crm inventory check-applied`. Gate: exit 0 and `checked` above 0. A pass with
@@ -116,11 +133,11 @@ stop at the first gate that fails.
    application repository and convert again, or, with no repository, record that
    nothing was proven and treat each patch as unverified. A `diverged` file means
    re-run convert from a fresh extract of the deployed code; `not_checkable` rows stay tasks.
-5. `crm inventory check-edit` with the target inventory, on each script you wrote or
-   finished by hand, also when step 2 was skipped or declined: it runs no code. Then build
+5. Work each review brief through the loop for one brief (above). Run `crm inventory check-edit`
+   with only the target inventory on each other script you wrote: that runs no code. Then build
    and check in the repository's own toolchain. Gate: the build is green, no script reads
-   `fail`, and each `unchecked` name, `not_answered` name and `not_run` script is resolved
-   as the `crm` skill's convert page (`inventory-convert.md`) says or is a recorded unknown.
+   `fail` or a person has it, and each `unchecked` name, `not_answered` name and `not_run` script is resolved
+   as the `crm` skill's edit check page (`inventory-check-edit.md`) says or is a recorded unknown.
 6. Continue in `reference/verification.md`: confirm the target, deploy, re-extract,
    `map-source`, record results, `verify`.
 
