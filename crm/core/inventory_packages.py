@@ -97,6 +97,8 @@ _JS_TOKEN = re.compile(
 )
 _CONTINUES = re.compile(r"(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*+(?!\+\+|--|//|/\*)[-+*/%?:&|.=<>]")
 """Text that carries the expression on the line above it further."""
+_OPERAND_END = re.compile(r"(?:(?<![\w$])(?!typeof\b)[\w$]+|[)\]\"'`])\Z")
+"""A complete operand, which no quoted string follows in JavaScript."""
 _HTML_REF = re.compile(r"\b(src|href)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _URL_ATTR = re.compile(r"\b(?:Url|Address)\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
 _PLATFORM_PAGES = (
@@ -697,7 +699,7 @@ def _form(refs: _Refs, source: str, record: Record, texts: list[tuple[str, str]]
 def _js_expression(text: str, start: int) -> str:
     """The JavaScript expression that starts at *start*, without its comments.
 
-    A page holds script too: ``</script``, or a quote right after a whole literal (the one
+    A page holds script too: ``</script``, or a quote right after a complete operand (the one
     that closes an event attribute), ends the expression. A bracket left open (a regex literal
     can look like one) ends the expression at the
     bracket's line, not at the end of the file.
@@ -717,7 +719,11 @@ def _js_expression(text: str, start: int) -> str:
             opened.pop()
         elif not opened and kind == "end":
             break
-        elif not opened and kind == "quoted" and _LITERAL.fullmatch("".join(parts).strip()):
+        elif (
+            not opened
+            and match.group()[0] in "\"'"
+            and _OPERAND_END.search("".join(parts).rstrip())
+        ):
             break
         elif not opened and kind == "newline":
             so_far = "".join(parts).rstrip()
