@@ -474,9 +474,10 @@ def _against_target(tmp_path: Path) -> dict:
     return _briefs(tmp_path, tmp_path / "b", "--target-inventory", str(tmp_path / "target"))
 
 
-def test_a_selected_column_the_target_lacks_is_listed(tmp_path):
+@pytest.mark.parametrize("before", ["?", "?$filter=x eq 1&", "(guid'1')?"])
+def test_a_selected_column_the_target_lacks_is_listed(tmp_path, before):
     """``not_answered`` and not ``unknown``: the made-up target does not hold all of `account`."""
-    js = f'function helper() {{\n  var u = "{SVC}/AccountSet?$select=Name,new_Gone";\n}}\n'
+    js = f'function helper() {{\n  var u = "{SVC}/AccountSet{before}$select=Name,new_Gone";\n}}\n'
     _pipeline(tmp_path, js, {})
     rows = _site(_against_target(tmp_path), "helper", ODATA_RULE)["target_names"]["names"]
     assert {n["name"]: n["state"] for n in rows} == {
@@ -490,6 +491,7 @@ def test_a_selected_column_the_target_lacks_is_listed(tmp_path):
         'get("/api/data/v9.0/contacts?$select=fullname"); open("account");',
         'Xrm.WebApi.retrieveRecord("account", id, "?$expand=primarycontactid($select=fullname)");',
         f'get("{SVC}/AccountSet?$select=new_nav/FullName&$expand=new_nav");',
+        f'get("{SVC}/AccountSet?$select=Name,new_nav&$expand=new_nav");',
     ],
 )
 def test_a_name_of_another_table_is_not_reported_against_this_one(tmp_path, code):
@@ -521,6 +523,23 @@ def test_a_form_column_is_looked_up_in_the_table_of_its_registration(tmp_path, d
     found = _against_target(tmp_path)
     (row,) = _site(found, "act", ROLES_RULE)["target_names"]["names"]
     assert (row["name"], row["table"]) == ("new_missing", table)
+
+
+def test_a_helper_of_a_library_two_tables_register_gets_no_guessed_table(tmp_path):
+    js = (
+        "function onLoad() { Xrm.Page.getAttribute('name'); }\n"
+        "function onLead() { act(); }\n"
+        "function act() {\n"
+        "  Xrm.Page.getAttribute('new_missing').setValue(1);\n"
+        "  return Xrm.Page.context.getUserRoles();\n}\n"
+    )
+    forms = {"Main": _xml(_event("onload", _handler("onLoad")))}
+    ribbon: dict[str | None, str] = {
+        "lead": _diff_xml({"cmd.lead": _call("onLead", "FirstPrimaryItemId")})
+    }
+    _pipeline(tmp_path, js, ribbon, forms=forms)
+    site = _site(_against_target(tmp_path), "act", ROLES_RULE)
+    assert site["target_names"] == {"status": "read", "names": []}
 
 
 def test_a_form_site_names_the_script_that_holds_its_function(tmp_path):

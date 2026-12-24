@@ -65,8 +65,9 @@ OLD_LEDGER = (
 Row = dict[str, Any]
 _V2_SET = re.compile(r"\b(\w+)Set\b")
 _WORD = re.compile(r"\w+")
-_SELECT = re.compile(r"\b(\w+)Set\?(?:[^$]*&)?\$select=([\w,/ ]+)")
+_SELECT = re.compile(r"\b(\w+)Set(?:\([^)]*\))?\?(?:[^?]*&)?\$select=([\w,/ ]+)")
 """An OData v2 table and the columns its own ``$select`` names. v2 nests no ``$select``."""
+_EXPAND = re.compile(r"\$expand=([\w,/ ]+)")
 _SHAPE = re.compile(r"shape-[0-9a-f]{12}")
 _OPTIONAL = ("id", "shape", "function", "library", "caused_by", "snippet")
 """The fields of a ledger entry that are a string or absent."""
@@ -234,7 +235,7 @@ class _TargetNames:
     def read(self, node: Node | None, tables: list[str]) -> Row:
         """The tables and columns that *node* spells out: those the target has, and those it lacks
         where the code says which table they are of. *tables* are those of the forms and ribbons
-        that register its function or, with none, of the forms that register its library's.
+        that register its function or, with none, any function of its library.
         """
         if node is None:
             return {"status": "not_run", "reason": "the entry has no function", "names": []}
@@ -265,14 +266,15 @@ class _TargetNames:
                     rows["column", table, spelled] = self._column(spelled, table, logical)
         for m in (m for text in texts for m in _SELECT.finditer(text)):
             table = m[1].lower()
-            for name in map(str.strip, m[2].split(",")):
-                new = name and "/" not in name and ("column", table, name) not in rows
-                if new and table in self.entities:
+            expanded = {w for e in _EXPAND.findall(m.string) for w in _WORD.findall(e)}
+            for name in {n.strip() for n in m[2].split(",")} - expanded - {""}:
+                whole = "/" not in name and not name.endswith("_")
+                if whole and table in self.entities and ("column", table, name) not in rows:
                     rows["column", table, name] = self._column(name, table, name.lower())
         known = [t for t in dict.fromkeys(tables) if t in self.entities]
         for name in sorted(fields):
             holders = [t for t in known if name in self.entities[t].attributes]
-            for table in holders or (known if len(known) == 1 else ()):
+            for table in holders or (known if len(set(tables)) == 1 else ()):
                 rows["column", table, name] = self._column(name, table, name)
         return {"status": "read", "names": [rows[k] for k in sorted(rows)]}
 
@@ -459,12 +461,10 @@ class _Context:
                     rows += self._ribbon(record).get(key, ())
         return rows
 
-    def forms(self, library: str) -> list[Row]:
-        """The form events that call any function of *library*."""
-        rows = [
-            r for (name, _), found in self._registered.items() if name == library for r in found
-        ]
-        return [r for r in rows if r["kind"] == "form"]
+    def library_registrations(self, library: str) -> list[Row]:
+        """The form events and ribbon commands that call any function of *library*."""
+        found = self._registered.items()
+        return [row for (name, _), rows in found if name == library for row in rows]
 
     def callers(self, library: str, function: str) -> list[Row]:
         """Each use of *function* in the inventory's scripts and pages. A script that defines a
@@ -713,7 +713,8 @@ class _Builder:
         at, library = self._place(r), self._library(r)
         name = at.name
         registered = self.ctx.registrations(library, name) if name else []
-        tables = [str(x["entity"]) for x in registered or self.ctx.forms(library)]
+        near = registered or self.ctx.library_registrations(library)
+        tables = [str(x["entity"]) for x in near]
         return {
             **self._head(r),
             "edit_file": self.ctx.file(r.kind, r.key, r.data["file"]).location,
