@@ -1,7 +1,8 @@
 """Check one edited script against a target migration inventory: read only (ADR 0034).
 
 `check_edit` judges a script that a person or an agent wrote. It writes no code and gives no
-score. It reports a list of checks; the one it holds, ``web_api_names``, reads the names the
+score. It reports a list of checks; the one it holds, ``web_api_names`` (`inventory_edit_judge`
+adds the ones that need a review brief), reads the names the
 script spells out in Web API URLs, in their query options, in ``@odata.bind`` keys and in
 ``Xrm.WebApi`` arguments, and looks each one up in the target (`crm.core.inventory_names`).
 
@@ -131,26 +132,59 @@ class NameRow:
 
 
 @dataclass(frozen=True)
+class Failure:
+    """One thing a check found wrong, at a *line* of the *text* it names."""
+
+    line: int | None
+    reason: str
+    text: str = "edited"
+    """``edited``, or ``original`` for a line the edit took away."""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"line": self.line, "in": self.text, "reason": self.reason}
+
+
+@dataclass(frozen=True)
 class Check:
     check: str
     status: str
-    reasons: tuple[str, ...]
-    """Why the check did not run, or could not answer for every name."""
-    checked: int
-    """How many of the script's names the target gave an answer for."""
-    names: tuple[NameRow, ...]
+    reasons: tuple[str, ...] = ()
+    """Why the check did not run or could not answer in full, or what to know about a pass."""
+    checked: int | None = None
+    """How many of the script's names the target gave an answer for; None on any other check."""
+    names: tuple[NameRow, ...] = ()
+    failures: tuple[Failure, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        row = asdict(self)
+        if self.checked is None:
+            del row["checked"], row["names"]
+        row["failures"] = [f.to_dict() for f in self.failures]
+        return row
 
 
 @dataclass(frozen=True)
 class EditReport:
     script: str
-    target_inventory: str
+    target_inventory: str | None
     checks: tuple[Check, ...]
+    note: str = NOTE
 
     @property
     def ok(self) -> bool:
         """No check failed; one that did not run is not a failure of the script."""
         return all(c.status != "fail" for c in self.checks)
+
+    @property
+    def result(self) -> str:
+        """The one answer: ``fail`` when a check failed, ``pass`` when at least one passed."""
+        if not self.ok:
+            return "fail"
+        return "pass" if any(c.status == "pass" for c in self.checks) else "not_run"
+
+    @property
+    def not_run(self) -> list[str]:
+        return [c.check for c in self.checks if c.status == "not_run"]
 
     def warnings(self) -> list[str]:
         """The stderr warning for each check that did not run."""
@@ -160,13 +194,40 @@ class EditReport:
             if c.status == "not_run"
         ]
 
+    def rows(self) -> list[list[Any]]:
+        """One terminal row per check, or per failure of one: check, status, line and reason."""
+        out: list[list[Any]] = []
+        for c in self.checks:
+            for f in c.failures:
+                where = "" if f.text == "edited" else f"{f.line} ({f.text})"
+                out.append([c.check, c.status, where or f.line or "", f.reason])
+            if c.reasons or not c.failures:
+                out.append([c.check, c.status, "", "; ".join(c.reasons)])
+        return out
+
     def error(self) -> str | None:
         """The failure in one line, or None when no check failed."""
-        n = sum(r.state == UNKNOWN for c in self.checks for r in c.names)
-        return None if self.ok else f"the target inventory lacks {n} name(s) the script uses"
+        found: list[str] = []
+        for c in self.checks:
+            if c.status == "fail" and c.checked is not None:
+                n = sum(r.state == UNKNOWN for r in c.names)
+                found.append(f"the target inventory lacks {n} name(s) the script uses")
+            elif c.status == "fail":
+                first = c.failures[0]
+                at = f"line {first.line} of the {first.text} file: " if first.line else ""
+                more = f" (and {len(c.failures) - 1} more)" if len(c.failures) > 1 else ""
+                found.append(f"{c.check}: {at}{first.reason}{more}")
+        return "; ".join(found) or None
 
     def to_dict(self) -> dict[str, Any]:
-        return {**asdict(self), "note": NOTE}
+        return {
+            "script": self.script,
+            "target_inventory": self.target_inventory,
+            "result": self.result,
+            "not_run": self.not_run,
+            "checks": [c.to_dict() for c in self.checks],
+            "note": self.note,
+        }
 
 
 @dataclass(frozen=True)
@@ -1083,7 +1144,7 @@ def _on(table: str | None) -> str | None:
     return f"table {table}" if table is not None else None
 
 
-def _web_api_names(root: Node, target_inventory: Path) -> Check:
+def web_api_names(root: Node, target_inventory: Path) -> Check:
     """Look every Web API name of the script *root* up in the target inventory."""
     inv = read_inventory(target_inventory)
     target = target_of(inv)
@@ -1100,7 +1161,15 @@ def _web_api_names(root: Node, target_inventory: Path) -> Check:
     if not checked and not reasons:
         status = "not_run"
         reasons = ("the script spells out no Web API name this check reads",)
-    return Check("web_api_names", status, reasons, checked, tuple(rows))
+    failures = tuple(
+        Failure(r.line, f"{r.kind} {r.name}: {r.reason}") for r in rows if r.state == UNKNOWN
+    )
+    return Check("web_api_names", status, reasons, checked, tuple(rows), failures)
+
+
+def error_lines(root: Node) -> list[int]:
+    """The line of each syntax error node under *root*."""
+    return [_line(n) for n in walk(root) if n.type == "ERROR" or n.is_missing]
 
 
 def check_edit(script: Path, target_inventory: Path) -> EditReport:
@@ -1114,6 +1183,6 @@ def check_edit(script: Path, target_inventory: Path) -> EditReport:
         raise InventoryError(f"{script} is an HTML page: this check reads a JavaScript file")
     root = parse("javascript", normalize_text(script.read_bytes()))
     if error_count(root):
-        line = min(_line(n) for n in walk(root) if n.type == "ERROR" or n.is_missing)
+        line = min(error_lines(root))
         raise InventoryError(f"{script} does not parse as JavaScript: line {line}")
-    return EditReport(str(script), str(target_inventory), (_web_api_names(root, target_inventory),))
+    return EditReport(str(script), str(target_inventory), (web_api_names(root, target_inventory),))

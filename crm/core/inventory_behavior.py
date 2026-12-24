@@ -68,7 +68,7 @@ class Pair:
     not_covered: str | None = None
 
 
-def _effect_text(effect: object) -> str:
+def effect_text(effect: object) -> str:
     """One side of a first difference on one line: a recorded effect, a word, or nothing."""
     if isinstance(effect, dict):
         found = cast(dict[str, Any], effect)
@@ -122,7 +122,7 @@ class BehaviorReport:
             for f in script["functions"]:
                 notes = [f.get("reason") or f.get("stopped") or ""]
                 if diff := f.get("first_difference"):
-                    sides = (f"{side}: {_effect_text(diff[side])}" for side in _SIDES)
+                    sides = (f"{side}: {effect_text(diff[side])}" for side in _SIDES)
                     differences[f"{name} {f['name']}"] = "; ".join(sides)
                     notes = ["see the first difference below"]
                 if stubbed := f.get("stubbed"):

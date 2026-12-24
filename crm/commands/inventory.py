@@ -25,8 +25,8 @@ from crm.core.inventory_briefs import NOTE as BRIEFS_NOTE
 from crm.core.inventory_briefs import build_briefs
 from crm.core.inventory_convert import convert
 from crm.core.inventory_diff import VERDICTS, diff_inventories, dump_diff, read_pair
-from crm.core.inventory_edit_check import NOTE as EDIT_NOTE
 from crm.core.inventory_edit_check import check_edit
+from crm.core.inventory_edit_judge import judge_edit
 from crm.core.inventory_extract import Progress
 from crm.core.inventory_packages import (
     COMPAT_CLASSES,
@@ -1431,18 +1431,66 @@ def inventory_compare_behavior_cmd(
 @inventory_group.command("check-edit")
 @click.argument("script", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option(
+    "--brief",
+    "briefs",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="A review brief's JSON file, as `crm inventory briefs` wrote it; needs --original."
+    " Repeat it when one file was edited for several briefs.",
+)
+@click.option(
+    "--original",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The file the edit started from, unchanged: the one the brief's `range` names.",
+)
+@click.option(
+    "--site",
+    "sites",
+    multiple=True,
+    metavar="ID",
+    help="Judge only this site (`mr-...`) of the briefs; repeatable. Default: every site of theirs"
+    " that starts from --original.",
+)
+@click.option(
     "--target-inventory",
-    required=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    help="A `crm inventory extract --include-system` folder of the v9 or Dataverse target org.",
+    help="A `crm inventory extract --include-system` folder of the v9 or Dataverse target org."
+    " Required without --brief.",
+)
+@click.option(
+    "--no-run",
+    is_flag=True,
+    help="With --brief: do not run the code of the two files, so `same_behavior` reads not_run.",
 )
 @pass_ctx
-def inventory_check_edit_cmd(ctx: CLIContext, script: Path, target_inventory: Path):
-    """Check a script a person or an agent wrote against a target inventory: offline.
+def inventory_check_edit_cmd(
+    ctx: CLIContext,
+    script: Path,
+    briefs: tuple[Path, ...],
+    original: Path | None,
+    sites: tuple[str, ...],
+    target_inventory: Path | None,
+    no_run: bool,
+):
+    """Judge a script a person or an agent wrote against its review brief: offline.
 
-    Reads the JavaScript file SCRIPT and writes nothing: no code, no fix and no score. Touches no
-    org and needs no profile. Returns `checks`, one entry per check with its `status`: pass, fail
-    or not_run. The check it has is `web_api_names`: each table, entity set, column and navigation
+    Reads the file SCRIPT and writes nothing: no code, no fix and no score. Touches no org and
+    needs no profile. Returns one `result`, pass or fail, and `checks`, one entry per check with
+    its `status` (pass, fail or not_run), its `reasons` and its `failures`, each with a `line` and
+    a `reason`. `not_run` lists the checks a pass does not cover; `result` reads not_run when no
+    check passed or failed.
+
+    With --brief and --original it runs seven checks. `parses`: no new syntax error.
+    `finding_gone`: the brief's compatibility findings are gone. `no_new_finding`: no
+    compatibility rule matches more often than before. `in_range`: nothing outside the brief's
+    `range` changed. `no_dropped_code`: no legacy statement was commented out, or deleted with
+    nothing in its place. `web_api_names`: see below; needs --target-inventory. `same_behavior`:
+    the side-by-side run of `compare-behavior` shows no function `different`, except the function
+    of a site whose `intended_change` in the brief says why. That run needs Node.js and RUNS THE
+    CODE of both files on this machine, with no security boundary: run only code you trust, or
+    give --no-run.
+
+    `web_api_names`, the only check without --brief: each table, entity set, column and navigation
     property the script spells out in a Web API URL, in `$select`, `$filter`, `$orderby` and
     `$expand`, in an `@odata.bind` key or value and in `Xrm.WebApi` arguments must exist in the
     target, in the same case. `names` lists the others with their `line`, `kind`, `looked_up_on`,
@@ -1451,13 +1499,28 @@ def inventory_check_edit_cmd(ctx: CLIContext, script: Path, target_inventory: Pa
     (built at run time, on a table the check cannot tell, or a name no inventory records, such as
     an action). `checked` counts the names the target gave an answer for.
 
-    Exits 1 when a name is unknown, when SCRIPT does not parse or is an HTML page, or when an input
-    cannot be read. A check that is not_run says why in `reasons`, warns on stderr and leaves the
-    exit code 0: the target inventory records no entity set names, it could not answer for every
-    name, or the script spells out no name. A pass does not cover the names listed as unchecked.
+    Exits 1 when a check fails or an input cannot be read; without --brief also when SCRIPT does
+    not parse or is an HTML page. A check that is not_run warns on stderr and leaves the exit code
+    0. A pass does not make a work package `complete`.
     """
+    if briefs and original is None:
+        raise click.UsageError("--brief needs --original: the file the edit started from.")
+    if not briefs and (original is not None or sites or no_run):
+        raise click.UsageError("--original, --site and --no-run need --brief.")
+    if not briefs and target_inventory is None:
+        raise click.UsageError("Give --brief with --original, or --target-inventory.")
     try:
-        report = check_edit(script, target_inventory)
+        if original is not None:
+            report = judge_edit(
+                script,
+                original,
+                briefs,
+                sites=sites,
+                target_inventory=target_inventory,
+                run=not no_run,
+            )
+        elif target_inventory is not None:
+            report = check_edit(script, target_inventory)
     except (InventoryError, OSError) as exc:
         ctx.emit(False, error=str(exc))
         return
@@ -1466,13 +1529,26 @@ def inventory_check_edit_cmd(ctx: CLIContext, script: Path, target_inventory: Pa
     if ctx.json_mode:
         ctx.emit(report.ok, data=report.to_dict(), error=report.error())
         return
-    rows = [
+    names = [
         [n.state, n.line, n.kind, n.name, n.looked_up_on or "", n.reason]
         for c in report.checks
         for n in c.names
     ]
-    meta = {c.check: f"{c.status}, {c.checked} names checked" for c in report.checks}
+    counts = {
+        c.check: f"{c.status}, {c.checked} names checked"
+        for c in report.checks
+        if c.checked is not None
+    }
     headers = ["state", "line", "kind", "name", "looked up on", "reason"]
-    ctx.emit(True, table={"headers": headers, "rows": rows}, meta={**meta, "note": EDIT_NOTE})
+    if briefs:
+        ctx.emit(
+            True, table={"headers": ["check", "status", "line", "reason"], "rows": report.rows()}
+        )
+    if names or not briefs:
+        ctx.emit(True, table={"headers": headers, "rows": names})
+    meta = {**counts, "result": report.result, "note": report.note}
+    if report.not_run:
+        meta["not run"] = ", ".join(report.not_run)
+    ctx.emit(True, meta=meta)
     if not report.ok:
         raise click.exceptions.Exit(FAILURE_EXIT_CODE)
